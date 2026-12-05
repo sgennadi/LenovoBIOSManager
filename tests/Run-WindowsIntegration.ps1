@@ -1,0 +1,21 @@
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $false
+$root = Join-Path ([IO.Path]::GetTempPath()) ('LenovoBIOSManager-Integration-' + [guid]::NewGuid().ToString('N'))
+$source = Join-Path $root 'source'
+New-Item -ItemType Directory -Path $source -ErrorAction Stop | Out-Null
+try {
+    Set-Content -LiteralPath (Join-Path $source 'fixture.txt') -Value 'Disposable nonbootable WIM fixture.'
+    $wim = Join-Path $root 'fixture.wim'
+    $dism = Join-Path $env:SystemRoot 'System32\dism.exe'
+    & $dism /Capture-Image "/ImageFile:$wim" "/CaptureDir:$source" /Name:IntegrationFixture /Compress:fast /CheckIntegrity /Quiet
+    if ($LASTEXITCODE -ne 0) { throw "DISM fixture capture failed: $LASTEXITCODE" }
+    & dotnet run --project (Join-Path $PSScriptRoot 'Windows.Integration\Windows.Integration.csproj') -c Release -- $wim
+    if ($LASTEXITCODE -ne 0) { throw "Windows integration failed: $LASTEXITCODE" }
+} finally {
+    $log = Join-Path $root 'BcdIntegration.log'
+    if (Test-Path -LiteralPath $log) {
+        Write-Host 'Offline BCD command log:'
+        Get-Content -LiteralPath $log
+    }
+    Remove-Item -LiteralPath $root -Recurse -Force
+}

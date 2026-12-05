@@ -22,6 +22,9 @@ jobs:
         run: |
           & .\out\CLI\LenovoBIOSManager.Cli.exe --help
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Native Windows integration (DISM fixture and offline BCD)
+        shell: pwsh
+        run: ./tests/Run-WindowsIntegration.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: LenovoBIOSManager-0.1.0-preview.1-win-x64

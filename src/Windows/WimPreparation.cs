@@ -48,7 +48,7 @@ public static class WimPreparation
             string store=Path.Combine(folder,"Offline.bcd");
             Guid loader=Guid.NewGuid(),ram=Guid.NewGuid();
             // Construct and validate every offline command before copying any files.
-            string[][] commands=WimBcdPlan.Build(store,stagedWim,stagedSdi,loader,ram);
+            _=WimBcdPlan.Build(store,stagedWim,stagedSdi,loader,ram);
             Directory.CreateDirectory(folder);
             string wimHash=await CopyAndVerifyAsync(wim,stagedWim,8L*1024*1024*1024);
             string sdiHash=await CopyAndVerifyAsync(sdi,stagedSdi,128L*1024*1024);
@@ -69,9 +69,7 @@ public static class WimPreparation
                 if(!File.Exists(backup)||new FileInfo(backup).Length==0)
                     throw new IOException("System BCD export missing.");
             }
-            foreach(var args in commands)await RunBcdAsync(args,log);
-            if(!File.Exists(store)||new FileInfo(store).Length==0)
-                throw new IOException("Offline BCD store missing.");
+            await CreateOfflineStoreAsync(store,stagedWim,stagedSdi,loader,ram,log);
             var manifest=new {Schema=1,CreatedUtc=DateTimeOffset.UtcNow,State="OfflinePrepared",
                 LoaderId=loader,RamdiskId=ram,Wim="boot.wim",Sdi="boot.sdi",OfflineStore="Offline.bcd",
                 WimSha256=wimHash,SdiSha256=sdiHash,Metadata=after,
@@ -87,6 +85,33 @@ public static class WimPreparation
             // Keep partial outputs for diagnosis; never recursively delete a caller path.
             return new("Incomplete",$"{ex.GetType().Name}: {ex.Message}. Partial staging may remain; no live BCD mutation attempted.",folder);
         }
+    }
+    // Shared by the real preparation path and the Windows integration harness.
+    // It accepts a new offline store only, never the active BCD.
+    internal static async Task CreateOfflineStoreAsync(string store,string wim,string sdi,
+        Guid loader,Guid ram,string log)
+    {
+        if(!WmiProvider.IsAdministrator())throw new UnauthorizedAccessException("Administrator required.");
+        if(File.Exists(store)||Directory.Exists(store))throw new IOException("Offline store must not already exist.");
+        if(!File.Exists(wim)||!File.Exists(sdi))throw new FileNotFoundException("Staged files missing.");
+        if(string.Equals(store,wim,StringComparison.OrdinalIgnoreCase)||
+            string.Equals(store,sdi,StringComparison.OrdinalIgnoreCase)||
+            string.Equals(store,log,StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("Separate offline store, input and log paths required.");
+        var commands=WimBcdPlan.Build(store,wim,sdi,loader,ram);
+        foreach(var args in commands)await RunBcdAsync(args,log);
+        if(!File.Exists(store)||new FileInfo(store).Length==0)
+            throw new IOException("Offline BCD store missing.");
+        // A second read explicitly targets the new store and verifies object presence
+        // by full GUID rather than localized field labels.
+        string readback=await RunBcdAsync(["/store",store,"/enum","all","/v"],log);
+        foreach(Guid id in new[]{loader,ram,new Guid("9dea862c-5cdd-4e70-acc1-f32b344d4795")})
+            if(!readback.Contains(id.ToString("B"),StringComparison.OrdinalIgnoreCase))
+                throw new IOException($"Offline BCD readback missing object {id:B}.");
+        if(!readback.Contains("winload.efi",StringComparison.OrdinalIgnoreCase)||
+            !readback.Contains(Path.GetFileName(wim),StringComparison.OrdinalIgnoreCase)||
+            !readback.Contains(Path.GetFileName(sdi),StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Offline BCD readback missing expected loader or image paths.");
     }
     private static async Task<string> CopyAndVerifyAsync(string source,string destination,long limit)
     {
@@ -115,7 +140,7 @@ public static class WimPreparation
         if(verify.Length!=expected||actual!=sourceHash)throw new IOException("Staged file verification failed.");
         return actual;
     }
-    private static async Task RunBcdAsync(string[] args,string log)
+    private static async Task<string> RunBcdAsync(string[] args,string log)
     {
         // Defense in depth: only explicit offline-store operations or read-only system export.
         if(!(args.Length>=2&&args[0]=="/createstore"||
@@ -130,7 +155,9 @@ public static class WimPreparation
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(60));
         try{await proc.WaitForExitAsync(timeout.Token);}
         catch(OperationCanceledException){try{proc.Kill(true);}catch{}throw new TimeoutException("Offline BCDEdit timed out.");}
-        await File.AppendAllTextAsync(log,$"\n> {string.Join(" ",args.Select(a=>$"\"{a}\""))}\n{await stdout}\n{await stderr}\nExit: {proc.ExitCode}\n");
+        string output=await stdout,errors=await stderr;
+        await File.AppendAllTextAsync(log,$"\n> {string.Join(" ",args.Select(a=>$"\"{a}\""))}\n{output}\n{errors}\nExit: {proc.ExitCode}\n");
         if(proc.ExitCode!=0)throw new IOException($"BCDEdit failed ({proc.ExitCode}); see BcdValidation.log.");
+        return output;
     }
 }
