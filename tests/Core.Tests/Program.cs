@@ -349,6 +349,23 @@ bool catalogDtd=false;
 try{using var fixture=new MemoryStream(System.Text.Encoding.UTF8.GetBytes("<!DOCTYPE packages SYSTEM 'file:///test'><packages/>"));FirmwareCatalog.ReadCatalog(fixture,FirmwareCatalog.CatalogUri("12AB","11"));}
 catch(System.Xml.XmlException){catalogDtd=true;}
 Check(catalogDtd,"catalog external entities blocked");
+var firmwareFixture=new FirmwareCandidate("test-bios","M3AKT20A","2026-01-01",
+    "https://download.lenovo.com/pccbbs/test/test.xml","https://download.lenovo.com/pccbbs/test/test.exe",null,"Higher revision (review)");
+var firmwareReport=new FirmwareCatalogReport("ReviewCandidates","12AB","11","M3AKT19A",
+    FirmwareCatalog.CatalogUri("12AB","11").AbsoluteUri,[firmwareFixture],[]);
+bool FirmwareRejected(Action act)
+{
+    try{act();return false;}catch(Exception ex)when(ex is ArgumentException or InvalidDataException){return true;}
+}
+Check(FirmwareDownloadPolicy.Select(firmwareReport,"test-bios")==firmwareFixture,"select exact official firmware");
+Check(FirmwareRejected(()=>FirmwareDownloadPolicy.Select(firmwareReport,"other")),"missing firmware ID rejected");
+Check(FirmwareRejected(()=>FirmwareDownloadPolicy.Select(firmwareReport with{Candidates=[firmwareFixture,firmwareFixture]},"test-bios")),"ambiguous package ID rejected");
+Check(FirmwareRejected(()=>FirmwareDownloadPolicy.Select(firmwareReport with{Status="Partial",Warnings=["missing descriptor"]},"test-bios")),"partial catalog blocked");
+Check(FirmwareRejected(()=>FirmwareDownloadPolicy.Select(firmwareReport with{CatalogUrl="https://example.invalid/catalog.xml"},"test-bios")),"unexpected catalog URL blocked");
+Check(FirmwareRejected(()=>FirmwareDownloadPolicy.Source(firmwareFixture with{InstallerUrl="https://example.invalid/test.exe"},new string('A',64))),"unofficial firmware download rejected");
+Check(FirmwareRejected(()=>FirmwareDownloadPolicy.Source(firmwareFixture,"missing")),"firmware trusted pin required");
+Check(FirmwareDownloadPolicy.Source(firmwareFixture,new string('A',64)).MaxBytes==2L*1024*1024*1024,"firmware package size limit");
+Check(!FirmwareDownloadPolicy.SameCandidate(firmwareFixture,firmwareFixture with{Version="changed"}),"catalog change requires fresh preview");
 if(OperatingSystem.IsWindows()){
     string dir=Path.Combine(Path.GetTempPath(),"LenovoBIOSManager-tests-"+Guid.NewGuid());
     try{

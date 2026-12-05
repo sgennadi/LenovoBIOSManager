@@ -69,6 +69,14 @@ Open BIOS Updates, then Check Lenovo catalog, or use:
 
 The first command uses matching machine type evidence from Win32_ComputerSystem and Win32_ComputerSystemProduct, and detects the Windows client build. The second is an explicit catalog lookup, not a local compatibility check. Only official download.lenovo.com HTTPS URLs are accepted. No redirect, external XML entity, authentication, arbitrary package host or executable launch is permitted. The parser limits XML size and record count. BIOS image-code revision comparisons are hints only, not authoritative version ordering. Unrecognized descriptors are reported as unavailable or partial; no catalog candidates does not establish that BIOS is current. Verify the exact product, supported machine types, release notes and prerequisites on Lenovo's support page. Catalog format fixtures are synthetic; live catalog response and actual hardware compatibility require validation. Local signature inspection is available separately. Firmware flashing is not implemented. No BIOS changes are made.
 
+## Firmware package download for review
+
+Check the local Lenovo catalog, then choose Download package in the BIOS Updates window. Select the exact package and supply its SHA-256 from a trusted independent source. CLI:
+
+    LenovoBIOSManager.Cli.exe firmware-download PACKAGE_ID EXPECTED_SHA256 C:\Downloads
+
+The current local catalog is refreshed; partial or ambiguous results and a changed GUI preview are rejected. The downloader accepts official Lenovo HTTPS EXE URLs only and uses the existing bounded, pinned download engine. It requires a local fixed NTFS directory, creates a new unique subdirectory without overwriting files, checks disk space, and reports download progress. The downloaded EXE gets an Internet Zone.Identifier stream and is checked by WinVerifyTrust and SHA-256. The GUI can cancel the transfer; the native signature check itself cannot be interrupted. Only a package with matching hash and Windows-accepted signature is retained with Review.json. Failure cleanup is best effort and any remaining files must not be executed. The supplied pin is not obtained automatically. Use a destination under your control. A catalog entry and trusted signature do not establish exact applicability, Lenovo publisher identity or safe flash conditions. No installer or firmware flash is launched, no reboot is requested. Tests cover selection policy and existing transfer fixtures; live Lenovo downloads need verification.
+
 ## Local firmware signature inspection
 
 Choose Verify local EXE in BIOS Updates or use:

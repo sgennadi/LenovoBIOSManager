@@ -27,6 +27,7 @@ static int Help()
     password-status
     firmware-check
     firmware-inspect <package.exe> [expected-sha256]
+    firmware-download <catalog-package-id> <expected-sha256> <local-parent>
     firmware-catalog <machine-type> <10|11>
     auth-setting-status
     inspect-setting <exact-setting-name>
@@ -168,6 +169,22 @@ try
         var capability=AuthenticatedSettings.Inspect(provider.Scan());
         Console.WriteLine(JsonSerializer.Serialize(capability,Codec.Json));
         return capability.Eligible?0:2;
+    }
+    if(args is ["firmware-download",var firmwareId,var firmwareHash,var firmwareParent])
+    {
+        using var downloadCancellation=new CancellationTokenSource();
+        ConsoleCancelEventHandler handler=(_,e)=>{e.Cancel=true;downloadCancellation.Cancel();};
+        Console.CancelKeyPress+=handler;
+        try
+        {
+            var progress=new Progress<TransferProgress>(p=>Console.Error.WriteLine(
+                p.TotalBytes>0?$"{p.Stage}: {p.Percent:F1}%":p.Stage));
+            var result=await FirmwarePackageDownload.DownloadAsync(firmwareId,firmwareHash,firmwareParent,
+                null,progress,downloadCancellation.Token);
+            Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));
+            return result.Status=="DownloadedForReview"?0:result.Status=="Cancelled"?130:2;
+        }
+        finally{Console.CancelKeyPress-=handler;}
     }
     if(args is ["firmware-inspect",_] or ["firmware-inspect",_,_])
     {
