@@ -85,7 +85,7 @@ public static class WimBcdPlan
         string loader=loaderId.ToString("B"),ram=ramdiskId.ToString("B");
         string device=$"ramdisk=[{drive}]{wimRelative},{ram}";
         return [
-            ["/create",ram,"/d",OneTimeRamDescription(ram),"/device"],
+            ["/create",ram,"/d",OneTimeRamDescription(ramdiskId),"/device"],
             ["/set",ram,"ramdisksdidevice",$"partition={drive}"],
             ["/set",ram,"ramdisksdipath",sdiRelative],
             ["/create",loader,"/d",OneTimeDescription(loaderId),"/application","osloader"],
