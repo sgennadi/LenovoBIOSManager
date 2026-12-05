@@ -92,7 +92,7 @@ public static class WimPreflight
         }
     }
 
-    private static EncryptionReadiness ReadEncryption(string drive)
+    internal static EncryptionReadiness ReadEncryption(string drive)
     {
         EncryptionReadiness Unknown(string reason)=>new(false,null,null,$"{drive}: {reason}");
         if(drive.Length!=2||drive[1]!=':'||!char.IsAsciiLetter(drive[0]))return Unknown("Invalid drive.");

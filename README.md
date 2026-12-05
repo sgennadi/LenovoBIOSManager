@@ -77,6 +77,14 @@ Check the local Lenovo catalog, then choose Download package in the BIOS Updates
 
 The current local catalog is refreshed; partial or ambiguous results and a changed GUI preview are rejected. The downloader accepts official Lenovo HTTPS EXE URLs only and uses the existing bounded, pinned download engine. It requires a local fixed NTFS directory, creates a new unique subdirectory without overwriting files, checks disk space, and reports download progress. The downloaded EXE gets an Internet Zone.Identifier stream and is checked by WinVerifyTrust and SHA-256. The GUI can cancel the transfer; the native signature check itself cannot be interrupted. Only a package with matching hash and Windows-accepted signature is retained with Review.json. Failure cleanup is best effort and any remaining files must not be executed. The supplied pin is not obtained automatically. Use a destination under your control. A catalog entry and trusted signature do not establish exact applicability, Lenovo publisher identity or safe flash conditions. No installer or firmware flash is launched, no reboot is requested. Tests cover selection policy and existing transfer fixtures; live Lenovo downloads need verification.
 
+## Firmware preflight diagnostics (read only)
+
+Choose Preflight under BIOS Updates or use:
+
+    LenovoBIOSManager.Cli.exe firmware-preflight
+
+The report checks local Lenovo identity, AC and battery information from GetSystemPowerStatus, system-volume BitLocker protection and conversion state, selected CBS / Windows Update / pending-file-rename indicators, and UEFI and Windows one-time boot state. Administrator rights may be necessary for complete observations. The 50% battery threshold is a conservative project heuristic, not a Lenovo requirement. Review exact vendor requirements. The reboot indicators are not exhaustive. Encrypted volumes with protection off are not treated as decrypted. No recovery keys are retrieved and no protector is suspended, no power settings or firmware variables are changed. The report always includes outstanding vendor prerequisites; it cannot authorize or trigger a flash. Tests cover simulated decision policy. Actual hardware readings require verification.
+
 ## Local firmware signature inspection
 
 Choose Verify local EXE in BIOS Updates or use:

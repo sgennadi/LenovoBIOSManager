@@ -366,6 +366,21 @@ Check(FirmwareRejected(()=>FirmwareDownloadPolicy.Source(firmwareFixture with{In
 Check(FirmwareRejected(()=>FirmwareDownloadPolicy.Source(firmwareFixture,"missing")),"firmware trusted pin required");
 Check(FirmwareDownloadPolicy.Source(firmwareFixture,new string('A',64)).MaxBytes==2L*1024*1024*1024,"firmware package size limit");
 Check(!FirmwareDownloadPolicy.SameCandidate(firmwareFixture,firmwareFixture with{Version="changed"}),"catalog change requires fresh preview");
+Check(FirmwareReadiness.Power(true,1,128,255).Status=="Observed","desktop AC observed");
+Check(FirmwareReadiness.Power(true,0,1,100).Status=="Blocked","AC disconnected");
+Check(FirmwareReadiness.Power(true,255,128,255).Status=="Blocked","unknown AC");
+Check(FirmwareReadiness.Power(true,1,255,100).Status=="Blocked","unknown battery");
+Check(FirmwareReadiness.Power(true,1,8,49).Status=="Blocked","battery below preview threshold");
+Check(FirmwareReadiness.Power(true,1,8,75).Status=="Observed","charging battery adequate for preview");
+Check(FirmwareReadiness.Power(true,1,4,99).Status=="Blocked","critical flag overrides percent");
+Check(FirmwareReadiness.Encryption(new(true,0,0,"fixture")).Status=="Observed","conversion zero protection off");
+Check(FirmwareReadiness.Encryption(new(true,1,1,"fixture")).Status=="Review","active BitLocker needs review");
+Check(FirmwareReadiness.Encryption(new(true,0,1,"fixture")).Status=="Review","protection off not equivalent to decrypted");
+Check(FirmwareReadiness.Encryption(new(true,0,2,"fixture")).Status=="Blocked","encryption in progress");
+Check(FirmwareReadiness.Encryption(new(false,null,null,"fixture")).Status=="Blocked","unknown encryption blocks");
+Check(FirmwareReadiness.Reboot(true,["CBS"]).Status=="Blocked","pending reboot indicator");
+Check(FirmwareReadiness.Reboot(false,[]).Status=="Blocked","unknown reboot diagnostic");
+Check(new FirmwareReadinessReport(DateTimeOffset.UtcNow,[new("Vendor","Review","fixture")]).Status=="ReviewRequired","diagnostics never authorize flash");
 if(OperatingSystem.IsWindows()){
     string dir=Path.Combine(Path.GetTempPath(),"LenovoBIOSManager-tests-"+Guid.NewGuid());
     try{

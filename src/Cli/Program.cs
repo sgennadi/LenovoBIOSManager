@@ -26,6 +26,7 @@ static int Help()
     capabilities
     password-status
     firmware-check
+    firmware-preflight
     firmware-inspect <package.exe> [expected-sha256]
     firmware-download <catalog-package-id> <expected-sha256> <local-parent>
     firmware-catalog <machine-type> <10|11>
@@ -169,6 +170,12 @@ try
         var capability=AuthenticatedSettings.Inspect(provider.Scan());
         Console.WriteLine(JsonSerializer.Serialize(capability,Codec.Json));
         return capability.Eligible?0:2;
+    }
+    if(args is ["firmware-preflight"])
+    {
+        var report=FirmwarePreflight.Inspect();
+        Console.WriteLine(JsonSerializer.Serialize(report,Codec.Json));
+        return report.Status=="Blocked"?2:0;
     }
     if(args is ["firmware-download",var firmwareId,var firmwareHash,var firmwareParent])
     {
