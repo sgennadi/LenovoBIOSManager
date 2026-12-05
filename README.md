@@ -119,9 +119,18 @@ Cancel before reboot using the exact loader GUID from the schedule result:
 
     LenovoBIOSManager.Cli.exe wim-cancel {loader-guid} --confirm
 
-Cancellation refuses a default/permanent entry, any multi-entry or persistent boot sequence, and entries without the exact application marker and application path read through the typed BCD WMI provider. It exports a backup and removes only the matching pending sequence. It deliberately retains loader/RAM disk objects and image files, including after successful boot; automatic deletion requires additional reference checks and is not implemented. Actual boot remains untested; a successful sequence assignment is not proof of Secure Boot compatibility. Live operations are not invoked in CI.
+Cancellation refuses a default/permanent entry, any multi-entry or persistent boot sequence, and entries without the exact application marker and application path read through the typed BCD WMI provider. It exports a backup and removes only the matching pending sequence. It deliberately retains loader/RAM disk objects and image files, including after successful boot; cleanup of newly marked private pairs is available as a separate experimental CLI operation described below. Actual boot remains untested; a successful sequence assignment is not proof of Secure Boot compatibility. Live operations are not invoked in CI.
 
 Microsoft reference: https://learn.microsoft.com/en-us/windows-hardware/drivers/devtest/bcdedit--bootsequence
+
+## Private WinPE BCD cleanup (experimental)
+
+    LenovoBIOSManager.Cli.exe wim-cleanup-plan C:\Staging\WinPE-...\LiveBoot-...
+    LenovoBIOSManager.Cli.exe wim-cleanup C:\Staging\WinPE-...\LiveBoot-... --confirm
+
+The plan reads a trusted operation journal, inventories BCD objects and element references through WMI, and verifies that the private loader and RAM disk have exact unique markers and no incoming references from other objects. The read-only plan writes diagnostic logs but does not modify the BCD. Cleanup requires administrator rights, no pending UEFI or Windows one-time boot, a known non-target current Windows loader, an unchanged boot menu and a complete reference graph. It exports the BCD before mutation and deletes the exact loader and RAM disk in that order using /nocleanup (no automatic removal of other references). It rereads the graph between deletions and afterward. A failed or ambiguous operation stops, retains remaining objects, and never imports a backup automatically. External privileged BCD writers cannot be excluded atomically; do not run other boot management software concurrently.
+
+Only schema 2 operation journals with unique per-object markers are eligible. Older journals, partial pairs and unrecognized BCD element/device formats are deliberately blocked. The initial graph checker is conservative and may reject otherwise valid configurations. No automatic startup cleanup or image/file deletion is implemented. Native CI exercises this operation on a disposable offline BCD, not on the system BCD. Use the live command only on a test computer.
 
 ## Native Windows integration checks
 

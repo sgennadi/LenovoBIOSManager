@@ -38,6 +38,8 @@ var after=BcdBootStateReader.Read(store);
 Assert(after.Known&&after.DefaultEntry==loader&&after.DisplayOrder.SequenceEqual(new[]{loader})&&after.BootSequence.Length==0,
     "native offline one-time schedule and cancellation preserve permanent menu");
 Assert(Hash(wim)==hash,"one-time BCD integration preserves WIM bytes");
+BcdCleanup.ExerciseOffline(store,log,wim,sdi,loader);
+Assert(Hash(wim)==hash,"native private BCD cleanup preserves image and permanent boot state");
 // The public preparation path must reject a data-only WIM before any staging.
 var result=await WimPreparation.PrepareAsync(wim,sdi,folder,false);
 Assert(result.Status=="Blocked"&&result.Directory is null,"nonbootable WIM cannot enter preparation");

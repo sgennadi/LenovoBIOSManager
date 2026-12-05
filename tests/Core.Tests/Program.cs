@@ -204,6 +204,25 @@ var encoded=new ByteArrayContent(payload);encoded.Headers.ContentEncoding.Add("g
 Check(await RejectTransfer(new(System.Net.HttpStatusCode.OK){Content=encoded},source),"encoded response blocked");
 var truncated=new ByteArrayContent(payload);truncated.Headers.ContentLength=payload.Length+1;
 Check(await RejectTransfer(new(System.Net.HttpStatusCode.OK){Content=truncated},source),"truncated response");
+var cleanupIntent=new BcdCleanupIntent(2,oneTimeId,oneTimeRam,@"C:\WinPE");
+var cleanupObjects=new BcdGraphObject[]{
+    new(testLoader,0x10200003,"Windows",@"\Windows\System32\winload.efi",[]),
+    new(oneTimeId,0x10200003,WimBcdPlan.OneTimeDescription(oneTimeId),@"\Windows\System32\winload.efi",[oneTimeRam]),
+    new(oneTimeRam,0x30000000,WimBcdPlan.OneTimeRamDescription(oneTimeRam),null,[])
+};
+var cleanupGraph=new BcdGraph(true,cleanupObjects,[]);
+Check(BcdCleanupPolicy.Evaluate(cleanupIntent,bcdState,cleanupGraph,testLoader).Status=="Eligible","private pair eligible");
+Check(BcdCleanupPolicy.Evaluate(cleanupIntent with{Schema=1},bcdState,cleanupGraph,testLoader).Status=="Blocked","old journal not deleted");
+Check(BcdCleanupPolicy.Evaluate(cleanupIntent,pendingBcd,cleanupGraph,testLoader).Status=="Blocked","pending sequence blocks cleanup");
+Check(BcdCleanupPolicy.Evaluate(cleanupIntent,bcdState,cleanupGraph,oneTimeId).Status=="Blocked","current loader preserved");
+Check(BcdCleanupPolicy.Evaluate(cleanupIntent,bcdState,cleanupGraph,null).Status=="Blocked","unknown current preserved");
+var sharedGraph=cleanupGraph with{Objects=[cleanupObjects[0] with{References=[oneTimeRam]},cleanupObjects[1],cleanupObjects[2]]};
+Check(BcdCleanupPolicy.Evaluate(cleanupIntent,bcdState,sharedGraph,testLoader).Status=="Blocked","shared ramdisk preserved");
+Check(BcdCleanupPolicy.Evaluate(cleanupIntent,bcdState,cleanupGraph with{Complete=false},testLoader).Status=="Blocked","incomplete graph preserved");
+Check(BcdCleanupPolicy.Evaluate(cleanupIntent,bcdState,cleanupGraph with{Objects=[cleanupObjects[0],cleanupObjects[1]]},testLoader).Status=="Blocked","partial pair preserved");
+Check(BcdCleanupPolicy.Evaluate(cleanupIntent,bcdState,cleanupGraph with{Objects=[cleanupObjects[0]]},testLoader).Status=="AlreadyAbsent","absent pair idempotent");
+Check(BcdCleanupPolicy.SameGraphExcept(cleanupGraph,cleanupGraph with{Objects=[cleanupObjects[0]]},oneTimeId,oneTimeRam),"expected deletion only");
+Check(!BcdCleanupPolicy.SameGraphExcept(cleanupGraph,sharedGraph),"unexpected references detected");
 if(OperatingSystem.IsWindows()){
     string dir=Path.Combine(Path.GetTempPath(),"LenovoBIOSManager-tests-"+Guid.NewGuid());
     try{

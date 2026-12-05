@@ -65,7 +65,7 @@ public static class OneTimeBcd
             if(!File.Exists(backup)||new FileInfo(backup).Length==0)throw new IOException("BCD backup missing.");
             using(var stream=new FileStream(Path.Combine(journal,"Operation.json"),FileMode.CreateNew,FileAccess.Write,FileShare.None))
             {
-                JsonSerializer.Serialize(stream,new{Schema=1,CreatedUtc=DateTimeOffset.UtcNow,
+                JsonSerializer.Serialize(stream,new{Schema=2,CreatedUtc=DateTimeOffset.UtcNow,
                     LoaderId=loader,RamdiskId=ram,Before=before,Directory=folder,
                     Note="Intent written before live BCD mutation. Verify actual state; do not import backup automatically."},Codec.Json);
                 stream.Flush(true);
@@ -179,7 +179,7 @@ public static class OneTimeBcd
         if(!OneTimeBcdPolicy.SamePermanentState(before,after)||after.BootSequence.Length!=0)
             throw new IOException("Cancellation or permanent menu readback mismatch.");
     }
-    private static OneTimeWimResult WithLock(Func<OneTimeWimResult> action)
+    internal static OneTimeWimResult WithLock(Func<OneTimeWimResult> action)
     {
         try
         {
@@ -195,10 +195,13 @@ public static class OneTimeBcd
         }
         catch(Exception ex){return new("Blocked",ex.Message);}
     }
-    private static string Run(string? store,string log,params string[] arguments)
+    internal static string Run(string? store,string log,params string[] arguments)
     {
-        if(arguments.Length==0||arguments[0] is not ("/create" or "/set" or "/enum" or "/bootsequence" or "/export"))
+        if(arguments.Length==0||arguments[0] is not ("/create" or "/set" or "/enum" or "/bootsequence" or "/export" or "/delete"))
             throw new InvalidOperationException("Unexpected BCD command.");
+        if(arguments[0]=="/delete"&&(arguments.Length!=3||
+            !Guid.TryParseExact(arguments[1],"B",out var deleteId)||deleteId==Guid.Empty||arguments[2]!="/nocleanup"))
+            throw new InvalidOperationException("Only a verified exact object deletion without reference cleanup is supported.");
         if(store is not null&&arguments[0]=="/export")throw new InvalidOperationException("No live export in offline test.");
         var start=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"bcdedit.exe")){
             UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};

@@ -14,6 +14,8 @@ static int Help()
     wim-inspect <boot.wim>
     wim-preflight <prepared-folder>
     wim-status
+    wim-cleanup-plan <operation-journal-folder>
+    wim-cleanup <operation-journal-folder> --confirm
     wim-schedule <prepared-folder> --confirm
     wim-cancel <loader-guid> --confirm
     wim-prepare <boot.wim> <boot.sdi> <local-parent> [--backup-bcd]
@@ -80,6 +82,18 @@ try
         var result=await IsoPreparation.PrepareAsync(args[1],args[2],args.Length==4);
         Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));
         return result.Status=="OfflinePrepared"?0:result.Status=="Blocked"?2:3;
+    }
+    if(args is ["wim-cleanup-plan",var cleanupPlan])
+    {
+        var report=BcdCleanup.Inspect(cleanupPlan);
+        Console.WriteLine(JsonSerializer.Serialize(report,Codec.Json));
+        return report.Status is "Eligible" or "AlreadyAbsent"?0:2;
+    }
+    if(args is ["wim-cleanup",var cleanupJournal,"--confirm"])
+    {
+        var result=BcdCleanup.Cleanup(cleanupJournal);
+        Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));
+        return result.Status is "Cleaned" or "AlreadyAbsent"?0:result.Status=="Blocked"?2:3;
     }
     if(args is ["wim-status"])
     {

@@ -85,7 +85,7 @@ public static class WimBcdPlan
         string loader=loaderId.ToString("B"),ram=ramdiskId.ToString("B");
         string device=$"ramdisk=[{drive}]{wimRelative},{ram}";
         return [
-            ["/create",ram,"/d","Lenovo BIOS Manager WinPE RAM disk","/device"],
+            ["/create",ram,"/d",OneTimeRamDescription(ram),"/device"],
             ["/set",ram,"ramdisksdidevice",$"partition={drive}"],
             ["/set",ram,"ramdisksdipath",sdiRelative],
             ["/create",loader,"/d",OneTimeDescription(loaderId),"/application","osloader"],
@@ -97,6 +97,7 @@ public static class WimBcdPlan
             ["/set",loader,"detecthal","yes"]
         ];
     }
+    public static string OneTimeRamDescription(Guid id)=>$"Lenovo BIOS Manager WinPE RAM disk {id:N}";
     public static string OneTimeDescription(Guid id)=>$"Lenovo BIOS Manager One-Time WinPE {id:N}";
     private static (string Drive,string Relative) SplitLocal(string path)
     {
