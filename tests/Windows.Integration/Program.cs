@@ -41,7 +41,8 @@ Assert(Hash(wim)==hash,"one-time BCD integration preserves WIM bytes");
 // The public preparation path must reject a data-only WIM before any staging.
 var result=await WimPreparation.PrepareAsync(wim,sdi,folder,false);
 Assert(result.Status=="Blocked"&&result.Directory is null,"nonbootable WIM cannot enter preparation");
-Console.WriteLine("PASS: native WIMGAPI and offline BCDEdit integration complete. No system BCD mutation or boot attempted.");
+await IsoFixture.TestAsync(wim,folder);
+Console.WriteLine("PASS: native WIMGAPI, ISO and offline BCDEdit integration complete. No system BCD mutation or boot attempted.");
 static string Hash(string path)
 {
     using var file=File.OpenRead(path);

@@ -163,6 +163,13 @@ Check(!OneTimeBcdPolicy.Describe(pendingBcd,appIdentity with{Known=false}).CanCa
 Check(OneTimeBcdPolicy.Describe(pendingBcd with{PersistBootSequence=true},appIdentity).Status=="Persistent","persistent status");
 Check(!OneTimeBcdPolicy.Describe(pendingBcd with{BootSequence=[oneTimeId,testLoader]},appIdentity).CanCancel,"multiple entries not cancellable");
 Check(OneTimeBcdPolicy.Describe(bcdState with{Known=false},null).Status=="Unknown","unknown readback status");
+Check(IsoMediaPolicy.OpticalDeviceName(@"\\.\CDROM12")=="CDROM12","native ISO device identity");
+Check(IsoMediaPolicy.OpticalDeviceName(@"\\.\PhysicalDrive1")==null,"no nonoptical disk mapping");
+Check(IsoMediaPolicy.OpticalDeviceName(@"\\.\CDROM12\extra")==null,"reject unexpected ISO device path");
+Check(IsoMediaPolicy.OpticalDeviceName(@"\\.\CDROM4294967296")==null,"reject oversized optical number");
+Check(IsoMediaPolicy.FindUniqueDrive(@"\Device\CdRom2",[(@"E:\",@"\Device\CdRom1"),(@"F:\",@"\Device\CdRom2")])==@"F:\","map exact optical device");
+Check(IsoMediaPolicy.FindUniqueDrive(@"\Device\CdRom2",[(@"E:\",@"\Device\CdRom2"),(@"F:\",@"\Device\CdRom2")])==null,"ambiguous optical drive blocked");
+Check(IsoMediaPolicy.FindUniqueDrive(@"\Device\CdRom2",[(@"E:\",@"\Device\CdRom1")])==null,"do not guess newly added drive");
 if(OperatingSystem.IsWindows()){
     string dir=Path.Combine(Path.GetTempPath(),"LenovoBIOSManager-tests-"+Guid.NewGuid());
     try{

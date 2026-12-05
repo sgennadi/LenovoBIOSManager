@@ -22,6 +22,8 @@ internal sealed class WimPreparationWindow : Window
     private readonly Button close=new(){Content="Close",IsCancel=true,Padding=new Thickness(10,4,10,4)};
     private readonly Button live=new(){Content="Live Boot...",Padding=new Thickness(10,4,10,4),Margin=new Thickness(0,0,8,0)};
     private string? lastPrepared;
+    private readonly Button inspectIso=new(){Content="Inspect ISO...",Padding=new Thickness(10,4,10,4),Margin=new Thickness(0,0,8,6)};
+    private readonly Button prepareIso=new(){Content="Prepare ISO...",Padding=new Thickness(10,4,10,4),Margin=new Thickness(0,0,8,6)};
     private bool busy;
     public WimPreparationWindow()
     {
@@ -36,6 +38,11 @@ internal sealed class WimPreparationWindow : Window
             try{var paths=WimPreparation.MediaFiles(picker.FolderName);wim.Text=paths.Wim;sdi.Text=paths.Sdi;}
             catch(Exception ex){output.Text=ex.Message;}
         };fields.Children.Add(media);
+        var isoButtons=new WrapPanel{Margin=new Thickness(0,0,0,6)};
+        isoButtons.Children.Add(inspectIso);isoButtons.Children.Add(prepareIso);fields.Children.Add(isoButtons);
+        inspectIso.Click+=async(_,_)=>await RunIsoAsync(false);
+        prepareIso.Click+=async(_,_)=>await RunIsoAsync(true);
+        inspectIso.IsEnabled=prepareIso.IsEnabled=WmiProvider.IsAdministrator();
         AddRow("Boot WIM",wim,()=>PickFile(wim,"Windows image (*.wim)|*.wim"));
         AddRow("Boot SDI",sdi,()=>PickFile(sdi,"Boot SDI (*.sdi)|*.sdi"));
         AddRow("Local staging parent",destination,()=>{var picker=new OpenFolderDialog();if(picker.ShowDialog(this)==true)destination.Text=picker.FolderName;});
@@ -76,6 +83,24 @@ internal sealed class WimPreparationWindow : Window
         output.Text="Checking image hashes, BCD, UEFI, encryption and RAM...";
         try{var report=await Task.Run(()=>WimPreflight.Inspect(folder));output.Text=JsonSerializer.Serialize(report,Codec.Json);}
         catch(Exception ex){output.Text=ex.Message;}
+        finally{busy=false;fields.IsEnabled=true;inspect.IsEnabled=true;prepare.IsEnabled=WmiProvider.IsAdministrator();preflight.IsEnabled=true;live.IsEnabled=true;close.IsEnabled=true;}
+    }
+    private async Task RunIsoAsync(bool copy)
+    {
+        if(busy||!WmiProvider.IsAdministrator())return;
+        var picker=new OpenFileDialog{Title="Select a trusted Windows PE ISO",Filter="ISO image (*.iso)|*.iso",CheckFileExists=true};
+        if(picker.ShowDialog(this)!=true)return;
+        string iso=picker.FileName,d=destination.Text.Trim();bool export=backup.IsChecked==true;
+        busy=true;fields.IsEnabled=false;inspect.IsEnabled=false;prepare.IsEnabled=false;preflight.IsEnabled=false;live.IsEnabled=false;close.IsEnabled=false;
+        output.Text=copy?"Attaching ISO read-only; preparing WIM and SDI...":"Attaching ISO read-only; inspecting boot files...";
+        try
+        {
+            object result=copy?await Task.Run(()=>IsoPreparation.PrepareAsync(iso,d,export)):
+                await Task.Run(()=>IsoPreparation.Inspect(iso));
+            if(result is WimPreparationResult {Status:"OfflinePrepared",Directory:not null} prepared)lastPrepared=prepared.Directory;
+            output.Text=JsonSerializer.Serialize(result,Codec.Json);
+        }
+        catch(Exception ex){output.Text=$"{ex.GetType().Name}: {ex.Message}";}
         finally{busy=false;fields.IsEnabled=true;inspect.IsEnabled=true;prepare.IsEnabled=WmiProvider.IsAdministrator();preflight.IsEnabled=true;live.IsEnabled=true;close.IsEnabled=true;}
     }
     private async Task RunAsync(bool copy)

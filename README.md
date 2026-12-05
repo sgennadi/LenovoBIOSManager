@@ -62,13 +62,24 @@ Run the GUI's WinPE / WIM section, or use:
     LenovoBIOSManager.Cli.exe wim-prepare C:\Images\boot.wim C:\Images\boot.sdi C:\Staging --backup-bcd
     LenovoBIOSManager.Cli.exe wim-prepare-media E:\ C:\Staging --backup-bcd
 
-Create the existing local fixed NTFS staging parent first. Use an administrator-controlled location, with trusted media and restricted access. The media command expects an already mounted ISO or extracted Windows media directory with sources\boot.wim and boot\boot.sdi; it does not mount an ISO file. A readable SMB path can also be used as the source pair. The program does not copy or run scripts outside the WIM. HTTPS downloading is not implemented yet.
+Create the existing local fixed NTFS staging parent first. Use an administrator-controlled location, with trusted media and restricted access. The media command expects an already mounted ISO or extracted Windows media directory with sources\boot.wim and boot\boot.sdi. For a local ISO file use the separate ISO commands below. A readable SMB path can also be used as the source pair. The program does not copy or run scripts outside the WIM. HTTPS downloading is not implemented yet.
 
 WIMGAPI reads the WIM header and XML in query-only mode. Preparation requires an explicitly bootable, single-part AMD64 WindowsPE image, matching metadata, WIM size up to 8 GiB and a recognizable SDI header. Missing installation-type metadata is rejected instead of guessed. This is not cryptographic authentication, malware scanning, full WIM integrity checking or a successful boot test. Only use approved WinPE files. For a real RAM-disk boot the device also needs sufficient RAM and a boot-readable volume; preparation itself does not check BitLocker or change encryption.
 
 Files are copied to a unique staging directory, hashed with SHA-256 and reread to verify the copies. BCDEdit creates a separate Offline.bcd with unique RAM disk and loader identifiers. All modification commands explicitly name that offline store. The optional /export reads the current system BCD into a separate backup file. A successful manifest and BCDEdit log document the result. The shared offline builder additionally reads back the complete store and checks the unique loader/RAM disk GUIDs, boot manager GUID and image filenames. These are configuration checks, not a real boot test. Partial outputs remain on failure; do not treat them as completed. No command in this module changes the active BCD, Secure Boot, BitLocker or UEFI variables; no boot is scheduled and no reboot is performed. Live scheduling and cancellation are a separate experimental CLI pilot described below.
 
 Microsoft references: https://learn.microsoft.com/windows-hardware/manufacture/desktop/wim/dd834971(v=msdn.10) and https://learn.microsoft.com/windows/deployment/configure-a-pxe-server-to-load-windows-pe
+
+## ISO Manager (read-only temporary attachment)
+
+Select **Inspect ISO...** or **Prepare ISO...** in the WinPE window, or use:
+
+    LenovoBIOSManager.Cli.exe iso-inspect C:\Images\WinPE.iso
+    LenovoBIOSManager.Cli.exe iso-prepare C:\Images\WinPE.iso C:\Staging --backup-bcd
+
+The module opens a local fixed-drive ISO with Windows Virtual Disk API and attaches it read-only, without permanent lifetime. It matches the returned optical device with exactly one drive letter via QueryDosDevice; it never guesses by the newest drive or changes letter assignments. The program releases only its own handle on completion/failure and never calls DetachVirtualDisk on an existing image. Already mounted images or systems without a unique assigned optical letter can use Browse mounted ISO / extracted media instead. No PowerShell is needed at runtime. Mounting is not executing media. Only approved ISO files should be selected; the source is not authenticated. Preparation copies only the required WIM/SDI through the existing offline pipeline, not the entire installation media. Neither inspection nor preparation schedules a boot.
+
+References: https://learn.microsoft.com/windows/win32/api/virtdisk/nf-virtdisk-openvirtualdisk and https://learn.microsoft.com/windows/win32/api/virtdisk/ne-virtdisk-attach_virtual_disk_flag
 
 ## WinPE readiness check (read only)
 
@@ -108,7 +119,7 @@ Microsoft reference: https://learn.microsoft.com/en-us/windows-hardware/drivers/
 
 ## Native Windows integration checks
 
-CI runs tests/Run-WindowsIntegration.ps1 after the simulated tests and CLI build. It uses DISM to capture a tiny disposable data-only WIM, verifies the native WIMGAPI metadata and original file hash, confirms that a nonbootable WIM is blocked, and exercises the same offline BCD builder with disposable input paths. The SDI is deliberately synthetic, so this test cannot represent a working WinPE boot. All BCDEdit mutations target the newly created offline store. CI checks that an existing offline store is not overwritten, reads its boot manager through the BCD WMI provider and tests the live-style sequence commands against that disposable offline store only. It removes only the integration fixture directory. Run the test locally only on an elevated disposable Windows VM. No boot or firmware write is attempted.
+CI runs tests/Run-WindowsIntegration.ps1 after the simulated tests and CLI build. It uses DISM to capture a tiny disposable data-only WIM, verifies the native WIMGAPI metadata and original file hash, confirms that a nonbootable WIM is blocked, and exercises the same offline BCD builder with disposable input paths. The SDI is deliberately synthetic, so this test cannot represent a working WinPE boot. All BCDEdit mutations target the newly created offline store. CI checks that an existing offline store is not overwritten, reads its boot manager through the BCD WMI provider and tests the live-style sequence commands against that disposable offline store only. It also generates a disposable data ISO with IMAPI2, mounts it read-only through the ISO module, checks discovery of WIM/SDI and rejects its intentionally nonbootable WIM. No ISO or WIM in this test is a working WinPE. It removes only the integration fixture directory. Run the test locally only on an elevated disposable Windows VM. No boot or firmware write is attempted.
 
 ## Read-only comparison and compliance
 

@@ -8,6 +8,8 @@ static int Help()
     Lenovo BIOS Manager 0.1.0-preview.1 (unofficial)
     scan [--json]
     export <new-file.json>
+    iso-inspect <image.iso>
+    iso-prepare <image.iso> <local-parent> [--backup-bcd]
     wim-inspect <boot.wim>
     wim-preflight <prepared-folder>
     wim-status
@@ -45,6 +47,18 @@ try
             foreach (var warning in scan.Warnings) Console.Error.WriteLine(warning);
         }
         return scan.IsLenovo && scan.Settings.Length > 0 ? 0 : 2;
+    }
+    if(args is ["iso-inspect",var isoPath])
+    {
+        var result=IsoPreparation.Inspect(isoPath);
+        Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));
+        return result.Status=="Eligible"?0:result.Status=="NotEligible"?2:3;
+    }
+    if(args is ["iso-prepare",_,_] or ["iso-prepare",_,_,"--backup-bcd"])
+    {
+        var result=await IsoPreparation.PrepareAsync(args[1],args[2],args.Length==4);
+        Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));
+        return result.Status=="OfflinePrepared"?0:result.Status=="Blocked"?2:3;
     }
     if(args is ["wim-status"])
     {
