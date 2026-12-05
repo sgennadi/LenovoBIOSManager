@@ -270,6 +270,17 @@ Check(smartRejected,"profile rejects case-colliding names");
 string profileTemp=Path.Combine(Path.GetTempPath(),"lbm-profile-"+Guid.NewGuid()+".json");
 try{SmartProfiles.Save(profileTemp,smart);Check(SmartProfiles.Load(profileTemp).Settings.SequenceEqual(smart.Settings),"profile round trip");}
 finally{if(File.Exists(profileTemp))File.Delete(profileTemp);}
+var batchInventory=valid with {Settings=[valid.Settings[0],new("AfterPowerLoss","Disable","AfterPowerLoss,Disable")]};
+var batchProfile=SmartProfiles.Capture(batchInventory,"Batch",["WakeOnLAN","AfterPowerLoss"]) with
+    {Settings=[new("WakeOnLAN","Enable"),new("AfterPowerLoss","Enable")]};
+var batchPlan=SmartProfiles.Plan(batchProfile,batchInventory,_=>choices);
+Check(ProfileApplyPolicy.BlockReason(batchProfile,batchPlan)==null,"complete batch plan eligible");
+Check(ProfileApplyPolicy.BlockReason(batchProfile,batchPlan with{SameModelAndBios=false})!=null,"batch model mismatch blocked");
+Check(ProfileApplyPolicy.BlockReason(batchProfile,batchPlan with{Rows=[batchPlan.Rows[0]]})!=null,"incomplete batch blocked");
+Check(ProfileApplyPolicy.BlockReason(batchProfile,batchPlan with{Rows=[batchPlan.Rows[0],batchPlan.Rows[1] with{Status="UnsupportedValue"}]})!=null,"unsupported batch row blocks whole profile");
+var aliasInventory=valid with{Settings=[new("AfterPowerLoss","Disable","AfterPowerLoss,Disable"),new("ACPowerRecovery","Disable","ACPowerRecovery,Disable")]};
+var aliasProfile=SmartProfiles.Capture(aliasInventory,"Aliases",["AfterPowerLoss","ACPowerRecovery"]);
+Check(ProfileApplyPolicy.BlockReason(aliasProfile,SmartProfiles.Plan(aliasProfile,aliasInventory,_=>choices))!=null,"overlapping alias group blocked");
 if(OperatingSystem.IsWindows()){
     string dir=Path.Combine(Path.GetTempPath(),"LenovoBIOSManager-tests-"+Guid.NewGuid());
     try{
@@ -287,6 +298,32 @@ if(OperatingSystem.IsWindows()){
         string file=Path.Combine(dir,"blocked");File.WriteAllText(file,"test");f=new Fake(valid,choices);
         try{new ChangeService(f).Apply(change,file);}catch(IOException){}
         Check(f.Calls.Count==0,"backup failure prevents writing");
+        f=new Fake(batchInventory,choices);
+        var batchResult=new ProfileApplyService(f).Apply(batchProfile,batchPlan,dir);
+        Check(batchResult.Status=="SavedPendingReboot"&&batchResult.StagedCount==2&&batchResult.SaveAcknowledged&&
+            f.Calls.SequenceEqual(new[]{"stage","stage","save"})&&File.Exists(batchResult.BackupPath)&&File.Exists(batchResult.BackupPath+".result.json"),"batch stages all then saves once");
+        f=new Fake(batchInventory,choices){FailStageNumber=2};
+        batchResult=new ProfileApplyService(f).Apply(batchProfile,batchPlan,dir);
+        Check(batchResult.Status=="StageFailed"&&batchResult.StagedCount==1&&!batchResult.SaveAcknowledged&&
+            f.Calls.SequenceEqual(new[]{"stage","stage"}),"second stage failure never saves");
+        f=new Fake(batchInventory,choices){SaveResult="Access Denied"};
+        batchResult=new ProfileApplyService(f).Apply(batchProfile,batchPlan,dir);
+        Check(batchResult.Status=="SaveFailed"&&f.Calls.SequenceEqual(new[]{"stage","stage","save"}),"batch save failure not retried");
+        f=new Fake(batchInventory,["Disable"]);
+        batchResult=new ProfileApplyService(f).Apply(batchProfile,batchPlan,dir);
+        Check(batchResult.Status=="Blocked"&&f.Calls.Count==0,"unsupported choice blocks entire batch");
+        f=new Fake(batchInventory with{PasswordState=2},choices);
+        batchResult=new ProfileApplyService(f).Apply(batchProfile,batchPlan,dir);
+        Check(batchResult.Status=="Blocked"&&f.Calls.Count==0,"protected batch blocked");
+        f=new Fake(batchInventory,choices);
+        batchResult=new ProfileApplyService(f).Apply(batchProfile,batchPlan,file);
+        Check(batchResult.Status=="Blocked"&&f.Calls.Count==0,"batch backup failure prevents stage");
+        f=new Fake(batchInventory,choices){ThrowOnStage=true};
+        batchResult=new ProfileApplyService(f).Apply(batchProfile,batchPlan,dir);
+        Check(batchResult.Status=="UnknownWriteState"&&f.Calls.SequenceEqual(new[]{"stage"}),"batch exception stops");
+        f=new Fake(batchInventory,choices){NextScan=batchInventory with{Settings=[batchInventory.Settings[0] with{Value="Changed"},batchInventory.Settings[1]]}};
+        batchResult=new ProfileApplyService(f).Apply(batchProfile,batchPlan,dir);
+        Check(batchResult.Status=="Blocked"&&f.Calls.Count==0,"changed inventory after backup blocks all writes");
     }finally{if(Directory.Exists(dir))Directory.Delete(dir,true);}
 }
 Console.WriteLine($"{tests} tests passed (simulated provider; no actual BIOS access).");
@@ -296,9 +333,12 @@ sealed class Fake(Inventory inventory,string[] choices):IBiosProvider
     public string StageResult {get;init;}="Success";
     public string SaveResult {get;init;}="Success";
     public bool ThrowOnStage {get;init;}
-    public Inventory Scan()=>inventory;
+    public int FailStageNumber {get;init;}
+    public Inventory? NextScan {get;init;}
+    private int scans;
+    public Inventory Scan()=>++scans>1&&NextScan is not null?NextScan:inventory;
     public string[] Selections(string name)=>choices;
-    public string Stage(string name,string value){Calls.Add("stage");if(ThrowOnStage)throw new IOException();return StageResult;}
+    public string Stage(string name,string value){Calls.Add("stage");if(ThrowOnStage)throw new IOException();return FailStageNumber>0&&Calls.Count==FailStageNumber?"System Busy":StageResult;}
     public string Save(){Calls.Add("save");return SaveResult;}
 }
 

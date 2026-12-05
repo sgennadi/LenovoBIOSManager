@@ -29,6 +29,7 @@ static int Help()
     selections <exact-setting-name>
     profile-capture <inventory.json> <new-profile.json> <profile-name> <exact-setting-name> [...]
     profile-plan <profile.json>
+    profile-apply <profile.json> <approved-plan.json> --confirm
     compare <reference.json> <current.json>
     verify <reference.json>
     plan <exact-setting-name> <new-value>
@@ -187,6 +188,15 @@ try
         var result=SmartProfiles.Plan(profile,provider.Scan(),provider.Selections);
         Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));
         return result.AllMatched?0:2;
+    }
+    if(args is ["profile-apply",var approvedProfilePath,var approvedPlanPath,"--confirm"])
+    {
+        if(!WmiProvider.IsAdministrator()){Console.Error.WriteLine("Administrator required.");return 2;}
+        var profile=SmartProfiles.Load(approvedProfilePath);
+        var plan=ProfileApplyPolicy.LoadPlan(approvedPlanPath);
+        var result=new ProfileApplyService(provider).Apply(profile,plan,WmiProvider.BackupDirectory);
+        Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));
+        return result.Status is "SavedPendingReboot" or "AlreadyMatched"?0:result.Status=="Blocked"?2:3;
     }
     if (args is ["compare", var referencePath, var currentPath])
     {

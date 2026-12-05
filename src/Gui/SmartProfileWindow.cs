@@ -20,17 +20,22 @@ internal sealed class SmartProfileWindow : Window
     private readonly Button import=new(){Content="Load and check profile",Padding=new Thickness(10,5,10,5),Margin=new Thickness(0,0,8,4)};
     private readonly Button copy=new(){Content="Copy plan",Padding=new Thickness(10,5,10,5),Margin=new Thickness(0,0,8,4)};
     private readonly Button close=new(){Content="Close",Padding=new Thickness(10,5,10,5),IsCancel=true};
+    private readonly Button apply=new(){Content="Apply checked profile",Padding=new Thickness(10,5,10,5),Margin=new Thickness(0,0,8,4)};
+    private readonly bool allowWrite;
+    private SmartProfile? loadedProfile;
+    private SmartProfilePlan? checkedPlan;
     private bool busy;
+    public bool WriteAttempted {get;private set;}
     private sealed record Selection(string Name,string Value){public string Display=>$"{Name} = {Value}";}
-    public SmartProfileWindow(Inventory snapshot)
+    public SmartProfileWindow(Inventory snapshot,bool allowWrite)
     {
-        baseline=snapshot;
-        Title="Smart BIOS Profiles — read only";Width=810;Height=650;MinWidth=540;MinHeight=430;
+        baseline=snapshot;this.allowWrite=allowWrite;
+        Title="Smart BIOS Profiles — pilot";Width=810;Height=650;MinWidth=540;MinHeight=430;
         WindowStartupLocation=WindowStartupLocation.CenterOwner;
         var root=new DockPanel{Margin=new Thickness(16)};
         var head=new StackPanel();
         head.Children.Add(new TextBlock{Text="Smart BIOS Profiles",FontSize=22,FontWeight=FontWeights.SemiBold});
-        head.Children.Add(new TextBlock{Text="Select settings from the last BIOS scan to capture a focused baseline, or open a profile to check a fresh scan. No firmware writes are performed.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,6,0,10)});
+        head.Children.Add(new TextBlock{Text="Select settings from the last BIOS scan to capture a focused baseline, or open a profile to check a fresh scan. Preview first; applying requires a password-free matching firmware, all rows eligible, and explicit confirmation.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,6,0,10)});
         head.Children.Add(new TextBlock{Text="Profile name"});head.Children.Add(label);
         head.Children.Add(new TextBlock{Text="Select parameters (Ctrl / Shift for multiple)"});
         settings.ItemsSource=snapshot.Settings.Where(s=>Policy.IsPilotSetting(s.Name)&&Policy.IsSafeToken(s.Value))
@@ -39,10 +44,11 @@ internal sealed class SmartProfileWindow : Window
         settings.DisplayMemberPath="Display";head.Children.Add(settings);head.Children.Add(status);
         DockPanel.SetDock(head,Dock.Top);root.Children.Add(head);
         var buttons=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,8,0,0)};
-        foreach(var b in new[]{capture,import,copy,close})buttons.Children.Add(b);
+        foreach(var b in new[]{capture,import,apply,copy,close})buttons.Children.Add(b);
         DockPanel.SetDock(buttons,Dock.Bottom);root.Children.Add(buttons);root.Children.Add(result);Content=root;
         capture.Click+=(_,_)=>Capture();
         import.Click+=async(_,_)=>await CheckAsync();
+        apply.Click+=async(_,_)=>await ApplyAsync();
         copy.Click+=(_,_)=>{try{if(result.Text.Length>0)Clipboard.SetText(result.Text);}catch(Exception ex){status.Text=ex.Message;}};
         close.Click+=(_,_)=>Close();Closing+=(_,e)=>{if(busy)e.Cancel=true;};
         settings.SelectionChanged+=(_,_)=>Update();
@@ -52,10 +58,12 @@ internal sealed class SmartProfileWindow : Window
     private void Update()
     {
         capture.IsEnabled=!busy&&settings.SelectedItems.Count>0;import.IsEnabled=close.IsEnabled=!busy;
+        apply.IsEnabled=!busy&&allowWrite&&!WriteAttempted&&WmiProvider.IsAdministrator()&&loadedProfile is not null&&checkedPlan is not null&&!checkedPlan.AllMatched&&ProfileApplyPolicy.BlockReason(loadedProfile,checkedPlan) is null;
         copy.IsEnabled=!busy&&result.Text.Length>0;settings.IsEnabled=label.IsEnabled=!busy;
     }
     private void Capture()
     {
+        loadedProfile=null;checkedPlan=null;
         try
         {
             var profile=SmartProfiles.Capture(baseline,label.Text.Trim(),settings.SelectedItems.Cast<Selection>().Select(s=>s.Name));
@@ -67,14 +75,33 @@ internal sealed class SmartProfileWindow : Window
         catch(Exception ex){status.Text=ex.Message;}
         finally{Update();}
     }
+    private async Task ApplyAsync()
+    {
+        if(!apply.IsEnabled||loadedProfile is null||checkedPlan is null)return;
+        var profile=loadedProfile;var plan=checkedPlan;
+        string changes=string.Join("\n",plan.Rows.Where(r=>r.Status=="PilotCandidate").Select(r=>$"{r.Name}: {r.Current} -> {r.Desired}"));
+        if(MessageBox.Show(this,$"Apply to this test computer?\n\n{changes}\n\nRestart before this operation if any BIOS changes may be pending. Close other firmware utilities. A backup is written first. No automatic retry or reboot; this is not an atomic transaction.",
+            "Confirm BIOS profile",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+        busy=true;WriteAttempted=true;Update();status.Text="Revalidating and applying checked profile...";
+        try
+        {
+            var report=await Task.Run(()=>new ProfileApplyService(provider).Apply(profile,plan,WmiProvider.BackupDirectory));
+            result.Text=JsonSerializer.Serialize(report,Codec.Json);status.Text=report.Status+": "+report.Message;
+        }
+        catch(Exception){status.Text="Result uncertain; inspect firmware before another attempt.";}
+        finally{loadedProfile=null;checkedPlan=null;busy=false;Update();}
+    }
     private async Task CheckAsync()
     {
         var picker=new OpenFileDialog{Filter="BIOS profile (*.json)|*.json",CheckFileExists=true};
         if(picker.ShowDialog(this)!=true)return;
+        loadedProfile=null;checkedPlan=null;
         busy=true;Update();status.Text="Reading current BIOS and firmware choices...";
         try
         {
-            var report=await Task.Run(()=>SmartProfiles.Plan(SmartProfiles.Load(picker.FileName),provider.Scan(),provider.Selections));
+            var profile=SmartProfiles.Load(picker.FileName);
+            var report=await Task.Run(()=>SmartProfiles.Plan(profile,provider.Scan(),provider.Selections));
+            loadedProfile=profile;checkedPlan=report;
             result.Text=JsonSerializer.Serialize(report,Codec.Json);
             status.Text=$"Matched: {report.Rows.Count(r=>r.Status=="Matched")} / {report.Rows.Length}; candidates: {report.Rows.Count(r=>r.Status=="PilotCandidate")}. No changes made.";
         }

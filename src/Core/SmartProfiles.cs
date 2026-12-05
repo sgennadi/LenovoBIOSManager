@@ -79,7 +79,7 @@ public static class SmartProfiles
             try
             {
                 reason=Policy.Validate(target,change,readSelections(setting.Name));
-                results.Add(reason is null?Row("PilotCandidate","Exact firmware selection; still requires individual confirmation and fresh validation.",current):
+                results.Add(reason is null?Row("PilotCandidate","Exact firmware selection; requires explicit confirmation and fresh validation.",current):
                     Row("UnsupportedValue",reason,current));
             }
             catch(Exception ex){results.Add(Row("Unavailable","Selection query failed ("+ex.GetType().Name+").",current));}

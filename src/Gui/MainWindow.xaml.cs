@@ -69,10 +69,12 @@ public partial class MainWindow : Window
         dialog.ShowDialog();
         if(dialog.WriteAttempted){writeAttempted=true;await ScanAsync();Status.Text="Password operation attempted. Verify BIOS before further writes.";}
     }
-    private void ProfileClick(object sender,RoutedEventArgs e)
+    private async void ProfileClick(object sender,RoutedEventArgs e)
     {
         if(busy||inventory is null)return;
-        new SmartProfileWindow(inventory){Owner=this}.ShowDialog();
+        var dialog=new SmartProfileWindow(inventory,!writeAttempted){Owner=this};
+        dialog.ShowDialog();
+        if(dialog.WriteAttempted){writeAttempted=true;await ScanAsync();Status.Text="Profile operation attempted. Verify firmware before further writes.";}
     }
     private void WimClick(object sender,RoutedEventArgs e)
     {
