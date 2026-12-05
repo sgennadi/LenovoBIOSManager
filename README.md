@@ -54,6 +54,22 @@ A JSON diagnostic snapshot is written before mutation. It is not a raw firmware 
 
 References: https://uefi.org/specs/UEFI/2.11/03_Boot_Manager.html and https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-getfirmwareenvironmentvariableexw
 
+## WinPE / WIM Boot Manager: offline preparation
+
+Run the GUI's WinPE / WIM section, or use:
+
+    LenovoBIOSManager.Cli.exe wim-inspect C:\Images\boot.wim
+    LenovoBIOSManager.Cli.exe wim-prepare C:\Images\boot.wim C:\Images\boot.sdi C:\Staging --backup-bcd
+    LenovoBIOSManager.Cli.exe wim-prepare-media E:\ C:\Staging --backup-bcd
+
+Create the existing local fixed NTFS staging parent first. Use an administrator-controlled location, with trusted media and restricted access. The media command expects an already mounted ISO or extracted Windows media directory with sources\boot.wim and boot\boot.sdi; it does not mount an ISO file. A readable SMB path can also be used as the source pair. The program does not copy or run scripts outside the WIM. HTTPS downloading is not implemented yet.
+
+WIMGAPI reads the WIM header and XML in query-only mode. Preparation requires an explicitly bootable, single-part AMD64 WindowsPE image, matching metadata, WIM size up to 8 GiB and a recognizable SDI header. Missing installation-type metadata is rejected instead of guessed. This is not cryptographic authentication, malware scanning, full WIM integrity checking or a successful boot test. Only use approved WinPE files. For a real RAM-disk boot the device also needs sufficient RAM and a boot-readable volume; preparation itself does not check BitLocker or change encryption.
+
+Files are copied to a unique staging directory, hashed with SHA-256 and reread to verify the copies. BCDEdit creates a separate Offline.bcd with unique RAM disk and loader identifiers. All modification commands explicitly name that offline store. The optional /export reads the current system BCD into a separate backup file. A successful manifest and BCDEdit log document the result. Partial outputs remain on failure; do not treat them as completed. No command in this module changes the active BCD, Secure Boot, BitLocker or UEFI variables; no boot is scheduled and no reboot is performed. Live scheduling and cancellation require a separate validated implementation.
+
+Microsoft references: https://learn.microsoft.com/windows-hardware/manufacture/desktop/wim/dd834971(v=msdn.10) and https://learn.microsoft.com/windows/deployment/configure-a-pxe-server-to-load-windows-pe
+
 ## Read-only comparison and compliance
 
 Use Compare in the GUI to compare the current in-memory inventory with a previously exported JSON snapshot. Rescan before comparing to obtain current firmware observations. CLI `compare` compares two files offline; `verify` reads the current machine. Changed, missing, extra, and ambiguous exact-case setting names are reported. Cross-model comparisons are informational only; firmware version differences, duplicate setting names, or WMI warnings prevent a compliant result. The comparison does not establish security compliance or password equivalence, and does not stage or apply any settings. CLI returns 0 for an exact comparable match, 2 for differences/incomplete comparison, 3 on invalid input. Reports can be exported to JSON.

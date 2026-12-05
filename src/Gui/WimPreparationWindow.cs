@@ -1,0 +1,80 @@
+using System.IO;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Controls;
+using Microsoft.Win32;
+using LenovoBiosManager.Core;
+using LenovoBiosManager.Windows;
+
+namespace LenovoBiosManager.Gui;
+
+internal sealed class WimPreparationWindow : Window
+{
+    private readonly TextBox wim=new(){Margin=new Thickness(0,0,8,0)};
+    private readonly TextBox sdi=new(){Margin=new Thickness(0,0,8,0)};
+    private readonly TextBox destination=new(){Margin=new Thickness(0,0,8,0),Text=Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments)};
+    private readonly TextBox output=new(){IsReadOnly=true,TextWrapping=TextWrapping.Wrap,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
+    private readonly CheckBox backup=new(){Content="Export a backup of the current system BCD (read-only)",IsChecked=true,Margin=new Thickness(0,5,0,8)};
+    private readonly StackPanel fields=new();
+    private readonly Button inspect=new(){Content="Inspect WIM",Padding=new Thickness(10,4,10,4),Margin=new Thickness(0,0,8,0)};
+    private readonly Button prepare=new(){Content="Prepare offline",Padding=new Thickness(10,4,10,4),Margin=new Thickness(0,0,8,0)};
+    private readonly Button close=new(){Content="Close",IsCancel=true,Padding=new Thickness(10,4,10,4)};
+    private bool busy;
+    public WimPreparationWindow()
+    {
+        Title="WinPE / WIM Boot Manager — offline preparation";
+        Width=850;Height=650;MinWidth=540;MinHeight=430;WindowStartupLocation=WindowStartupLocation.CenterOwner;
+        var root=new DockPanel{Margin=new Thickness(16)};
+        fields.Children.Add(new TextBlock{Text="Select trusted x64 WinPE files, or browse a mounted ISO. This stage copies files, validates metadata and creates an isolated BCD store. It does not schedule or reboot.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,12)});
+        var media=new Button{Content="Browse mounted ISO / extracted media",HorizontalAlignment=HorizontalAlignment.Left,Padding=new Thickness(10,4,10,4),Margin=new Thickness(0,0,0,10)};
+        media.Click+=(_,_)=>{
+            var picker=new OpenFolderDialog{Title="Select mounted media root"};
+            if(picker.ShowDialog(this)!=true)return;
+            try{var paths=WimPreparation.MediaFiles(picker.FolderName);wim.Text=paths.Wim;sdi.Text=paths.Sdi;}
+            catch(Exception ex){output.Text=ex.Message;}
+        };fields.Children.Add(media);
+        AddRow("Boot WIM",wim,()=>PickFile(wim,"Windows image (*.wim)|*.wim"));
+        AddRow("Boot SDI",sdi,()=>PickFile(sdi,"Boot SDI (*.sdi)|*.sdi"));
+        AddRow("Local staging parent",destination,()=>{var picker=new OpenFolderDialog();if(picker.ShowDialog(this)==true)destination.Text=picker.FolderName;});
+        fields.Children.Add(backup);
+        DockPanel.SetDock(fields,Dock.Top);root.Children.Add(fields);
+        var buttons=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,10,0,0)};
+        buttons.Children.Add(inspect);buttons.Children.Add(prepare);buttons.Children.Add(close);
+        DockPanel.SetDock(buttons,Dock.Bottom);root.Children.Add(buttons);root.Children.Add(output);Content=root;
+        inspect.Click+=async(_,_)=>await RunAsync(false);
+        prepare.Click+=async(_,_)=>await RunAsync(true);
+        close.Click+=(_,_)=>Close();
+        Closing+=(_,e)=>{if(busy)e.Cancel=true;};
+        prepare.IsEnabled=WmiProvider.IsAdministrator();
+        if(!prepare.IsEnabled)output.Text="Run as administrator for offline preparation. WIM metadata inspection is available without elevation.";
+    }
+    private void AddRow(string label,TextBox box,Action browse)
+    {
+        fields.Children.Add(new TextBlock{Text=label,Margin=new Thickness(0,0,0,3)});
+        var row=new DockPanel{Margin=new Thickness(0,0,0,8)};
+        var button=new Button{Content="Browse",Padding=new Thickness(10,4,10,4)};
+        button.Click+=(_,_)=>browse();DockPanel.SetDock(button,Dock.Right);row.Children.Add(button);
+        row.Children.Add(box);fields.Children.Add(row);
+    }
+    private void PickFile(TextBox target,string filter)
+    {
+        var picker=new OpenFileDialog{Filter=filter,CheckFileExists=true};
+        if(picker.ShowDialog(this)==true)target.Text=picker.FileName;
+    }
+    private async Task RunAsync(bool copy)
+    {
+        if(busy)return;
+        string w=wim.Text.Trim(),s=sdi.Text.Trim(),d=destination.Text.Trim();
+        bool export=backup.IsChecked==true;
+        busy=true;fields.IsEnabled=false;inspect.IsEnabled=false;prepare.IsEnabled=false;close.IsEnabled=false;
+        output.Text=copy?"Preparing and hashing files. Large WIMs may take time...":"Reading WIM metadata...";
+        try
+        {
+            object result=copy?await Task.Run(()=>WimPreparation.PrepareAsync(w,s,d,export)):
+                await Task.Run(()=>WimReader.Inspect(w));
+            output.Text=JsonSerializer.Serialize(result,Codec.Json);
+        }
+        catch(Exception ex){output.Text=$"{ex.GetType().Name}: {ex.Message}";}
+        finally{busy=false;fields.IsEnabled=true;inspect.IsEnabled=true;prepare.IsEnabled=WmiProvider.IsAdministrator();close.IsEnabled=true;}
+    }
+}

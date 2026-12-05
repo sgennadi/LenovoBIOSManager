@@ -24,6 +24,7 @@ public partial class MainWindow : Window
         busy = value;
         ScanButton.IsEnabled = !busy;
         BootButton.IsEnabled = !busy;
+        WimButton.IsEnabled = !busy;
         ExportButton.IsEnabled = !busy && inventory?.Settings.Length > 0;
         CompareButton.IsEnabled = !busy && inventory?.Settings.Length > 0;
         SettingsGrid.IsEnabled = !busy;
@@ -58,6 +59,11 @@ public partial class MainWindow : Window
         }
         catch (Exception ex) { DeviceInfo.Text = "Inventory unavailable"; Capabilities.Text = ""; Diagnostics.Text = ex.ToString(); Status.Text = "Scan failed."; }
         finally { SetBusy(false); }
+    }
+    private void WimClick(object sender,RoutedEventArgs e)
+    {
+        if(busy)return;
+        new WimPreparationWindow(){Owner=this}.ShowDialog();
     }
     private async void BootClick(object sender,RoutedEventArgs e)
     {

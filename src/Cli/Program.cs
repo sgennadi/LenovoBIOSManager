@@ -8,6 +8,9 @@ static int Help()
     Lenovo BIOS Manager 0.1.0-preview.1 (unofficial)
     scan [--json]
     export <new-file.json>
+    wim-inspect <boot.wim>
+    wim-prepare <boot.wim> <boot.sdi> <local-parent> [--backup-bcd]
+    wim-prepare-media <mounted-iso-root> <local-parent> [--backup-bcd]
     boot-list
     boot-next <BootNNNN> --confirm [--recovery-ready]
     boot-cancel <BootNNNN> --confirm
@@ -38,6 +41,23 @@ try
             foreach (var warning in scan.Warnings) Console.Error.WriteLine(warning);
         }
         return scan.IsLenovo && scan.Settings.Length > 0 ? 0 : 2;
+    }
+    if(args is ["wim-inspect",var wimPath])
+    {
+        var info=WimReader.Inspect(wimPath);
+        Console.WriteLine(JsonSerializer.Serialize(info,Codec.Json));
+        return info.Eligible?0:2;
+    }
+    if(args is ["wim-prepare",_,_,_] or ["wim-prepare",_,_,_,"--backup-bcd"] or
+        ["wim-prepare-media",_,_] or ["wim-prepare-media",_,_,"--backup-bcd"])
+    {
+        bool media=args[0]=="wim-prepare-media";
+        var source=media?WimPreparation.MediaFiles(args[1]):(Wim:args[1],Sdi:args[2]);
+        string parent=args[media?2:3];
+        bool export=args.Length==(media?4:5);
+        var result=await WimPreparation.PrepareAsync(source.Wim,source.Sdi,parent,export);
+        Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));
+        return result.Status=="OfflinePrepared"?0:result.Status=="Blocked"?2:3;
     }
     if (args is ["boot-list"])
     {

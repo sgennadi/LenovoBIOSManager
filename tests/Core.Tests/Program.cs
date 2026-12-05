@@ -100,6 +100,26 @@ Check(BootNextPolicy.ValidateCancel(1,7,1)==null,"explicit matching cancel");
 Check(BootNextPolicy.ValidateCancel(2,7,1)!=null,"changed pending entry not cancelled");
 Check(BootNextPolicy.ValidateCancel(1,0x27,1)!=null,"authenticated variable deletion blocked");
 Check(BootNextPolicy.ValidateCancel(null,0,1)!=null,"no pending entry");
+var winpeXml="<WIM><IMAGE INDEX=\"1\"><NAME>WinPE</NAME><WINDOWS><ARCH>9</ARCH><INSTALLATIONTYPE>WindowsPE</INSTALLATIONTYPE></WINDOWS></IMAGE></WIM>";
+var winpeImages=WimMetadata.Parse(winpeXml);
+var wimInfo=new WimReport(1,1,1,1,500000000,winpeImages,[]);
+Check(wimInfo.Eligible,"x64 WinPE metadata and boot index");
+Check(!(wimInfo with{BootIndex=0}).Eligible,"nonbootable install image rejected");
+Check(!(wimInfo with{TotalParts=2}).Eligible,"split WIM rejected");
+Check(!(wimInfo with{Images=[winpeImages[0] with{Architecture="12"}]}).Eligible,"ARM64 WIM blocked by x64 preview");
+Check(!(wimInfo with{Images=[winpeImages[0] with{InstallationType="Client"}]}).Eligible,"non-WinPE rejected");
+Check(!(wimInfo with{Warnings=["partial metadata"]}).Eligible,"incomplete WIM metadata");
+Check(WimMetadata.IsSdiHeader("$SDI0001"u8)&&!WimMetadata.IsSdiHeader("Not SDI!"u8),"SDI header");
+Reject(()=>WimMetadata.Parse("<WIM><IMAGE INDEX=\"1\"/><IMAGE INDEX=\"1\"/></WIM>"),"duplicate WIM indexes");
+bool dtdRejected=false;try{WimMetadata.Parse("<!DOCTYPE WIM [<!ENTITY x SYSTEM 'file:///test'>]><WIM>&x;</WIM>");}catch(System.Xml.XmlException){dtdRejected=true;}
+Check(dtdRejected,"WIM XML DTD rejected");
+Guid testLoader=Guid.NewGuid(),testRam=Guid.NewGuid();
+var plan=WimBcdPlan.Build(@"C:\WinPE\Offline.bcd",@"C:\WinPE\boot.wim",@"C:\WinPE\boot.sdi",testLoader,testRam);
+Check(plan[0].SequenceEqual(new[]{"/createstore",@"C:\WinPE\Offline.bcd"})&&plan.Skip(1).All(a=>a[0]=="/store"&&a[1]==@"C:\WinPE\Offline.bcd"),"all BCD commands explicitly offline");
+Check(plan.Any(a=>a.Contains(@"ramdisk=[C:]\WinPE\boot.wim,"+testRam.ToString("B"))),"unique RAM disk options");
+Check(plan.Any(a=>a.Contains(@"\Windows\System32\winload.efi")),"UEFI WinPE loader");
+bool invalidPath=false;try{WimBcdPlan.Build(@"C:\WinPE\Offline.bcd",@"C:\a,b\boot.wim",@"C:\WinPE\boot.sdi",testLoader,testRam);}catch(ArgumentException){invalidPath=true;}
+Check(invalidPath,"reject BCD delimiter in path");
 if(OperatingSystem.IsWindows()){
     string dir=Path.Combine(Path.GetTempPath(),"LenovoBIOSManager-tests-"+Guid.NewGuid());
     try{
