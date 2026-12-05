@@ -170,6 +170,40 @@ Check(IsoMediaPolicy.OpticalDeviceName(@"\\.\CDROM4294967296")==null,"reject ove
 Check(IsoMediaPolicy.FindUniqueDrive(@"\Device\CdRom2",[(@"E:\",@"\Device\CdRom1"),(@"F:\",@"\Device\CdRom2")])==@"F:\","map exact optical device");
 Check(IsoMediaPolicy.FindUniqueDrive(@"\Device\CdRom2",[(@"E:\",@"\Device\CdRom2"),(@"F:\",@"\Device\CdRom2")])==null,"ambiguous optical drive blocked");
 Check(IsoMediaPolicy.FindUniqueDrive(@"\Device\CdRom2",[(@"E:\",@"\Device\CdRom1")])==null,"do not guess newly added drive");
+byte[] payload="Network test"u8.ToArray();
+string digest=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(payload));
+var source=MediaDownload.Source("https://example.invalid/boot.wim",digest,"WIM",1000,false);
+bool RejectUrl(string url,string hash,bool allow)
+{
+    try{_=MediaDownload.Source(url,hash,"test",1000,allow);return false;}catch(ArgumentException){return true;}
+}
+Check(RejectUrl("http://example.invalid/boot.wim",digest,false),"HTTP opt-in");
+Check(MediaDownload.Source("http://example.invalid/boot.wim",digest,"WIM",1000,true).Uri.Scheme=="http","explicit HTTP");
+Check(RejectUrl("https://user:pass@example.invalid/boot.wim",digest,false),"no embedded credentials");
+Check(RejectUrl("https://example.invalid/wim?key=x",digest,false),"no query tokens");
+Check(RejectUrl("file:///C:/boot.wim",digest,true),"no file scheme");
+Check(RejectUrl("https://example.invalid/wim","bad",false),"trusted hash required");
+async Task<bool> RejectTransfer(HttpResponseMessage response,DownloadSource input)
+{
+    using var client=new HttpClient(new HttpFixture(response));
+    using var output=new MemoryStream();
+    try{await MediaDownload.CopyAsync(client,input,output,null,null,CancellationToken.None);return false;}
+    catch(Exception ex) when(ex is IOException or HttpRequestException or InvalidDataException){return true;}
+}
+using(var client=new HttpClient(new HttpFixture(new(System.Net.HttpStatusCode.OK){Content=new ByteArrayContent(payload)})))
+using(var output=new MemoryStream())
+{
+    var transferred=await MediaDownload.CopyAsync(client,source,output,null,null,CancellationToken.None);
+    Check(transferred.Sha256==digest&&output.ToArray().SequenceEqual(payload),"verified transfer");
+}
+Check(await RejectTransfer(new(System.Net.HttpStatusCode.OK){Content=new ByteArrayContent(payload)},source with{Sha256=new string('0',64)}),"bad hash");
+Check(await RejectTransfer(new(System.Net.HttpStatusCode.Redirect){Content=new ByteArrayContent(payload)},source),"redirect blocked");
+Check(await RejectTransfer(new(System.Net.HttpStatusCode.PartialContent){Content=new ByteArrayContent(payload)},source),"partial blocked");
+Check(await RejectTransfer(new(System.Net.HttpStatusCode.OK){Content=new ByteArrayContent(payload)},source with{MaxBytes=1}),"size cap");
+var encoded=new ByteArrayContent(payload);encoded.Headers.ContentEncoding.Add("gzip");
+Check(await RejectTransfer(new(System.Net.HttpStatusCode.OK){Content=encoded},source),"encoded response blocked");
+var truncated=new ByteArrayContent(payload);truncated.Headers.ContentLength=payload.Length+1;
+Check(await RejectTransfer(new(System.Net.HttpStatusCode.OK){Content=truncated},source),"truncated response");
 if(OperatingSystem.IsWindows()){
     string dir=Path.Combine(Path.GetTempPath(),"LenovoBIOSManager-tests-"+Guid.NewGuid());
     try{
@@ -200,4 +234,14 @@ sealed class Fake(Inventory inventory,string[] choices):IBiosProvider
     public string[] Selections(string name)=>choices;
     public string Stage(string name,string value){Calls.Add("stage");if(ThrowOnStage)throw new IOException();return StageResult;}
     public string Save(){Calls.Add("save");return SaveResult;}
+}
+
+sealed class HttpFixture(HttpResponseMessage response):HttpMessageHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        response.RequestMessage=request;
+        return Task.FromResult(response);
+    }
 }

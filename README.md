@@ -1,6 +1,6 @@
 # Lenovo BIOS Manager 0.1.0-preview.1
 
-Independent, unofficial C# implementation for local Lenovo firmware inventory. No Lenovo source code included. Source preview only; not a tested release. Windows 10/11 x64, .NET 10 SDK for build. The GUI uses WPF with PerMonitorV2 DPI awareness, the CLI uses native .NET and System.Management (no PowerShell runtime needed). No external network access is used by the application.
+Independent, unofficial C# implementation for local Lenovo firmware inventory. No Lenovo source code included. Source preview only; not a tested release. Windows 10/11 x64, .NET 10 SDK for build. The GUI uses WPF with PerMonitorV2 DPI awareness, the CLI uses native .NET and System.Management (no PowerShell runtime needed). Network access is used only for explicitly requested WinPE downloads.
 
 ## Build on Windows
 
@@ -62,13 +62,19 @@ Run the GUI's WinPE / WIM section, or use:
     LenovoBIOSManager.Cli.exe wim-prepare C:\Images\boot.wim C:\Images\boot.sdi C:\Staging --backup-bcd
     LenovoBIOSManager.Cli.exe wim-prepare-media E:\ C:\Staging --backup-bcd
 
-Create the existing local fixed NTFS staging parent first. Use an administrator-controlled location, with trusted media and restricted access. The media command expects an already mounted ISO or extracted Windows media directory with sources\boot.wim and boot\boot.sdi. For a local ISO file use the separate ISO commands below. A readable SMB path can also be used as the source pair. The program does not copy or run scripts outside the WIM. HTTPS downloading is not implemented yet.
+Create the existing local fixed NTFS staging parent first. Use an administrator-controlled location, with trusted media and restricted access. The media command expects an already mounted ISO or extracted Windows media directory with sources\boot.wim and boot\boot.sdi. For a local ISO file use the separate ISO commands below. A readable SMB path can also be used as the source pair. The program does not copy or run scripts outside the WIM. Direct downloads are supported through the pinned HTTP/HTTPS CLI.
 
 WIMGAPI reads the WIM header and XML in query-only mode. Preparation requires an explicitly bootable, single-part AMD64 WindowsPE image, matching metadata, WIM size up to 8 GiB and a recognizable SDI header. Missing installation-type metadata is rejected instead of guessed. This is not cryptographic authentication, malware scanning, full WIM integrity checking or a successful boot test. Only use approved WinPE files. For a real RAM-disk boot the device also needs sufficient RAM and a boot-readable volume; preparation itself does not check BitLocker or change encryption.
 
 Files are copied to a unique staging directory, hashed with SHA-256 and reread to verify the copies. BCDEdit creates a separate Offline.bcd with unique RAM disk and loader identifiers. All modification commands explicitly name that offline store. The optional /export reads the current system BCD into a separate backup file. A successful manifest and BCDEdit log document the result. The shared offline builder additionally reads back the complete store and checks the unique loader/RAM disk GUIDs, boot manager GUID and image filenames. These are configuration checks, not a real boot test. Partial outputs remain on failure; do not treat them as completed. No command in this module changes the active BCD, Secure Boot, BitLocker or UEFI variables; no boot is scheduled and no reboot is performed. Live scheduling and cancellation are a separate experimental CLI pilot described below.
 
 Microsoft references: https://learn.microsoft.com/windows-hardware/manufacture/desktop/wim/dd834971(v=msdn.10) and https://learn.microsoft.com/windows/deployment/configure-a-pxe-server-to-load-windows-pe
+
+## FOG / network WinPE download (CLI)
+
+    LenovoBIOSManager.Cli.exe wim-download https://fog.example/boot.wim WIM_SHA256 https://fog.example/boot.sdi SDI_SHA256 C:\Staging --backup-bcd
+
+Provide both independently trusted 64-digit SHA-256 values and actual static file URLs. HTTP requires --allow-http; HTTPS uses normal Windows certificate validation. No proxy, credentials, cookies, redirects or URL query tokens. Requires HTTP 200 and Content-Length, with size caps of 8 GiB WIM and 128 MiB SDI. Progress is written to stderr; Ctrl+C cancels download before offline preparation. Final staged files are checked against the pins again. Allow space for two copies and reserve. The tool removes only its own cache files, reports cleanup errors, and does not schedule or reboot. Only trusted administrator-controlled staging paths should be used.
 
 ## ISO Manager (read-only temporary attachment)
 

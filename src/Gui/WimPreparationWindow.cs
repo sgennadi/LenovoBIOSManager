@@ -43,6 +43,14 @@ internal sealed class WimPreparationWindow : Window
         inspectIso.Click+=async(_,_)=>await RunIsoAsync(false);
         prepareIso.Click+=async(_,_)=>await RunIsoAsync(true);
         inspectIso.IsEnabled=prepareIso.IsEnabled=WmiProvider.IsAdministrator();
+        var network=new Button{Content="Download from FOG / HTTP(S)...",Padding=new Thickness(10,4,10,4),Margin=new Thickness(0,0,8,6),IsEnabled=WmiProvider.IsAdministrator()};
+        isoButtons.Children.Add(network);
+        network.Click+=(_,_)=>{
+            if(busy)return;
+            var dialog=new NetworkWimWindow(destination.Text.Trim(),backup.IsChecked==true){Owner=this};
+            dialog.ShowDialog();
+            if(dialog.PreparedFolder is not null){lastPrepared=dialog.PreparedFolder;output.Text="Verified network media prepared: "+lastPrepared;}
+        };
         AddRow("Boot WIM",wim,()=>PickFile(wim,"Windows image (*.wim)|*.wim"));
         AddRow("Boot SDI",sdi,()=>PickFile(sdi,"Boot SDI (*.sdi)|*.sdi"));
         AddRow("Local staging parent",destination,()=>{var picker=new OpenFolderDialog();if(picker.ShowDialog(this)==true)destination.Text=picker.FolderName;});

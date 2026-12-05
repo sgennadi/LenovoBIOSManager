@@ -18,7 +18,7 @@ public static class WimPreparation
             throw new FileNotFoundException("Select the root of a mounted Windows PE/Setup ISO or extracted media.");
         return(wim,sdi);
     }
-    public static async Task<WimPreparationResult> PrepareAsync(string wim,string sdi,string parent,bool backupBcd)
+    public static async Task<WimPreparationResult> PrepareAsync(string wim,string sdi,string parent,bool backupBcd,string? expectedWimHash=null,string? expectedSdiHash=null)
     {
         string? folder=null;
         try
@@ -52,6 +52,9 @@ public static class WimPreparation
             Directory.CreateDirectory(folder);
             string wimHash=await CopyAndVerifyAsync(wim,stagedWim,8L*1024*1024*1024);
             string sdiHash=await CopyAndVerifyAsync(sdi,stagedSdi,128L*1024*1024);
+            if((expectedWimHash is not null&&!wimHash.Equals(expectedWimHash,StringComparison.OrdinalIgnoreCase))||
+                (expectedSdiHash is not null&&!sdiHash.Equals(expectedSdiHash,StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidDataException("Final staged files do not match pinned download hashes.");
             using(var stream=File.OpenRead(stagedSdi))
             {
                 byte[] header=new byte[8];stream.ReadExactly(header);

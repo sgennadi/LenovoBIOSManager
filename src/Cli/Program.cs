@@ -10,6 +10,7 @@ static int Help()
     export <new-file.json>
     iso-inspect <image.iso>
     iso-prepare <image.iso> <local-parent> [--backup-bcd]
+    wim-download <wim-url> <wim-sha256> <sdi-url> <sdi-sha256> <local-parent> [--allow-http] [--backup-bcd]
     wim-inspect <boot.wim>
     wim-preflight <prepared-folder>
     wim-status
@@ -47,6 +48,26 @@ try
             foreach (var warning in scan.Warnings) Console.Error.WriteLine(warning);
         }
         return scan.IsLenovo && scan.Settings.Length > 0 ? 0 : 2;
+    }
+    if(args.Length>=6&&args[0]=="wim-download")
+    {
+        var options=args.Skip(6).ToArray();
+        if(options.Length>2||options.Distinct().Count()!=options.Length||
+            options.Any(o=>o is not ("--allow-http" or "--backup-bcd")))
+        {Console.Error.WriteLine("Invalid wim-download options.");return 2;}
+        using var cancel=new CancellationTokenSource();
+        ConsoleCancelEventHandler handler=(_,e)=>{e.Cancel=true;cancel.Cancel();};
+        Console.CancelKeyPress+=handler;
+        try
+        {
+            var progress=new Progress<TransferProgress>(p=>Console.Error.WriteLine(
+                p.TotalBytes>0?$"{p.Stage}: {p.Percent:F1}% ({p.Bytes}/{p.TotalBytes})":p.Stage));
+            var result=await NetworkWimPreparation.PrepareAsync(args[1],args[2],args[3],args[4],args[5],
+                options.Contains("--allow-http"),options.Contains("--backup-bcd"),progress,cancel.Token);
+            Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));
+            return result.Status=="OfflinePrepared"?0:result.Status=="Blocked"?2:result.Status=="Cancelled"?130:3;
+        }
+        finally{Console.CancelKeyPress-=handler;}
     }
     if(args is ["iso-inspect",var isoPath])
     {
