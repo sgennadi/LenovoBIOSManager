@@ -36,6 +36,16 @@ On certain desktop firmware, CurrentSetting may carry an explicitly labelled opt
 
 Both commands are read-only. The exact setting name depends on firmware. Legacy machines lacking the selection API still cannot be changed by the pilot.
 
+## UEFI Boot Manager (read only)
+
+Open Boot Manager in the GUI or run the elevated CLI:
+
+    LenovoBIOSManager.Cli.exe boot-list
+
+The inventory reads UEFI BootOrder, BootCurrent, BootNext, SecureBoot and SetupMode using Windows firmware APIs. It temporarily enables the existing SeSystemEnvironmentPrivilege in the process token and restores the prior state. It does not change local policy or elevate itself. It reads only Boot#### identifiers referenced by the three boot variables; unreferenced or dynamically generated boot options may not be shown. Device-path markers (IPv4, IPv6, URI, USB, partition etc.) are hints, not proof of PXE/iPXE/HTTP support, installed media or successful boot. EFI optional data and URI contents are not exported. Legacy BIOS, missing privileges and unreadable firmware variables are reported explicitly; exit code 2 indicates incomplete or unavailable inventory. No BCD changes, NVRAM writes, WIM staging or automatic restart are implemented in this increment.
+
+References: https://uefi.org/specs/UEFI/2.11/03_Boot_Manager.html and https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-getfirmwareenvironmentvariableexw
+
 ## Read-only comparison and compliance
 
 Use Compare in the GUI to compare the current in-memory inventory with a previously exported JSON snapshot. Rescan before comparing to obtain current firmware observations. CLI `compare` compares two files offline; `verify` reads the current machine. Changed, missing, extra, and ambiguous exact-case setting names are reported. Cross-model comparisons are informational only; firmware version differences, duplicate setting names, or WMI warnings prevent a compliant result. The comparison does not establish security compliance or password equivalence, and does not stage or apply any settings. CLI returns 0 for an exact comparable match, 2 for differences/incomplete comparison, 3 on invalid input. Reports can be exported to JSON.

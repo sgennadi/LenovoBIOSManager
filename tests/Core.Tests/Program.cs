@@ -54,6 +54,33 @@ Check(BiosCapabilities.FamilyHint(valid)=="Unknown","do not guess family from ma
 Check(BiosCapabilities.Inspect(valid with {Classes=["Lenovo_BiosSetting"]}).Features.Any(f=>f.Feature=="Selection API"&&f.Detection=="Not detected"),"capability missing");
 Check(Policy.Validate(valid with {Warnings=["partial scan"]},change,choices)!=null,"partial inventory blocks writes");
 Check(!((valid with {Manufacturer="Not Lenovo"}).IsLenovo),"exact manufacturer match");
+Check(EfiBootCodec.ParseOrder([1,0,0x34,0x12]).SequenceEqual(new ushort[]{1,0x1234}),"UEFI little-endian BootOrder");
+Check(EfiBootCodec.ParseNumber([0x34,0x12])==0x1234,"BootNext identifier");
+Check(EfiBootCodec.ParseFlag([1])&&!EfiBootCodec.ParseFlag([0]),"UEFI boolean");
+void Reject(Action act,string label){bool rejected=false;try{act();}catch(InvalidDataException){rejected=true;}Check(rejected,label);}
+Reject(()=>EfiBootCodec.ParseOrder([1]),"reject truncated BootOrder");
+Reject(()=>EfiBootCodec.ParseOrder([1,0,1,0]),"reject duplicate BootOrder");
+Reject(()=>EfiBootCodec.ParseNumber([0,0,0,0]),"reject invalid BootNext size");
+Reject(()=>EfiBootCodec.ParseFlag([2]),"reject invalid Secure Boot flag");
+byte[] BootSample(byte[] nodes,uint attr=1)
+{
+    byte[] name=System.Text.Encoding.Unicode.GetBytes("UEFI test\0");
+    byte[] data=new byte[6+name.Length+nodes.Length+3];
+    System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(data,attr);
+    System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(4),(ushort)nodes.Length);
+    name.CopyTo(data,6);nodes.CopyTo(data,6+name.Length);
+    return data;
+}
+byte[] ip=new byte[27];ip[0]=3;ip[1]=12;ip[2]=27;
+byte[] endNode=[0x7f,0xff,4,0];
+var option=EfiBootCodec.ParseOption(1,BootSample([..ip,..endNode]));
+Check(option.Valid&&option.Active&&option.Id=="Boot0001"&&option.PathKinds.Contains("IPv4"),"IPv4 boot option");
+var usb=EfiBootCodec.ParseOption(2,BootSample([3,5,6,0,0,0,..endNode],8));
+Check(usb.Valid&&!usb.Active&&usb.Hidden&&usb.PathKinds.Contains("USB"),"USB hidden inactive option");
+Check(!EfiBootCodec.ParseOption(1,BootSample([3,5,0,0,..endNode])).Valid,"reject zero-length path node");
+Check(!EfiBootCodec.ParseOption(1,BootSample(ip)).Valid,"reject missing end node");
+Check(!EfiBootCodec.ParseOption(1,[1,0,0,0,0,0,65,0]).Valid,"reject unterminated description");
+Check(!EfiBootCodec.ParseOption(1,BootSample([])).Valid,"no path not verified");
 if(OperatingSystem.IsWindows()){
     string dir=Path.Combine(Path.GetTempPath(),"LenovoBIOSManager-tests-"+Guid.NewGuid());
     try{

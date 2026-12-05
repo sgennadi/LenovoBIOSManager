@@ -23,6 +23,7 @@ public partial class MainWindow : Window
     {
         busy = value;
         ScanButton.IsEnabled = !busy;
+        BootButton.IsEnabled = !busy;
         ExportButton.IsEnabled = !busy && inventory?.Settings.Length > 0;
         CompareButton.IsEnabled = !busy && inventory?.Settings.Length > 0;
         SettingsGrid.IsEnabled = !busy;
@@ -57,6 +58,19 @@ public partial class MainWindow : Window
         }
         catch (Exception ex) { DeviceInfo.Text = "Inventory unavailable"; Capabilities.Text = ""; Diagnostics.Text = ex.ToString(); Status.Text = "Scan failed."; }
         finally { SetBusy(false); }
+    }
+    private async void BootClick(object sender,RoutedEventArgs e)
+    {
+        if(busy)return;
+        SetBusy(true);Status.Text="Reading firmware boot variables...";
+        try
+        {
+            var report=await Task.Run(FirmwareBootReader.Read);
+            new BootInventoryWindow(report){Owner=this}.ShowDialog();
+            Status.Text=$"Boot Manager: {report.Access}. No firmware changes made.";
+        }
+        catch(Exception ex){Status.Text=$"Boot inventory failed: {ex.Message}";}
+        finally{SetBusy(false);}
     }
     private async void ScanClick(object sender,RoutedEventArgs e) => await ScanAsync();
     private void FilterChanged(object sender,TextChangedEventArgs e) { if (SettingsGrid is not null) Filter(); }

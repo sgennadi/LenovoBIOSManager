@@ -8,6 +8,7 @@ static int Help()
     Lenovo BIOS Manager 0.1.0-preview.1 (unofficial)
     scan [--json]
     export <new-file.json>
+    boot-list
     capabilities
     inspect-setting <exact-setting-name>
     selections <exact-setting-name>
@@ -35,6 +36,12 @@ try
             foreach (var warning in scan.Warnings) Console.Error.WriteLine(warning);
         }
         return scan.IsLenovo && scan.Settings.Length > 0 ? 0 : 2;
+    }
+    if (args is ["boot-list"])
+    {
+        var report=FirmwareBootReader.Read();
+        Console.WriteLine(JsonSerializer.Serialize(report,Codec.Json));
+        return report.Access=="Read only" && report.Warnings.Length==0 ? 0 : 2;
     }
     if (args is ["capabilities"])
     {
