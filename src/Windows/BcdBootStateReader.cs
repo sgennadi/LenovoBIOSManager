@@ -12,6 +12,50 @@ public static class BcdBootStateReader
 
     public static BcdBootState ReadSystem()=>Read("");
 
+    internal static BcdEntryIdentity ReadIdentity(string? storePath,Guid id)
+    {
+        BcdEntryIdentity Unknown(string reason)=>new(id,false,null,null,reason);
+        if(!WmiProvider.IsAdministrator()||id==Guid.Empty)return Unknown("Elevation or identifier required.");
+        try
+        {
+            string full=string.IsNullOrEmpty(storePath)?"":Path.GetFullPath(storePath);
+            string escaped=full.Replace("\\","\\\\").Replace("\"","\\\"");
+            var scope=new ManagementScope(@"root\wmi",new ConnectionOptions{
+                Authentication=AuthenticationLevel.PacketPrivacy,Impersonation=ImpersonationLevel.Impersonate,EnablePrivileges=true});
+            using var obj=new ManagementObject(scope,
+                new ManagementPath($"BcdObject.Id=\"{id:B}\",StoreFilePath=\"{escaped}\""),null);
+            obj.Get();
+            using var result=obj.InvokeMethod("EnumerateElements",null,new InvokeMethodOptions{Timeout=TimeSpan.FromSeconds(30)});
+            if(result is null||result["ReturnValue"] is not bool ok||!ok||result["Elements"] is not Array elements)
+                return Unknown("Entry elements unavailable.");
+            string? description=null,path=null;
+            foreach(object? item in elements)
+            {
+                if(item is not ManagementBaseObject element)return Unknown("Unexpected entry element.");
+                using(element)
+                {
+                    if(element["Type"] is not uint type)return Unknown("Entry element type unavailable.");
+                    if(type is not (0x12000004u or 0x12000002u))continue;
+                    if(element["String"] is not string value)return Unknown("Entry string unavailable.");
+                    if(type==0x12000004u)
+                    {
+                        if(description is not null)return Unknown("Duplicate description.");
+                        description=value;
+                    }
+                    else
+                    {
+                        if(path is not null)return Unknown("Duplicate application path.");
+                        path=value;
+                    }
+                }
+            }
+            return description is not null&&path is not null?
+                new(id,true,description,path,"Exact BCD strings read through WMI."):
+                Unknown("Required description or application path missing.");
+        }
+        catch(Exception ex){return Unknown($"{ex.GetType().Name}: {ex.Message}");}
+    }
+
     // Only read operations on a system or explicit offline BCD object.
     internal static BcdBootState Read(string storePath)
     {

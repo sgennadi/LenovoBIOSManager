@@ -11,6 +11,15 @@ public sealed record OneTimeWimResult(string Status,string Message,Guid? LoaderI
 public static class OneTimeBcd
 {
     private const string MutexName=@"Global\LenovoBiosManager_BootNext_Write";
+    public static WimPendingStatus Status()=>ReadStatus(null);
+    internal static WimPendingStatus ReadStatus(string? store)
+    {
+        var state=Read(store);
+        var identity=state.Known&&state.BootSequence.Length==1?
+            BcdBootStateReader.ReadIdentity(store,state.BootSequence[0]):null;
+        return OneTimeBcdPolicy.Describe(state,identity);
+    }
+
     public static OneTimeWimResult Schedule(string folder)
     {
         if(!WmiProvider.IsAdministrator())return new("Blocked","Administrator rights required.");
@@ -102,15 +111,15 @@ public static class OneTimeBcd
                 journal=Path.Combine(WmiProvider.BackupDirectory,"WimCancel-"+Guid.NewGuid().ToString("N"));
                 Directory.CreateDirectory(journal);
                 string log=Path.Combine(journal,"BcdOperations.log");
-                string description=Run(null,log,"/enum",loader.ToString("B"),"/v");
-                string? reason=OneTimeBcdPolicy.CanCancel(before,loader,HasMarker(description,loader));
+                _=Run(null,log,"/enum",loader.ToString("B"),"/v");
+                string? reason=OneTimeBcdPolicy.CanCancel(before,loader,BcdBootStateReader.ReadIdentity(null,loader).ApplicationMarker);
                 if(reason is not null)return new("Blocked",reason,loader,null,journal);
                 string backup=Path.Combine(journal,"SystemBCD.backup");
                 Run(null,log,"/export",backup);
                 if(!File.Exists(backup)||new FileInfo(backup).Length==0)throw new IOException("BCD backup missing.");
                 var fresh=BcdBootStateReader.ReadSystem();
                 if(!OneTimeBcdPolicy.SamePermanentState(before,fresh)||OneTimeBcdPolicy.CanCancel(fresh,loader,
-                    HasMarker(Run(null,log,"/enum",loader.ToString("B"),"/v"),loader)) is not null)
+                    BcdBootStateReader.ReadIdentity(null,loader).ApplicationMarker) is not null)
                     return new("Blocked","Pending sequence or entry changed.",loader,null,journal);
                 attempted=true;
                 RemoveSequence(null,log,before,loader);
@@ -131,7 +140,11 @@ public static class OneTimeBcd
         foreach(var command in WimBcdPlan.BuildOneTimeObjects(wim,sdi,loader,ram))Run(store,log,command);
         VerifyObjects(store,log,loader,ram,wim,sdi);
         SetSequence(store,log,before,loader);
+        var pending=ReadStatus(store);
+        if(!pending.CanCancel||pending.Status!="ApplicationPending"||!pending.BootSequence.SequenceEqual(new[]{loader}))
+            throw new IOException("Offline status did not recognize exact application identity.");
         RemoveSequence(store,log,before,loader);
+        if(ReadStatus(store).Status!="Idle")throw new IOException("Offline status did not return to idle.");
     }
     private static BcdBootState Read(string? store)=>store is null?BcdBootStateReader.ReadSystem():BcdBootStateReader.Read(store);
     private static bool HasMarker(string text,Guid loader)=>
@@ -141,7 +154,7 @@ public static class OneTimeBcd
     {
         string l=Run(store,log,"/enum",loader.ToString("B"),"/v");
         string r=Run(store,log,"/enum",ram.ToString("B"),"/v");
-        if(!HasMarker(l,loader)||!l.Contains(ram.ToString("B"),StringComparison.OrdinalIgnoreCase)||
+        if(!BcdBootStateReader.ReadIdentity(store,loader).ApplicationMarker||!HasMarker(l,loader)||!l.Contains(ram.ToString("B"),StringComparison.OrdinalIgnoreCase)||
             !l.Contains(wim[2..],StringComparison.OrdinalIgnoreCase)||!r.Contains(sdi[2..],StringComparison.OrdinalIgnoreCase))
             throw new IOException("Created BCD objects do not report expected marker, IDs and paths.");
     }
@@ -159,7 +172,7 @@ public static class OneTimeBcd
     {
         var current=Read(store);
         if(!OneTimeBcdPolicy.SamePermanentState(before,current)||
-            OneTimeBcdPolicy.CanCancel(current,loader,HasMarker(Run(store,log,"/enum",loader.ToString("B"),"/v"),loader)) is not null)
+            OneTimeBcdPolicy.CanCancel(current,loader,BcdBootStateReader.ReadIdentity(store,loader).ApplicationMarker) is not null)
             throw new IOException("Boot sequence cannot be safely cancelled.");
         Run(store,log,"/bootsequence",loader.ToString("B"),"/remove");
         var after=Read(store);

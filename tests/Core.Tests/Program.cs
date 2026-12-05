@@ -152,6 +152,17 @@ Check(OneTimeBcdPolicy.CanCancel(pendingBcd,oneTimeId,true)==null,"matching priv
 Check(OneTimeBcdPolicy.CanCancel(pendingBcd,oneTimeId,false)!=null,"no cancellation without application marker");
 Check(OneTimeBcdPolicy.CanCancel(pendingBcd with{BootSequence=[oneTimeId,testLoader]},oneTimeId,true)!=null,"multi-entry sequence preserved");
 Check(OneTimeBcdPolicy.CanCancel(pendingBcd with{PersistBootSequence=true},oneTimeId,true)!=null,"persistent sequence not cancelled");
+var appIdentity=new BcdEntryIdentity(oneTimeId,true,WimBcdPlan.OneTimeDescription(oneTimeId),
+    @"\Windows\System32\winload.efi","test");
+Check(appIdentity.ApplicationMarker,"exact typed BCD identity");
+Check(!(appIdentity with{Description="Prefix "+appIdentity.Description}).ApplicationMarker,"substring marker not accepted");
+Check(!(appIdentity with{Path=@"\Other\winload.efi"}).ApplicationMarker,"exact application path required");
+Check(OneTimeBcdPolicy.Describe(bcdState,null).Status=="Idle","status idle");
+Check(OneTimeBcdPolicy.Describe(pendingBcd,appIdentity).CanCancel,"recognize pending application entry");
+Check(!OneTimeBcdPolicy.Describe(pendingBcd,appIdentity with{Known=false}).CanCancel,"unverified identity not cancellable");
+Check(OneTimeBcdPolicy.Describe(pendingBcd with{PersistBootSequence=true},appIdentity).Status=="Persistent","persistent status");
+Check(!OneTimeBcdPolicy.Describe(pendingBcd with{BootSequence=[oneTimeId,testLoader]},appIdentity).CanCancel,"multiple entries not cancellable");
+Check(OneTimeBcdPolicy.Describe(bcdState with{Known=false},null).Status=="Unknown","unknown readback status");
 if(OperatingSystem.IsWindows()){
     string dir=Path.Combine(Path.GetTempPath(),"LenovoBIOSManager-tests-"+Guid.NewGuid());
     try{

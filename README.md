@@ -82,7 +82,13 @@ The check requires administrator rights. Encrypted, partially encrypted, suspend
 
 References: https://learn.microsoft.com/en-us/previous-versions/windows/desktop/bcd/enumerateelements-bcdobject and https://learn.microsoft.com/en-us/windows/win32/secprov/getconversionstatus-win32-encryptablevolume
 
-## Live WinPE one-time boot — experimental CLI pilot
+## Live WinPE one-time boot — experimental GUI and CLI pilot
+
+The WinPE / WIM window now includes **Live Boot...**. It remembers the most recently prepared folder for the current session and can also open a previously prepared folder. The separate live window shows current Windows BootSequence, runs read-only preflight, requires source/staging acknowledgment before scheduling, and refreshes status after an operation. Cancellation is available only for a sole pending loader with the exact application description and path read through BCD WMI. The GUI copies the full report, including the operation's journal location, and blocks further changes in that window after an uncertain result. Use Refresh to inspect state after reopening the application; no result is inferred from local session history.
+
+    LenovoBIOSManager.Cli.exe wim-status
+
+Status is read-only. No scheduled task, persistent sequence, foreign loader or multi-entry sequence is silently removed.
 
 On an isolated test computer only, after a successful preparation and preflight:
 
@@ -96,7 +102,7 @@ Cancel before reboot using the exact loader GUID from the schedule result:
 
     LenovoBIOSManager.Cli.exe wim-cancel {loader-guid} --confirm
 
-Cancellation refuses a default/permanent entry, any multi-entry or persistent boot sequence, and entries without the unique application marker. It exports a backup and removes only the matching pending sequence. It deliberately retains loader/RAM disk objects and image files, including after successful boot; automatic deletion requires additional reference checks and is not implemented. Actual boot remains untested; a successful sequence assignment is not proof of Secure Boot compatibility. Live operations are not invoked in CI.
+Cancellation refuses a default/permanent entry, any multi-entry or persistent boot sequence, and entries without the exact application marker and application path read through the typed BCD WMI provider. It exports a backup and removes only the matching pending sequence. It deliberately retains loader/RAM disk objects and image files, including after successful boot; automatic deletion requires additional reference checks and is not implemented. Actual boot remains untested; a successful sequence assignment is not proof of Secure Boot compatibility. Live operations are not invoked in CI.
 
 Microsoft reference: https://learn.microsoft.com/en-us/windows-hardware/drivers/devtest/bcdedit--bootsequence
 

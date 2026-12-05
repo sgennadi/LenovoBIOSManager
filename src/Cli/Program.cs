@@ -10,6 +10,7 @@ static int Help()
     export <new-file.json>
     wim-inspect <boot.wim>
     wim-preflight <prepared-folder>
+    wim-status
     wim-schedule <prepared-folder> --confirm
     wim-cancel <loader-guid> --confirm
     wim-prepare <boot.wim> <boot.sdi> <local-parent> [--backup-bcd]
@@ -44,6 +45,12 @@ try
             foreach (var warning in scan.Warnings) Console.Error.WriteLine(warning);
         }
         return scan.IsLenovo && scan.Settings.Length > 0 ? 0 : 2;
+    }
+    if(args is ["wim-status"])
+    {
+        var status=OneTimeBcd.Status();
+        Console.WriteLine(JsonSerializer.Serialize(status,Codec.Json));
+        return status.Status=="Unknown"?2:0;
     }
     if(args is ["wim-schedule",var bootFolder,"--confirm"])
     {
