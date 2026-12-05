@@ -281,6 +281,37 @@ Check(ProfileApplyPolicy.BlockReason(batchProfile,batchPlan with{Rows=[batchPlan
 var aliasInventory=valid with{Settings=[new("AfterPowerLoss","Disable","AfterPowerLoss,Disable"),new("ACPowerRecovery","Disable","ACPowerRecovery,Disable")]};
 var aliasProfile=SmartProfiles.Capture(aliasInventory,"Aliases",["AfterPowerLoss","ACPowerRecovery"]);
 Check(ProfileApplyPolicy.BlockReason(aliasProfile,SmartProfiles.Plan(aliasProfile,aliasInventory,_=>choices))!=null,"overlapping alias group blocked");
+var authSettingInventory=valid with{PasswordState=2,ProductName="ThinkCentre test",
+    Classes=[..valid.Classes,"Lenovo_WmiOpcodeInterface","Lenovo_SetBiosPassword"]};
+var authSettingCapability=AuthenticatedSettings.Inspect(authSettingInventory);
+Check(authSettingCapability.Eligible&&authSettingCapability.Mode=="Opcode","SVP settings choose Opcode");
+Check(AuthenticatedSettings.Validate(authSettingInventory,change,choices)==null,"authenticated pilot eligibility");
+Check(Policy.Validate(authSettingInventory,change,choices)!=null,"ordinary policy remains password-free");
+Check(!AuthenticatedSettings.Inspect(authSettingInventory with{PasswordState=130}).Eligible,"certificate authentication excluded");
+Check(!AuthenticatedSettings.Inspect(authSettingInventory with{PasswordState=0}).Eligible,"no SVP not eligible for authenticated path");
+Check(!AuthenticatedSettings.SafePassword(authSettingCapability,"Test;1"),"reject password delimiter");
+Check(AuthenticatedSettings.Validate(authSettingInventory,change,["Disable"])!=null,"authenticated selection rejected");
+using(var authFake=new AuthSettingFixture())
+{
+    var authResult=AuthenticatedSettings.Execute(authSettingCapability,change,"TestOnly1",authFake,"fixture.json");
+    Check(authResult.Status=="SavedPendingReboot"&&authFake.Calls.SequenceEqual(new[]{"stage:WakeOnLAN,Enable","auth:WmiOpcodePasswordAdmin:TestOnly1;","save:"}),"Opcode stage authenticate save");
+}
+var authLegacy=AuthenticatedSettings.Inspect(authSettingInventory with{Classes=[..valid.Classes,"Lenovo_SetBiosPassword"]});
+using(var authFake=new AuthSettingFixture())
+{
+    var authResult=AuthenticatedSettings.Execute(authLegacy,change,"TestOnly1",authFake,"fixture.json");
+    Check(authResult.Status=="SavedPendingReboot"&&authFake.Calls.SequenceEqual(new[]{"stage:WakeOnLAN,Enable,TestOnly1,ascii,us","save:TestOnly1,ascii,us"}),"legacy stage and save");
+}
+using(var authFake=new AuthSettingFixture{FailStep=2})
+{
+    var authResult=AuthenticatedSettings.Execute(authSettingCapability,change,"TestOnly1",authFake,"fixture.json");
+    Check(authResult.Status=="AuthenticationFailed"&&authFake.Calls.Count==2&&!authResult.Message.Contains("TestOnly1"),"auth failure stops without Save or credential echo");
+}
+using(var authFake=new AuthSettingFixture{ThrowStep=1})
+{
+    var authResult=AuthenticatedSettings.Execute(authSettingCapability,change,"TestOnly1",authFake,"fixture.json");
+    Check(authResult.Status=="UnknownWriteState"&&!authResult.Message.Contains("TestOnly1")&&authFake.Calls.Count==1,"credential-bearing exception redacted");
+}
 if(OperatingSystem.IsWindows()){
     string dir=Path.Combine(Path.GetTempPath(),"LenovoBIOSManager-tests-"+Guid.NewGuid());
     try{
@@ -324,6 +355,25 @@ if(OperatingSystem.IsWindows()){
         f=new Fake(batchInventory,choices){NextScan=batchInventory with{Settings=[batchInventory.Settings[0] with{Value="Changed"},batchInventory.Settings[1]]}};
         batchResult=new ProfileApplyService(f).Apply(batchProfile,batchPlan,dir);
         Check(batchResult.Status=="Blocked"&&f.Calls.Count==0,"changed inventory after backup blocks all writes");
+        using(var authFake=new AuthSettingFixture())
+        {
+            var resultAuth=new AuthenticatedSettingService(new Fake(authSettingInventory,choices),_=>authFake)
+                .Apply(authSettingInventory,change,"TestOnly1",dir);
+            Check(resultAuth.Status=="SavedPendingReboot"&&File.Exists(resultAuth.BackupPath)&&
+                !File.ReadAllText(resultAuth.BackupPath!).Contains("TestOnly1")&&authFake.Calls.Count==3,"authenticated backup before stage excludes credential");
+        }
+        using(var authFake=new AuthSettingFixture())
+        {
+            var resultAuth=new AuthenticatedSettingService(new Fake(authSettingInventory,choices),_=>authFake)
+                .Apply(authSettingInventory,change,"TestOnly1",file);
+            Check(resultAuth.Status=="Blocked"&&authFake.Calls.Count==0,"authenticated backup failure prevents write");
+        }
+        using(var authFake=new AuthSettingFixture())
+        {
+            var resultAuth=new AuthenticatedSettingService(new Fake(authSettingInventory,choices){NextScan=authSettingInventory with{PasswordState=0}},_=>authFake)
+                .Apply(authSettingInventory,change,"TestOnly1",dir);
+            Check(resultAuth.Status=="Blocked"&&authFake.Calls.Count==0,"changed authentication state blocks write");
+        }
     }finally{if(Directory.Exists(dir))Directory.Delete(dir,true);}
 }
 Console.WriteLine($"{tests} tests passed (simulated provider; no actual BIOS access).");
@@ -350,4 +400,21 @@ sealed class HttpFixture(HttpResponseMessage response):HttpMessageHandler
         response.RequestMessage=request;
         return Task.FromResult(response);
     }
+}
+
+sealed class AuthSettingFixture:IAuthenticatedSettingSession
+{
+    public List<string> Calls {get;}=[];
+    public int FailStep{get;init;}
+    public int ThrowStep{get;init;}
+    private string Call(string value)
+    {
+        Calls.Add(value);
+        if(Calls.Count==ThrowStep)throw new IOException("TestOnly1");
+        return Calls.Count==FailStep?"Access Denied TestOnly1":"Success";
+    }
+    public string Stage(string parameter)=>Call("stage:"+parameter);
+    public string Authenticate(string parameter)=>Call("auth:"+parameter);
+    public string Save(string? parameter)=>Call("save:"+parameter);
+    public void Dispose(){}
 }

@@ -48,6 +48,18 @@ Passwords are collected only in masked GUI fields, never passed via CLI argument
 
 Reference: https://docs.lenovocdrt.com/ref/bios/wmi/wmi_guide/
 
+## Apply one BIOS setting with an existing SVP (experimental)
+
+On a test Lenovo, select a pilot setting, read the exact firmware-reported choices, and choose a different value. When eligible password protection is present, the main window offers Apply with SVP. The password is entered in a masked dialog; no credential command-line arguments are supported. Read-only capability detection is available through:
+
+    LenovoBIOSManager.Cli.exe auth-setting-status
+
+The protected path is separate from the password-free write policy. It requires a complete, known Lenovo family and BIOS, an existing SVP, no disk/certificate/unknown password flags, the exact selection API, and known supported WMI method schemas. Modern mode stages the setting, supplies SVP through the Opcode interface and saves. Legacy mode includes the existing password with the ASCII/US parameters when staging and saving. There is no fallback after any invocation and no automatic retry. The tool supports a deliberately limited ASCII password subset; passwords containing command delimiters are rejected. Firmware may impose additional restrictions.
+
+All required method instances/schemas are inspected before mutation. The service shares the BIOS write mutex, rescans, checks choices, writes an inventory backup without the supplied password, rescans again and applies just one setting. Failed stage/authentication stops before Save; unknown or failed operations may leave pending changes and must be inspected. Successful Save requires a manual reboot and verification. Other firmware tools cannot be excluded by the application's mutex. Begin from a clean reboot. No BIOS password change, certificate authentication, protected batch apply, security/boot/storage-setting changes or automatic reboot are included in this path. Old desktops without explicit selections remain inventory-only. Passwords are not explicitly logged or saved; temporary cleartext in managed memory and OS/WMI buffers cannot be eliminated. Tests simulate method sequences and failure paths; they do not exercise actual firmware or validate a real supervisor password.
+
+Reference: https://docs.lenovocdrt.com/ref/bios/wmi/wmi_guide/
+
 ## UEFI Boot Manager (restricted one-time boot pilot)
 
 Open Boot Manager in the GUI or run the elevated CLI:

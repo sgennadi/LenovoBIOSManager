@@ -41,7 +41,11 @@ public partial class MainWindow : Window
         ReadChoicesButton.IsEnabled = !busy && selected is not null && inventory is not null && inventory.IsLenovo &&
             (inventory.HasClass("Lenovo_GetBiosSelections") || LegacyChoices.Read(selected.Raw).Length>0);
         ApplyButton.IsEnabled = !busy && !writeAttempted && choicesFromApi && selected is not null && Choices.SelectedItem is string value &&
-            inventory is not null && WmiProvider.IsAdministrator() && Policy.Validate(inventory,new(selected.Name,selected.Value,value),Choices.Items.Cast<string>().ToArray()) is null;
+            inventory is not null && WmiProvider.IsAdministrator() &&
+            (inventory.PasswordState==0?
+                Policy.Validate(inventory,new(selected.Name,selected.Value,value),Choices.Items.Cast<string>().ToArray()):
+                AuthenticatedSettings.Validate(inventory,new(selected.Name,selected.Value,value),Choices.Items.Cast<string>().ToArray())) is null;
+        ApplyButton.Content=inventory?.PasswordState==0?"Preview / Apply":"Apply with SVP";
     }
     private async Task ScanAsync()
     {
@@ -149,6 +153,20 @@ public partial class MainWindow : Window
     {
         if(busy||writeAttempted||!choicesFromApi||inventory is null||!WmiProvider.IsAdministrator()||SettingsGrid.SelectedItem is not Setting selected||Choices.SelectedItem is not string value)return;
         var change=new Change(selected.Name,selected.Value,value);
+        if(inventory.PasswordState!=0)
+        {
+            var authenticatedError=AuthenticatedSettings.Validate(inventory,change,Choices.Items.Cast<string>().ToArray());
+            if(authenticatedError is not null){Status.Text=authenticatedError;return;}
+            var dialog=new AuthenticatedSettingWindow(inventory,change){Owner=this};
+            dialog.ShowDialog();
+            if(dialog.WriteAttempted)
+            {
+                writeAttempted=true;await ScanAsync();
+                Status.Text=dialog.Result is ApplyResult result?result.Status+": "+result.Message:
+                    "Authenticated write attempted; inspect firmware before any further write.";
+            }
+            return;
+        }
         var error=Policy.Validate(inventory,change,Choices.Items.Cast<string>().ToArray());
         if(error is not null){Status.Text=error;return;}
         if(MessageBox.Show(this,$"{change.Name}\nCurrent: {change.Expected}\nNew: {change.Desired}\n\nA snapshot will be saved before writing. Ensure no other BIOS management tool is running or has pending changes. No automatic restart. Apply this one setting?","Confirm firmware change",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return;

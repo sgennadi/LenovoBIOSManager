@@ -25,6 +25,7 @@ static int Help()
     boot-cancel <BootNNNN> --confirm
     capabilities
     password-status
+    auth-setting-status
     inspect-setting <exact-setting-name>
     selections <exact-setting-name>
     profile-capture <inventory.json> <new-profile.json> <profile-name> <exact-setting-name> [...]
@@ -157,6 +158,12 @@ try
             FirmwareBootReader.Schedule(target,args.Length==4);
         Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));
         return result.Status is "Scheduled" or "Cancelled"?0:result.Status=="Blocked"?2:3;
+    }
+    if(args is ["auth-setting-status"])
+    {
+        var capability=AuthenticatedSettings.Inspect(provider.Scan());
+        Console.WriteLine(JsonSerializer.Serialize(capability,Codec.Json));
+        return capability.Eligible?0:2;
     }
     if(args is ["password-status"])
     {

@@ -57,6 +57,11 @@ public static class Policy
         if (!inventory.IsLenovo) return "Not a Lenovo computer.";
         if (inventory.Warnings.Length > 0) return "Inventory contains warnings; write blocked.";
         if (inventory.PasswordState != 0) return "Password/certificate protection is present or unknown; write blocked.";
+        return ValidateCommon(inventory,change,choices);
+    }
+    internal static string? ValidateCommon(Inventory inventory, Change change, string[] choices)
+    {
+        if (!inventory.IsLenovo || inventory.Warnings.Length > 0) return "Complete Lenovo inventory required.";
         if (!inventory.HasClass("Lenovo_SetBiosSetting") || !inventory.HasClass("Lenovo_SaveBiosSettings") ||
             !inventory.HasClass("Lenovo_GetBiosSelections")) return "Required WMI capabilities not detected.";
         if (!IsPilotSetting(change.Name)) return "Not in the preview write allow-list.";
