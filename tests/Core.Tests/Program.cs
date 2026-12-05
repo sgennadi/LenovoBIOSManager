@@ -249,6 +249,27 @@ pwResult=PasswordRotation.Execute(opcode,"OldTest1","NewTest2",s=>{pwCalls.Add(s
 Check(pwResult.Status=="UnknownWriteState"&&pwCalls.Count==2&&!pwResult.Message.Contains("NewTest2"),"stop on failure and redact provider response");
 pwResult=PasswordRotation.Execute(opcode,"OldTest1","NewTest2",_=>throw new IOException("OldTest1"));
 Check(pwResult.Status=="UnknownWriteState"&&!pwResult.Message.Contains("OldTest1"),"redact provider exception");
+var smart=SmartProfiles.Capture(valid,"Classroom",["WakeOnLAN"]);
+Check(smart.Settings.Length==1&&smart.Settings[0].Desired=="Disable","focused profile capture");
+var profileReadCount=0;
+var smartPlan=SmartProfiles.Plan(smart,valid,_=>{profileReadCount++;return choices;});
+Check(smartPlan.AllMatched&&profileReadCount==0,"matched profile avoids unnecessary WMI choice query");
+var wanted=smart with{Settings=[new("WakeOnLAN","Enable")]};
+smartPlan=SmartProfiles.Plan(wanted,valid,_=>choices);
+Check(smartPlan.Rows.Single().Status=="PilotCandidate","exact candidate");
+Check(SmartProfiles.Plan(wanted,valid,_=>["Disable"]).Rows.Single().Status=="UnsupportedValue","unsupported value blocked");
+Check(SmartProfiles.Plan(wanted,valid with{BiosVersion="Other"},_=>choices).Rows.Single().Status=="ReviewModel","cross firmware requires review");
+Check(SmartProfiles.Plan(wanted,valid with{PasswordState=2},_=>choices).Rows.Single().Status=="Blocked","protected firmware blocked");
+Check(SmartProfiles.Plan(wanted,valid with{Settings=[new("WakeonLAN","Disable","WakeonLAN,Disable")]},_=>choices).Rows.Single().Status=="Missing","no guessed aliases");
+Check(SmartProfiles.Plan(wanted,valid with{Settings=[valid.Settings[0],valid.Settings[0]]},_=>choices).Rows.Single().Status=="Ambiguous","duplicate target setting");
+Check(SmartProfiles.Plan(wanted,valid,_=>throw new IOException()).Rows.Single().Status=="Unavailable","selection query failure");
+bool smartRejected=false;try{SmartProfiles.Validate(smart with{Settings=[new("SecureBoot","Disable")]});}catch(InvalidDataException){smartRejected=true;}
+Check(smartRejected,"profile cannot request non-pilot security settings");
+smartRejected=false;try{SmartProfiles.Validate(smart with{Settings=[new("WakeOnLAN","Enable"),new("WakeonLAN","Disable")]});}catch(InvalidDataException){smartRejected=true;}
+Check(smartRejected,"profile rejects case-colliding names");
+string profileTemp=Path.Combine(Path.GetTempPath(),"lbm-profile-"+Guid.NewGuid()+".json");
+try{SmartProfiles.Save(profileTemp,smart);Check(SmartProfiles.Load(profileTemp).Settings.SequenceEqual(smart.Settings),"profile round trip");}
+finally{if(File.Exists(profileTemp))File.Delete(profileTemp);}
 if(OperatingSystem.IsWindows()){
     string dir=Path.Combine(Path.GetTempPath(),"LenovoBIOSManager-tests-"+Guid.NewGuid());
     try{

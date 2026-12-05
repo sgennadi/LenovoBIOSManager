@@ -28,6 +28,7 @@ public partial class MainWindow : Window
         PasswordButton.IsEnabled = !busy && !writeAttempted;
         ExportButton.IsEnabled = !busy && inventory?.Settings.Length > 0;
         CompareButton.IsEnabled = !busy && inventory?.Settings.Length > 0;
+        ProfileButton.IsEnabled = !busy && inventory?.IsLenovo == true && inventory.Settings.Length > 0;
         SettingsGrid.IsEnabled = !busy;
         SearchBox.IsEnabled = !busy;
         Choices.IsEnabled = !busy && Choices.Items.Count > 0;
@@ -67,6 +68,11 @@ public partial class MainWindow : Window
         var dialog=new PasswordManagerWindow(){Owner=this};
         dialog.ShowDialog();
         if(dialog.WriteAttempted){writeAttempted=true;await ScanAsync();Status.Text="Password operation attempted. Verify BIOS before further writes.";}
+    }
+    private void ProfileClick(object sender,RoutedEventArgs e)
+    {
+        if(busy||inventory is null)return;
+        new SmartProfileWindow(inventory){Owner=this}.ShowDialog();
     }
     private void WimClick(object sender,RoutedEventArgs e)
     {

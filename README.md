@@ -152,6 +152,15 @@ CI runs tests/Run-WindowsIntegration.ps1 after the simulated tests and CLI build
 
 Use Compare in the GUI to compare the current in-memory inventory with a previously exported JSON snapshot. Rescan before comparing to obtain current firmware observations. CLI `compare` compares two files offline; `verify` reads the current machine. Changed, missing, extra, and ambiguous exact-case setting names are reported. Cross-model comparisons are informational only; firmware version differences, duplicate setting names, or WMI warnings prevent a compliant result. The comparison does not establish security compliance or password equivalence, and does not stage or apply any settings. CLI returns 0 for an exact comparable match, 2 for differences/incomplete comparison, 3 on invalid input. Reports can be exported to JSON.
 
+## Smart BIOS Profiles (read-only)
+
+The Profiles window captures selected Wake-on-LAN / AC-recovery settings from the last scan into a versioned JSON baseline, or checks an imported profile against a fresh inventory. CLI:
+
+    LenovoBIOSManager.Cli.exe profile-capture BIOS.json Classroom.json Classroom WakeOnLAN
+    LenovoBIOSManager.Cli.exe profile-plan Classroom.json
+
+Profile capture requires a complete Lenovo inventory and exact names; output files are created without overwriting existing files. Plans distinguish matched, missing, ambiguous, unsupported, blocked and individual pilot candidate entries. A changed model or BIOS version requires review for differing values, and exact values are not treated as proof of cross-model functional equivalence. Candidates must pass the existing password-free pilot policy and actual firmware-reported selections; no guessed name or value aliases. Profiles intentionally exclude all non-pilot settings and do not store credentials or authorize writes. Exit code 0 for profile-plan means every selected value matches the observed inventory; code 2 means review is needed. No batch application is implemented.
+
 ## Optional controlled write pilot
 
 Only on a non-production test device. Ensure no other BIOS utility is running and no firmware changes are pending. Record baseline and recovery information. Open the GUI as Administrator; select a pilot setting and read choices, then select a desired value and explicitly confirm. Alternatively, use an elevated CMD:

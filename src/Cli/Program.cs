@@ -27,6 +27,8 @@ static int Help()
     password-status
     inspect-setting <exact-setting-name>
     selections <exact-setting-name>
+    profile-capture <inventory.json> <new-profile.json> <profile-name> <exact-setting-name> [...]
+    profile-plan <profile.json>
     compare <reference.json> <current.json>
     verify <reference.json>
     plan <exact-setting-name> <new-value>
@@ -172,6 +174,19 @@ try
         var report=provider.InspectChoices(provider.Scan(),inspectName);
         Console.WriteLine(JsonSerializer.Serialize(report,Codec.Json));
         return report.Choices.Length>0 ? 0 : 2;
+    }
+    if(args.Length>=5&&args[0]=="profile-capture")
+    {
+        var profile=SmartProfiles.Capture(ProfileComparison.LoadSnapshot(args[1]),args[3],args.Skip(4));
+        SmartProfiles.Save(args[2],profile);
+        Console.WriteLine(JsonSerializer.Serialize(profile,Codec.Json));return 0;
+    }
+    if(args is ["profile-plan",var profilePath])
+    {
+        var profile=SmartProfiles.Load(profilePath);
+        var result=SmartProfiles.Plan(profile,provider.Scan(),provider.Selections);
+        Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));
+        return result.AllMatched?0:2;
     }
     if (args is ["compare", var referencePath, var currentPath])
     {
