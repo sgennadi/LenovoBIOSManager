@@ -23,6 +23,7 @@ public partial class MainWindow : Window
         busy = value;
         ScanButton.IsEnabled = !busy;
         ExportButton.IsEnabled = !busy && inventory?.Settings.Length > 0;
+        CompareButton.IsEnabled = !busy && inventory?.Settings.Length > 0;
         SettingsGrid.IsEnabled = !busy;
         SearchBox.IsEnabled = !busy;
         Choices.IsEnabled = !busy && Choices.Items.Count > 0;
@@ -74,6 +75,23 @@ public partial class MainWindow : Window
         try { var choices=await Task.Run(()=>provider.Selections(selected.Name)); Choices.ItemsSource=choices; Status.Text=choices.Length==0?"No usable choices reported; editing is blocked.":"Choose a value to preview. Only eligible pilot settings can be applied."; }
         catch(Exception ex){Status.Text=$"Selection query failed: {ex.Message}";}
         finally {SetBusy(false);}
+    }
+    private async void CompareClick(object sender,RoutedEventArgs e)
+    {
+        if (inventory is null || busy) return;
+        var dialog = new OpenFileDialog { Filter = "JSON inventory (*.json)|*.json", CheckFileExists = true, Multiselect = false };
+        if (dialog.ShowDialog(this) != true) return;
+        var current = inventory;
+        SetBusy(true);
+        Status.Text = "Comparing snapshots (read only)...";
+        try
+        {
+            var report = await Task.Run(() => ProfileComparison.Compare(ProfileComparison.LoadSnapshot(dialog.FileName),current));
+            new ComparisonWindow(report) { Owner = this }.ShowDialog();
+            Status.Text = report.Compliant ? "Snapshot matches." : $"Comparison: {report.Differences.Length} differences. Review report.";
+        }
+        catch (Exception ex) { Status.Text = $"Comparison failed: {ex.Message}"; }
+        finally { SetBusy(false); }
     }
     private void ExportClick(object sender,RoutedEventArgs e)
     {

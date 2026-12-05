@@ -9,6 +9,8 @@ static int Help()
     scan [--json]
     export <new-file.json>
     selections <exact-setting-name>
+    compare <reference.json> <current.json>
+    verify <reference.json>
     plan <exact-setting-name> <new-value>
     apply <exact-setting-name> <expected-old-value> <new-value> --confirm
     Apply requires elevation, a password-free BIOS, a supported pilot setting,
@@ -31,6 +33,18 @@ try
             foreach (var warning in scan.Warnings) Console.Error.WriteLine(warning);
         }
         return scan.IsLenovo && scan.Settings.Length > 0 ? 0 : 2;
+    }
+    if (args is ["compare", var referencePath, var currentPath])
+    {
+        var report = ProfileComparison.Compare(ProfileComparison.LoadSnapshot(referencePath), ProfileComparison.LoadSnapshot(currentPath));
+        Console.WriteLine(JsonSerializer.Serialize(report,ProfileComparison.ReportJson));
+        return report.Compliant ? 0 : 2;
+    }
+    if (args is ["verify", var snapshotPath])
+    {
+        var report = ProfileComparison.Compare(ProfileComparison.LoadSnapshot(snapshotPath),provider.Scan());
+        Console.WriteLine(JsonSerializer.Serialize(report,ProfileComparison.ReportJson));
+        return report.Compliant ? 0 : 2;
     }
     if (args is ["export", var path])
     {

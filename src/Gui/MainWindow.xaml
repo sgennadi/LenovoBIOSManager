@@ -10,6 +10,7 @@
     <DockPanel Grid.Row="1" Margin="0,0,0,8">
       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
         <Button x:Name="ScanButton" Content="Scan" Width="76" Margin="8,0,0,0" Click="ScanClick"/>
+        <Button x:Name="CompareButton" Content="Compare" Width="85" Margin="8,0,0,0" Click="CompareClick" IsEnabled="False"/>
         <Button x:Name="ExportButton" Content="Export JSON" Width="105" Margin="8,0,0,0" Click="ExportClick" IsEnabled="False"/>
       </StackPanel>
       <TextBox x:Name="SearchBox" ToolTip="Filter by setting name or value" TextChanged="FilterChanged" Padding="6" AutomationProperties.Name="Search BIOS settings"/>

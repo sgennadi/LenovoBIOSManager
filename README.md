@@ -20,8 +20,14 @@ CLI examples (CMD):
     LenovoBIOSManager.Cli.exe export BIOS.json
     LenovoBIOSManager.Cli.exe selections WakeOnLAN
     LenovoBIOSManager.Cli.exe plan WakeOnLAN Enable
+    LenovoBIOSManager.Cli.exe compare Reference.json Current.json
+    LenovoBIOSManager.Cli.exe verify Reference.json
 
 Exact names and choices depend on the BIOS. The examples are not universal. Exit codes: 0 = successful inventory/plan/export or firmware acknowledged save, 2 = unavailable/blocked/invalid arguments, 3 = error or ambiguous firmware state.
+
+## Read-only comparison and compliance
+
+Use Compare in the GUI to compare the current in-memory inventory with a previously exported JSON snapshot. Rescan before comparing to obtain current firmware observations. CLI `compare` compares two files offline; `verify` reads the current machine. Changed, missing, extra, and ambiguous exact-case setting names are reported. Cross-model comparisons are informational only; firmware version differences, duplicate setting names, or WMI warnings prevent a compliant result. The comparison does not establish security compliance or password equivalence, and does not stage or apply any settings. CLI returns 0 for an exact comparable match, 2 for differences/incomplete comparison, 3 on invalid input. Reports can be exported to JSON.
 
 ## Optional controlled write pilot
 

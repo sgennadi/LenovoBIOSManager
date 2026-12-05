@@ -19,6 +19,25 @@ Check(Policy.Validate(valid,change with{Desired="Disable"},choices)!=null,"no-op
 Check(Policy.Validate(valid,change with{Name="SecureBoot"},choices)!=null,"security setting blocked");
 Check(Policy.Validate(valid,change with{Desired="Enable;"},["Enable;"])!=null,"reject delimiter");
 Check(Policy.Validate(valid with{Settings=[valid.Settings[0],valid.Settings[0]]},change,choices)!=null,"duplicate name blocked");
+var identical = ProfileComparison.Compare(valid,valid);
+Check(identical.Compliant && identical.MatchingSettings==1,"identical snapshot comparison");
+var changed = valid with { Settings = [new("WakeOnLAN","Enable","WakeOnLAN,Enable")] };
+var different = ProfileComparison.Compare(valid,changed);
+Check(!different.Compliant && different.Differences.Single().Kind==DifferenceKind.Changed,"changed setting");
+var extra = valid with { Settings = [valid.Settings[0],new("Extra","X","Extra,X")] };
+Check(ProfileComparison.Compare(valid,extra).Differences.Single().Kind==DifferenceKind.Extra,"extra setting");
+Check(ProfileComparison.Compare(extra,valid).Differences.Single().Kind==DifferenceKind.Missing,"missing setting");
+Check(ProfileComparison.Compare(valid,valid with { Model="Other model" }).Compliant==false,"cross-model not compliant");
+Check(ProfileComparison.Compare(valid,valid with { BiosVersion="NEW" }).Compliant==false,"different firmware not compliant");
+Check(ProfileComparison.Compare(valid,valid with { Warnings=["WMI warning"] }).Compliant==false,"partial scan not compliant");
+Check(ProfileComparison.Compare(valid,valid with { Settings=[valid.Settings[0],valid.Settings[0]] }).Differences.Single().Kind==DifferenceKind.Ambiguous,"ambiguous snapshot");
+var caseChanged = valid with { Settings = [new("wakeonlan","Disable","wakeonlan,Disable")] };
+Check(ProfileComparison.Compare(valid,caseChanged).Differences.Length==2,"exact setting names only");
+string snapshotFile = Path.Combine(Path.GetTempPath(),"LenovoBIOSManager-test-"+Guid.NewGuid()+".json");
+try {
+    Codec.WriteInventory(snapshotFile,valid);
+    Check(ProfileComparison.Compare(valid,ProfileComparison.LoadSnapshot(snapshotFile)).Compliant,"snapshot round-trip");
+} finally { if(File.Exists(snapshotFile))File.Delete(snapshotFile); }
 if(OperatingSystem.IsWindows()){
     string dir=Path.Combine(Path.GetTempPath(),"LenovoBIOSManager-tests-"+Guid.NewGuid());
     try{
