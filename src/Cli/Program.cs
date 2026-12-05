@@ -8,6 +8,8 @@ static int Help()
     Lenovo BIOS Manager 0.1.0-preview.1 (unofficial)
     scan [--json]
     export <new-file.json>
+    capabilities
+    inspect-setting <exact-setting-name>
     selections <exact-setting-name>
     compare <reference.json> <current.json>
     verify <reference.json>
@@ -33,6 +35,18 @@ try
             foreach (var warning in scan.Warnings) Console.Error.WriteLine(warning);
         }
         return scan.IsLenovo && scan.Settings.Length > 0 ? 0 : 2;
+    }
+    if (args is ["capabilities"])
+    {
+        var scan=provider.Scan();
+        Console.WriteLine(JsonSerializer.Serialize(BiosCapabilities.Inspect(scan),Codec.Json));
+        return scan.IsLenovo && scan.Settings.Length>0 ? 0 : 2;
+    }
+    if (args is ["inspect-setting", var inspectName])
+    {
+        var report=provider.InspectChoices(provider.Scan(),inspectName);
+        Console.WriteLine(JsonSerializer.Serialize(report,Codec.Json));
+        return report.Choices.Length>0 ? 0 : 2;
     }
     if (args is ["compare", var referencePath, var currentPath])
     {

@@ -12,6 +12,7 @@ public partial class MainWindow : Window
     private Inventory? inventory;
     private bool busy;
     private bool writeAttempted;
+    private bool choicesFromApi;
     public MainWindow()
     {
         InitializeComponent();
@@ -33,8 +34,9 @@ public partial class MainWindow : Window
     {
         if (SettingsGrid is null || ReadChoicesButton is null || ApplyButton is null || Choices is null) return;
         var selected = SettingsGrid.SelectedItem as Setting;
-        ReadChoicesButton.IsEnabled = !busy && selected is not null && inventory?.HasClass("Lenovo_GetBiosSelections") == true;
-        ApplyButton.IsEnabled = !busy && !writeAttempted && selected is not null && Choices.SelectedItem is string value &&
+        ReadChoicesButton.IsEnabled = !busy && selected is not null && inventory is not null && inventory.IsLenovo &&
+            (inventory.HasClass("Lenovo_GetBiosSelections") || LegacyChoices.Read(selected.Raw).Length>0);
+        ApplyButton.IsEnabled = !busy && !writeAttempted && choicesFromApi && selected is not null && Choices.SelectedItem is string value &&
             inventory is not null && WmiProvider.IsAdministrator() && Policy.Validate(inventory,new(selected.Name,selected.Value,value),Choices.Items.Cast<string>().ToArray()) is null;
     }
     private async Task ScanAsync()
@@ -44,9 +46,12 @@ public partial class MainWindow : Window
         try
         {
             inventory = await Task.Run(provider.Scan);
-            DeviceInfo.Text = $"{inventory.Manufacturer} | {inventory.Model} | BIOS {inventory.BiosVersion}";
+            DeviceInfo.Text = $"{inventory.Manufacturer} | {inventory.Model} {inventory.ProductName} | BIOS {inventory.BiosVersion}";
             Capabilities.Text = $"{inventory.Settings.Length} settings | {inventory.Classes.Length} WMI classes | {inventory.PasswordDescription} | {(WmiProvider.IsAdministrator()?"Administrator":"Read-only (not elevated)")}";
-            Diagnostics.Text = string.Join(Environment.NewLine,inventory.Warnings.Concat(inventory.Classes));
+            var report=BiosCapabilities.Inspect(inventory);
+            Diagnostics.Text=string.Join(Environment.NewLine,new[]{ $"Family hint: {report.FamilyHint}" }
+                .Concat(report.Features.Select(f=>$"{f.Feature}: {f.Detection} — {f.Note}"))
+                .Concat(inventory.Warnings).Concat(inventory.Classes));
             Filter();
             Status.Text = inventory.Settings.Length == 0 ? "No BIOS settings available. See diagnostics." : "Inventory loaded. Export or select a setting.";
         }
@@ -63,6 +68,7 @@ public partial class MainWindow : Window
     private void SelectedChanged(object sender,SelectionChangedEventArgs e)
     {
         if (Choices is null || SelectedInfo is null) return;
+        choicesFromApi=false;
         Choices.ItemsSource = null; Choices.IsEnabled = false;
         SelectedInfo.Text = SettingsGrid.SelectedItem is Setting s ? $"{s.Name} = {s.Value} | {(Policy.IsPilotSetting(s.Name)?"Pilot allow-list":"Inventory only")}" : "Select a setting to inspect.";
         UpdateButtons();
@@ -70,9 +76,11 @@ public partial class MainWindow : Window
     private void ChoiceChanged(object sender,SelectionChangedEventArgs e) => UpdateButtons();
     private async void ChoicesClick(object sender,RoutedEventArgs e)
     {
-        if (busy || SettingsGrid.SelectedItem is not Setting selected) return;
-        SetBusy(true); Choices.ItemsSource=null; Status.Text="Querying firmware choices...";
-        try { var choices=await Task.Run(()=>provider.Selections(selected.Name)); Choices.ItemsSource=choices; Status.Text=choices.Length==0?"No usable choices reported; editing is blocked.":"Choose a value to preview. Only eligible pilot settings can be applied."; }
+        if (busy || inventory is null || SettingsGrid.SelectedItem is not Setting selected) return;
+        var current=inventory;
+        choicesFromApi=false;
+        SetBusy(true); Choices.ItemsSource=null; Status.Text="Reading firmware choices...";
+        try { var report=await Task.Run(()=>provider.InspectChoices(current,selected.Name)); choicesFromApi=report.EligibleForPilot; Choices.ItemsSource=report.Choices; Status.Text=$"{report.Source}: {report.Note}"; }
         catch(Exception ex){Status.Text=$"Selection query failed: {ex.Message}";}
         finally {SetBusy(false);}
     }
@@ -103,7 +111,7 @@ public partial class MainWindow : Window
     }
     private async void ApplyClick(object sender,RoutedEventArgs e)
     {
-        if(busy||writeAttempted||inventory is null||!WmiProvider.IsAdministrator()||SettingsGrid.SelectedItem is not Setting selected||Choices.SelectedItem is not string value)return;
+        if(busy||writeAttempted||!choicesFromApi||inventory is null||!WmiProvider.IsAdministrator()||SettingsGrid.SelectedItem is not Setting selected||Choices.SelectedItem is not string value)return;
         var change=new Change(selected.Name,selected.Value,value);
         var error=Policy.Validate(inventory,change,Choices.Items.Cast<string>().ToArray());
         if(error is not null){Status.Text=error;return;}

@@ -7,14 +7,10 @@ public sealed record Inventory(string Manufacturer, string Model, string BiosVer
     uint? PasswordState, string[] Classes, Setting[] Settings, string[] Warnings,
     DateTimeOffset CapturedAt)
 {
-    public bool IsLenovo => Manufacturer.Contains("LENOVO", StringComparison.OrdinalIgnoreCase);
-    public string PasswordDescription => PasswordState switch
-    {
-        null => "Unknown",
-        0 => "No password reported",
-        128 => "Certificate mode reported",
-        _ => $"Protection reported (mask: {PasswordState})"
-    };
+    public string ProductName { get; init; } = "";
+    public string SystemFamily { get; init; } = "";
+    public bool IsLenovo => string.Equals(Manufacturer?.Trim(),"LENOVO",StringComparison.OrdinalIgnoreCase);
+    public string PasswordDescription => PasswordDecoder.Decode(PasswordState).Summary;
     public bool HasClass(string name) => Classes.Contains(name, StringComparer.OrdinalIgnoreCase);
 }
 public sealed record Change(string Name, string Expected, string Desired);
@@ -59,6 +55,7 @@ public static class Policy
     public static string? Validate(Inventory inventory, Change change, string[] choices)
     {
         if (!inventory.IsLenovo) return "Not a Lenovo computer.";
+        if (inventory.Warnings.Length > 0) return "Inventory contains warnings; write blocked.";
         if (inventory.PasswordState != 0) return "Password/certificate protection is present or unknown; write blocked.";
         if (!inventory.HasClass("Lenovo_SetBiosSetting") || !inventory.HasClass("Lenovo_SaveBiosSettings") ||
             !inventory.HasClass("Lenovo_GetBiosSelections")) return "Required WMI capabilities not detected.";

@@ -25,6 +25,17 @@ CLI examples (CMD):
 
 Exact names and choices depend on the BIOS. The examples are not universal. Exit codes: 0 = successful inventory/plan/export or firmware acknowledged save, 2 = unavailable/blocked/invalid arguments, 3 = error or ambiguous firmware state.
 
+## Capability diagnostics for ThinkCentre / ThinkPad / ThinkStation
+
+The scan records product name and family hints, probes key WMI class definitions if class enumeration misses them, and decodes the reported password bit mask without reading any password. A detected class is evidence of its presence only, not permission or successful operation. Mixed certificate/password flags and undocumented bits are marked ambiguous. Nonzero or unknown password state and scan warnings still block writes.
+
+On certain desktop firmware, CurrentSetting may carry an explicitly labelled optional-values section. Read choices displays strictly parsed embedded choices if the selection API is unavailable; the raw row is preserved without interpreting those values as authorization to write. Embedded metadata is display-only; unsupported/malformed formats remain unavailable. No active values are inferred from these options.
+
+    LenovoBIOSManager.Cli.exe capabilities
+    LenovoBIOSManager.Cli.exe inspect-setting WakeonLAN
+
+Both commands are read-only. The exact setting name depends on firmware. Legacy machines lacking the selection API still cannot be changed by the pilot.
+
 ## Read-only comparison and compliance
 
 Use Compare in the GUI to compare the current in-memory inventory with a previously exported JSON snapshot. Rescan before comparing to obtain current firmware observations. CLI `compare` compares two files offline; `verify` reads the current machine. Changed, missing, extra, and ambiguous exact-case setting names are reported. Cross-model comparisons are informational only; firmware version differences, duplicate setting names, or WMI warnings prevent a compliant result. The comparison does not establish security compliance or password equivalence, and does not stage or apply any settings. CLI returns 0 for an exact comparable match, 2 for differences/incomplete comparison, 3 on invalid input. Reports can be exported to JSON.

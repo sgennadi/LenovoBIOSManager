@@ -36,11 +36,15 @@ public sealed class WmiProvider : IBiosProvider
         var warnings = new List<string>();
         var machine = ReadOr(() => Query(CimNamespace, "SELECT Manufacturer, Model FROM Win32_ComputerSystem", x => (Text(Property(x,"Manufacturer")), Text(Property(x,"Model")))).Single(), ("Unknown", "Unknown"), warnings, "Computer identity");
         var bios = ReadOr(() => Query(CimNamespace,"SELECT SMBIOSBIOSVersion FROM Win32_BIOS", x => Text(Property(x,"SMBIOSBIOSVersion"))).Single(), "Unknown", warnings, "BIOS version");
-        if (!machine.Item1.Contains("LENOVO", StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(machine.Item1.Trim(),"LENOVO",StringComparison.OrdinalIgnoreCase))
         {
             warnings.Add("Lenovo hardware not identified; vendor WMI will not be accessed.");
             return new(machine.Item1,machine.Item2,bios,null,[],[],warnings.ToArray(),DateTimeOffset.Now);
         }
+        // Marketing name and family are supplemental. Missing fields do not
+        // disqualify older models or cause us to infer support from model names.
+        string product = ReadOr(() => Query(CimNamespace,"SELECT Version FROM Win32_ComputerSystemProduct", x=>Text(Property(x,"Version"))).FirstOrDefault()??"", "", new List<string>(), "Product name");
+        string family = ReadOr(() => Query(CimNamespace,"SELECT SystemFamily FROM Win32_ComputerSystem", x=>Text(Property(x,"SystemFamily"))).FirstOrDefault()??"", "", new List<string>(), "System family");
         var classes = ReadOr(() =>
         {
             using var searcher = Search(BiosNamespace, "SELECT * FROM meta_class WHERE __CLASS LIKE 'Lenovo_%'");
@@ -49,14 +53,44 @@ public sealed class WmiProvider : IBiosProvider
             foreach (ManagementBaseObject obj in results) { using (obj) { var name = Text(obj.ClassPath.ClassName); if (name.StartsWith("Lenovo_",StringComparison.OrdinalIgnoreCase)) found.Add(name); } }
             return found.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(x=>x).ToArray();
         }, Array.Empty<string>(), warnings, "WMI class discovery");
-        var settings = ReadOr(() => Query(BiosNamespace, "SELECT CurrentSetting FROM Lenovo_BiosSetting", x => Codec.ParseSetting(Text(Property(x,"CurrentSetting"))))
-            .OfType<Setting>().OrderBy(s=>s.Name,StringComparer.OrdinalIgnoreCase).ToArray(), Array.Empty<Setting>(), warnings, "BIOS settings");
+        // Probe important exact class names as a fallback if enumeration is incomplete.
+        var discovered = new HashSet<string>(classes,StringComparer.OrdinalIgnoreCase);
+        string[] known = ["Lenovo_BiosSetting","Lenovo_GetBiosSelections","Lenovo_SetBiosSetting",
+            "Lenovo_SaveBiosSettings","Lenovo_BiosPasswordSettings","Lenovo_WmiOpcodeInterface",
+            "Lenovo_SetBiosPassword","Lenovo_DiscardBiosSettings","Lenovo_LoadDefaultSettings"];
+        foreach (var name in known.Where(n=>!discovered.Contains(n)))
+        {
+            try
+            {
+                using var schema = new ManagementClass(new ManagementScope(BiosNamespace),new ManagementPath(name),null);
+                schema.Get();
+                discovered.Add(name);
+            }
+            catch (ManagementException ex) when (ex.ErrorCode is ManagementStatus.InvalidClass or ManagementStatus.NotFound) { }
+            catch (Exception ex) { warnings.Add($"{name}: class availability unknown ({ex.GetType().Name})."); }
+        }
+        classes=discovered.OrderBy(x=>x,StringComparer.OrdinalIgnoreCase).ToArray();
+        var settings = ReadOr(() =>
+        {
+            var raw = Query(BiosNamespace,"SELECT CurrentSetting FROM Lenovo_BiosSetting",x=>Text(Property(x,"CurrentSetting")));
+            var parsed = new List<Setting>();
+            int malformed=0;
+            foreach (var row in raw)
+            {
+                if (string.IsNullOrWhiteSpace(row)) continue;
+                var entry=Codec.ParseSetting(row);
+                if (entry is null) malformed++;
+                else parsed.Add(entry);
+            }
+            if (malformed>0) warnings.Add($"{malformed} nonempty BIOS rows could not be parsed.");
+            return parsed.OrderBy(s=>s.Name,StringComparer.OrdinalIgnoreCase).ToArray();
+        },Array.Empty<Setting>(),warnings,"BIOS settings");
         uint? password = ReadOr<uint?>(() =>
         {
             var states = Query(BiosNamespace,"SELECT PasswordState FROM Lenovo_BiosPasswordSettings", x => Property(x,"PasswordState"));
             return states.Length == 1 && states[0] is not null ? Convert.ToUInt32(states[0],System.Globalization.CultureInfo.InvariantCulture) : null;
         },null,warnings,"Password state");
-        return new(machine.Item1,machine.Item2,bios,password,classes,settings,warnings.ToArray(),DateTimeOffset.Now);
+        return new Inventory(machine.Item1,machine.Item2,bios,password,classes,settings,warnings.ToArray(),DateTimeOffset.Now) { ProductName=product, SystemFamily=family };
     }
     private static (string Status, object? Selections) Invoke(string className, string method, string? argument, string argumentName)
     {
@@ -96,6 +130,27 @@ public sealed class WmiProvider : IBiosProvider
         if (!Policy.Success(result.Status)) return [];
         string[] raw = result.Selections switch { string s => s.Split(','), string[] a => a, _ => [] };
         return raw.Where(Policy.IsSafeToken).Distinct(StringComparer.Ordinal).ToArray();
+    }
+    public ChoiceReport InspectChoices(Inventory inventory, string name)
+    {
+        if (!inventory.IsLenovo) return new("Unavailable",[],false,"Lenovo hardware not identified.");
+        var matches = inventory.Settings.Where(s=>s.Name==name).ToArray();
+        if (matches.Length!=1) return new("Unavailable",[],false,"Missing or ambiguous setting.");
+        string note="Selection API not detected.";
+        if (inventory.HasClass("Lenovo_GetBiosSelections"))
+        {
+            try
+            {
+                var choices=Selections(name);
+                if (choices.Length>0) return new("Selection API",choices,true,"Explicit firmware selections returned. Other write checks still apply.");
+                note="Selection API returned no usable choices.";
+            }
+            catch (Exception ex) { note=$"Selection API unavailable ({ex.GetType().Name})."; }
+        }
+        var legacy=LegacyChoices.Read(matches[0].Raw);
+        return legacy.Length>0
+            ? new("Embedded desktop metadata",legacy,false,note+" Embedded choices are for display only.")
+            : new("Unavailable",[],false,note+" No embedded choices recognized.");
     }
     public string Stage(string name,string value)
     {

@@ -38,6 +38,22 @@ try {
     Codec.WriteInventory(snapshotFile,valid);
     Check(ProfileComparison.Compare(valid,ProfileComparison.LoadSnapshot(snapshotFile)).Compliant,"snapshot round-trip");
 } finally { if(File.Exists(snapshotFile))File.Delete(snapshotFile); }
+Check(PasswordDecoder.Decode(3).ReportedProtection.Length==2,"POP and SVP mask");
+Check(PasswordDecoder.Decode(66).ReportedProtection.Any(s=>s.Contains("SMP")),"system management flag");
+Check(PasswordDecoder.Decode(128).ReportedProtection.Single()=="BIOS certificate flag","certificate flag");
+Check(PasswordDecoder.Decode(130).Ambiguous,"mixed certificate/password mask");
+Check(PasswordDecoder.Decode(256).UnknownBits==256,"unknown protection bits");
+Check(PasswordDecoder.Decode(null).Ambiguous,"unavailable password mask");
+Check(LegacyChoices.Read("WakeonLAN,Disabled;[Optional:Automatic,Disabled,Primary]").SequenceEqual(new[]{"Automatic","Disabled","Primary"}),"embedded legacy choices");
+Check(LegacyChoices.Read("WakeonLAN,Disabled").Length==0,"do not guess choices");
+Check(LegacyChoices.Read("WakeonLAN,Disabled;[Optional:A,B").Length==0,"malformed legacy section");
+Check(LegacyChoices.Read("WakeonLAN,Disabled;[Optional:A,A]").Length==0,"duplicate legacy choices rejected");
+Check(LegacyChoices.Read("WakeonLAN,Disabled;[Optional:A,B]extra").Length==0,"unknown trailing metadata rejected");
+Check(BiosCapabilities.FamilyHint(valid with {ProductName="ThinkCentre M90q"})=="ThinkCentre","marketing name family hint");
+Check(BiosCapabilities.FamilyHint(valid)=="Unknown","do not guess family from machine type");
+Check(BiosCapabilities.Inspect(valid with {Classes=["Lenovo_BiosSetting"]}).Features.Any(f=>f.Feature=="Selection API"&&f.Detection=="Not detected"),"capability missing");
+Check(Policy.Validate(valid with {Warnings=["partial scan"]},change,choices)!=null,"partial inventory blocks writes");
+Check(!((valid with {Manufacturer="Not Lenovo"}).IsLenovo),"exact manufacturer match");
 if(OperatingSystem.IsWindows()){
     string dir=Path.Combine(Path.GetTempPath(),"LenovoBIOSManager-tests-"+Guid.NewGuid());
     try{
