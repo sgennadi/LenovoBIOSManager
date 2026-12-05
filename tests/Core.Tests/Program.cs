@@ -312,6 +312,19 @@ using(var authFake=new AuthSettingFixture{ThrowStep=1})
     var authResult=AuthenticatedSettings.Execute(authSettingCapability,change,"TestOnly1",authFake,"fixture.json");
     Check(authResult.Status=="UnknownWriteState"&&!authResult.Message.Contains("TestOnly1")&&authFake.Calls.Count==1,"credential-bearing exception redacted");
 }
+var protectedBatchInventory=batchInventory with{PasswordState=2,ProductName="ThinkCentre test",
+    Classes=[..valid.Classes,"Lenovo_WmiOpcodeInterface","Lenovo_SetBiosPassword"]};
+var protectedBatchPlan=SmartProfiles.Plan(batchProfile,protectedBatchInventory,_=>choices,true);
+Check(protectedBatchPlan.AuthorizationMode=="ExistingSVP"&&protectedBatchPlan.Rows.All(r=>r.Status=="PilotCandidate"),
+    "protected profile explicit SVP preview");
+Check(SmartProfiles.Plan(batchProfile,protectedBatchInventory,_=>choices).Rows.All(r=>r.Status=="Blocked"),
+    "ordinary plan never authorizes protected firmware");
+Check(!ProfileApplyPolicy.SamePlan(protectedBatchPlan,protectedBatchPlan with{AuthorizationMode="PasswordFree"}),
+    "authorization mode is part of plan identity");
+Check(ProfileApplyPolicy.BlockReason(batchProfile,protectedBatchPlan with{AuthorizationMode="Unknown"})!=null,
+    "invalid authorization mode blocked");
+Check(SmartProfiles.Plan(batchProfile,protectedBatchInventory with{PasswordState=130},_=>choices,true)
+    .Rows.All(r=>r.Status=="Blocked"),"certificate profile blocked");
 if(OperatingSystem.IsWindows()){
     string dir=Path.Combine(Path.GetTempPath(),"LenovoBIOSManager-tests-"+Guid.NewGuid());
     try{
@@ -355,6 +368,62 @@ if(OperatingSystem.IsWindows()){
         f=new Fake(batchInventory,choices){NextScan=batchInventory with{Settings=[batchInventory.Settings[0] with{Value="Changed"},batchInventory.Settings[1]]}};
         batchResult=new ProfileApplyService(f).Apply(batchProfile,batchPlan,dir);
         Check(batchResult.Status=="Blocked"&&f.Calls.Count==0,"changed inventory after backup blocks all writes");
+        f=new Fake(protectedBatchInventory,choices);
+        batchResult=new ProfileApplyService(f).Apply(batchProfile,protectedBatchPlan,dir);
+        Check(batchResult.Status=="Blocked"&&f.Calls.Count==0,"password-free service rejects SVP plan");
+        using(var protectedFixture=new AuthSettingFixture())
+        {
+            var report=new ProfileApplyService(new Fake(protectedBatchInventory,choices))
+                .ApplyAuthenticated(batchProfile,protectedBatchPlan,protectedBatchInventory,"TestOnly1",dir,_=>protectedFixture);
+            Check(report.Status=="SavedPendingReboot"&&report.StagedCount==2&&report.SaveAcknowledged&&
+                protectedFixture.Calls.SequenceEqual(new[]{"stage:WakeOnLAN,Enable","stage:AfterPowerLoss,Enable",
+                    "auth:WmiOpcodePasswordAdmin:TestOnly1;","save:"}),"protected batch stages all then authenticates and saves once");
+            Check(!File.ReadAllText(report.BackupPath!).Contains("TestOnly1")&&
+                !File.ReadAllText(report.BackupPath+".result.json").Contains("TestOnly1"),"protected batch files exclude SVP");
+        }
+        var legacyBatch=protectedBatchInventory with{Classes=[..valid.Classes,"Lenovo_SetBiosPassword"]};
+        using(var protectedFixture=new AuthSettingFixture())
+        {
+            var report=new ProfileApplyService(new Fake(legacyBatch,choices))
+                .ApplyAuthenticated(batchProfile,SmartProfiles.Plan(batchProfile,legacyBatch,_=>choices,true),
+                    legacyBatch,"TestOnly1",dir,_=>protectedFixture);
+            Check(report.Status=="SavedPendingReboot"&&protectedFixture.Calls.SequenceEqual(new[]{
+                "stage:WakeOnLAN,Enable,TestOnly1,ascii,us","stage:AfterPowerLoss,Enable,TestOnly1,ascii,us",
+                "save:TestOnly1,ascii,us"}),"legacy batch includes SVP and saves once");
+        }
+        using(var protectedFixture=new AuthSettingFixture{FailStep=2})
+        {
+            var report=new ProfileApplyService(new Fake(protectedBatchInventory,choices))
+                .ApplyAuthenticated(batchProfile,protectedBatchPlan,protectedBatchInventory,"TestOnly1",dir,_=>protectedFixture);
+            Check(report.Status=="StageFailed"&&report.StagedCount==1&&protectedFixture.Calls.Count==2&&!report.SaveAcknowledged,
+                "protected batch stage failure stops before authentication and save");
+        }
+        using(var protectedFixture=new AuthSettingFixture{FailStep=3})
+        {
+            var report=new ProfileApplyService(new Fake(protectedBatchInventory,choices))
+                .ApplyAuthenticated(batchProfile,protectedBatchPlan,protectedBatchInventory,"TestOnly1",dir,_=>protectedFixture);
+            Check(report.Status=="AuthenticationFailed"&&protectedFixture.Calls.Count==3&&!report.SaveAcknowledged&&
+                !report.Message.Contains("TestOnly1"),"protected batch auth failure never saves");
+        }
+        using(var protectedFixture=new AuthSettingFixture{ThrowStep=4})
+        {
+            var report=new ProfileApplyService(new Fake(protectedBatchInventory,choices))
+                .ApplyAuthenticated(batchProfile,protectedBatchPlan,protectedBatchInventory,"TestOnly1",dir,_=>protectedFixture);
+            Check(report.Status=="UnknownWriteState"&&protectedFixture.Calls.Count==4&&!report.Message.Contains("TestOnly1"),
+                "protected batch exception redacted");
+        }
+        using(var protectedFixture=new AuthSettingFixture())
+        {
+            var report=new ProfileApplyService(new Fake(protectedBatchInventory,choices){NextScan=legacyBatch})
+                .ApplyAuthenticated(batchProfile,protectedBatchPlan,protectedBatchInventory,"TestOnly1",dir,_=>protectedFixture);
+            Check(report.Status=="Blocked"&&protectedFixture.Calls.Count==0,"changed API blocked before stage");
+        }
+        using(var protectedFixture=new AuthSettingFixture())
+        {
+            var report=new ProfileApplyService(new Fake(protectedBatchInventory,choices))
+                .ApplyAuthenticated(batchProfile,protectedBatchPlan,protectedBatchInventory,"TestOnly1",file,_=>protectedFixture);
+            Check(report.Status=="Blocked"&&protectedFixture.Calls.Count==0,"protected batch backup failure blocks all stages");
+        }
         using(var authFake=new AuthSettingFixture())
         {
             var resultAuth=new AuthenticatedSettingService(new Fake(authSettingInventory,choices),_=>authFake)

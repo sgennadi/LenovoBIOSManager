@@ -5,7 +5,7 @@ namespace LenovoBiosManager.Core;
 public sealed record ProfileApplyResult(string Status,string Message,int StagedCount,
     bool SaveAcknowledged,string? BackupPath=null)
 {
-    public bool RequiresReview=>Status is "StageFailed" or "SaveFailed" or "UnknownWriteState" or "SavedPendingReboot";
+    public bool RequiresReview=>Status is "StageFailed" or "AuthenticationFailed" or "SaveFailed" or "UnknownWriteState" or "SavedPendingReboot";
 }
 public static class ProfileApplyPolicy
 {
@@ -21,6 +21,8 @@ public static class ProfileApplyPolicy
     public static string? BlockReason(SmartProfile profile,SmartProfilePlan plan)
     {
         SmartProfiles.Validate(profile);
+        if(plan.AuthorizationMode is not ("PasswordFree" or "ExistingSVP"))
+            return "Unrecognized profile authorization mode.";
         if(!plan.SameModelAndBios||!string.Equals(profile.SourceModel,plan.TargetModel,StringComparison.OrdinalIgnoreCase)||
             !string.Equals(profile.SourceBios,plan.TargetBios,StringComparison.OrdinalIgnoreCase)||
             plan.Profile!=profile.Name||plan.SourceModel!=profile.SourceModel||plan.SourceBios!=profile.SourceBios)
@@ -44,7 +46,7 @@ public static class ProfileApplyPolicy
     public static bool SamePlan(SmartProfilePlan a,SmartProfilePlan b)=>
         a.Profile==b.Profile&&a.SourceModel==b.SourceModel&&a.SourceBios==b.SourceBios&&
         a.TargetModel==b.TargetModel&&a.TargetBios==b.TargetBios&&
-        a.SameModelAndBios==b.SameModelAndBios&&a.Rows.SequenceEqual(b.Rows);
+        a.SameModelAndBios==b.SameModelAndBios&&a.AuthorizationMode==b.AuthorizationMode&&a.Rows.SequenceEqual(b.Rows);
     public static SmartProfilePlan LoadPlan(string path)
     {
         using var stream=File.OpenRead(path);
@@ -55,8 +57,23 @@ public static class ProfileApplyPolicy
 }
 public sealed class ProfileApplyService(IBiosProvider provider)
 {
-    public ProfileApplyResult Apply(SmartProfile profile,SmartProfilePlan approved,string backupDirectory)
+    public ProfileApplyResult Apply(SmartProfile profile,SmartProfilePlan approved,string backupDirectory)=>
+        ApplyCore(profile,approved,backupDirectory,null,null,null);
+
+    public ProfileApplyResult ApplyAuthenticated(SmartProfile profile,SmartProfilePlan approved,Inventory approvedInventory,
+        string password,string backupDirectory,Func<string,IAuthenticatedSettingSession> openSession)=>
+        ApplyCore(profile,approved,backupDirectory,approvedInventory,password,openSession);
+
+    private ProfileApplyResult ApplyCore(SmartProfile profile,SmartProfilePlan approved,string backupDirectory,
+        Inventory? approvedInventory,string? password,Func<string,IAuthenticatedSettingSession>? openSession)
     {
+        bool protectedWrite=approvedInventory is not null;
+        var capability=protectedWrite?AuthenticatedSettings.Inspect(approvedInventory!):null;
+        bool SameAuth(Inventory current)=>protectedWrite&&current.Model==approvedInventory!.Model&&
+            current.BiosVersion==approvedInventory.BiosVersion&&current.ProductName==approvedInventory.ProductName&&
+            current.SystemFamily==approvedInventory.SystemFamily&&current.PasswordState==approvedInventory.PasswordState&&
+            AuthenticatedSettings.Inspect(current)==capability;
+        bool AuthStateOk(Inventory current)=>protectedWrite?SameAuth(current):current.PasswordState==0;
         string? backup=null;
         int staged=0;
         bool attempted=false,saveAcknowledged=false,owned=false;
@@ -69,15 +86,22 @@ public sealed class ProfileApplyService(IBiosProvider provider)
             if(!owned)return Result("Blocked","Another application BIOS write is running.");
             var reason=ProfileApplyPolicy.BlockReason(profile,approved);
             if(reason is not null)return Result("Blocked",reason);
+            if(approved.AuthorizationMode!=(protectedWrite?"ExistingSVP":"PasswordFree"))
+                return Result("Blocked","Approved plan authorization mode does not match the selected operation.");
+            if(protectedWrite&&(capability is null||password is null||openSession is null||
+                !AuthenticatedSettings.SafePassword(capability,password)))
+                return Result("Blocked","SVP interface or password format unsupported.");
             var inventory=provider.Scan();
-            var fresh=SmartProfiles.Plan(profile,inventory,provider.Selections);
+            var fresh=SmartProfiles.Plan(profile,inventory,provider.Selections,protectedWrite);
             reason=ProfileApplyPolicy.BlockReason(profile,fresh);
             if(reason is not null||!ProfileApplyPolicy.SamePlan(approved,fresh))
                 return Result("Blocked",reason??"Current plan differs from the approved preview. Preview again.");
             if(fresh.AllMatched)return Result("AlreadyMatched","All selected values already match; nothing written.");
-            if(inventory.PasswordState!=0)return Result("Blocked","Password-free firmware required for this pilot.");
+            if(!AuthStateOk(inventory))return Result("Blocked","BIOS authentication state changed or is unsupported.");
             var changes=fresh.Rows.Where(r=>r.Status=="PilotCandidate")
                 .Select(r=>new Change(r.Name,r.Current!,r.Desired)).ToArray();
+            // Resolve all required protected method schemas before any mutation.
+            using var session=protectedWrite?openSession!(capability!.Mode):null;
             Directory.CreateDirectory(backupDirectory);
             backup=Path.Combine(backupDirectory,$"profile-{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}.json");
             // Flush the complete pre-write snapshot and intent before any stage.
@@ -89,8 +113,8 @@ public sealed class ProfileApplyService(IBiosProvider provider)
                 stream.Flush(true);
             }
             var lastInventory=provider.Scan();
-            var lastPlan=SmartProfiles.Plan(profile,lastInventory,provider.Selections);
-            if(lastInventory.PasswordState!=0||ProfileApplyPolicy.BlockReason(profile,lastPlan) is not null||
+            var lastPlan=SmartProfiles.Plan(profile,lastInventory,provider.Selections,protectedWrite);
+            if(!AuthStateOk(lastInventory)||ProfileApplyPolicy.BlockReason(profile,lastPlan) is not null||
                 !ProfileApplyPolicy.SamePlan(fresh,lastPlan)||
                 inventory.Model!=lastInventory.Model||inventory.BiosVersion!=lastInventory.BiosVersion||
                 !inventory.Settings.OrderBy(s=>s.Name,StringComparer.Ordinal).ThenBy(s=>s.Raw,StringComparer.Ordinal)
@@ -99,13 +123,21 @@ public sealed class ProfileApplyService(IBiosProvider provider)
             foreach(var change in changes)
             {
                 attempted=true;
-                if(!Policy.Success(provider.Stage(change.Name,change.Desired)))
+                string stageResult=session is null?provider.Stage(change.Name,change.Desired):
+                    session.Stage(capability!.Mode=="Opcode"?$"{change.Name},{change.Desired}":
+                        $"{change.Name},{change.Desired},{password},ascii,us");
+                if(!Policy.Success(stageResult))
                     return Record(Result("StageFailed","Firmware did not acknowledge a stage. Save was not called. Pending settings may remain; inspect before restart/retry."));
                 staged++;
             }
             // Lenovo recommends a single Save at the end of a multi-setting
             // session. This is NOT an atomic transaction or guaranteed rollback.
-            if(!Policy.Success(provider.Save()))
+            if(session is not null&&capability!.Mode=="Opcode"&&
+                !Policy.Success(session.Authenticate($"WmiOpcodePasswordAdmin:{password};")))
+                return Record(Result("AuthenticationFailed","Firmware did not acknowledge SVP authorization. Save was not called; inspect pending state."));
+            string saveResult=session is null?provider.Save():
+                session.Save(capability!.Mode=="Opcode"?null:$"{password},ascii,us");
+            if(!Policy.Success(saveResult))
                 return Record(Result("SaveFailed","Firmware did not acknowledge Save. Do not retry automatically."));
             saveAcknowledged=true;
             return Record(Result("SavedPendingReboot","All stages and one Save acknowledged. Restart manually and verify the profile."));
@@ -113,7 +145,9 @@ public sealed class ProfileApplyService(IBiosProvider provider)
         catch(Exception ex)
         {
             var result=Result(attempted?"UnknownWriteState":"Blocked",
-                $"{ex.GetType().Name}: {(attempted?"Firmware state may be pending. Inspect before retrying.":"No stage attempted.")}");
+                protectedWrite?(attempted?"Authenticated operation outcome uncertain. Inspect before retrying.":
+                    "Authenticated pre-write check failed. No stage attempted."):
+                    $"{ex.GetType().Name}: {(attempted?"Firmware state may be pending. Inspect before retrying.":"No stage attempted.")}");
             return attempted?Record(result):result;
         }
         finally{if(owned)mutex.ReleaseMutex();}

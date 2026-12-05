@@ -30,6 +30,7 @@ static int Help()
     selections <exact-setting-name>
     profile-capture <inventory.json> <new-profile.json> <profile-name> <exact-setting-name> [...]
     profile-plan <profile.json>
+    profile-plan-svp <profile.json>
     profile-apply <profile.json> <approved-plan.json> --confirm
     compare <reference.json> <current.json>
     verify <reference.json>
@@ -189,10 +190,10 @@ try
         SmartProfiles.Save(args[2],profile);
         Console.WriteLine(JsonSerializer.Serialize(profile,Codec.Json));return 0;
     }
-    if(args is ["profile-plan",var profilePath])
+    if(args.Length==2&&args[0] is ("profile-plan" or "profile-plan-svp"))
     {
-        var profile=SmartProfiles.Load(profilePath);
-        var result=SmartProfiles.Plan(profile,provider.Scan(),provider.Selections);
+        var profile=SmartProfiles.Load(args[1]);
+        var result=SmartProfiles.Plan(profile,provider.Scan(),provider.Selections,args[0]=="profile-plan-svp");
         Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));
         return result.AllMatched?0:2;
     }

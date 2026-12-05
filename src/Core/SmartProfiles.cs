@@ -8,6 +8,7 @@ public sealed record ProfilePlanRow(string Name,string Desired,string? Current,s
 public sealed record SmartProfilePlan(string Profile,string SourceModel,string SourceBios,string TargetModel,string TargetBios,
     bool SameModelAndBios,ProfilePlanRow[] Rows)
 {
+    public string AuthorizationMode { get; init; } = "PasswordFree";
     public bool AllMatched=>Rows.Length>0&&Rows.All(r=>r.Status=="Matched");
     public string Scope=>"Read-only plan. No BIOS settings are staged or saved.";
 }
@@ -55,13 +56,15 @@ public static class SmartProfiles
         JsonSerializer.Serialize(stream,profile,Codec.Json);
         stream.Flush(true);
     }
-    public static SmartProfilePlan Plan(SmartProfile profile,Inventory target,Func<string,string[]> readSelections)
+    public static SmartProfilePlan Plan(SmartProfile profile,Inventory target,Func<string,string[]> readSelections,bool withSvp=false)
     {
         Validate(profile);
         bool complete=target.IsLenovo&&target.Warnings.Length==0&&target.Settings.Length>0&&
             Label(target.Model)&&Label(target.BiosVersion)&&target.Model!="Unknown"&&target.BiosVersion!="Unknown";
         bool same=complete&&string.Equals(profile.SourceModel,target.Model,StringComparison.OrdinalIgnoreCase)&&
             string.Equals(profile.SourceBios,target.BiosVersion,StringComparison.OrdinalIgnoreCase);
+        string? ValidateChange(Change change,string[] choices)=>withSvp?
+            AuthenticatedSettings.Validate(target,change,choices):Policy.Validate(target,change,choices);
         var results=new List<ProfilePlanRow>();
         foreach(var setting in profile.Settings)
         {
@@ -74,16 +77,17 @@ public static class SmartProfiles
             if(current==setting.Desired){results.Add(Row("Matched","Exact observed value.",current));continue;}
             if(!same){results.Add(Row("ReviewModel","Different model or firmware; no write eligibility inferred.",current));continue;}
             var change=new Change(setting.Name,current,setting.Desired);
-            var reason=Policy.Validate(target,change,[setting.Desired]);
+            var reason=ValidateChange(change,[setting.Desired]);
             if(reason is not null){results.Add(Row("Blocked",reason,current));continue;}
             try
             {
-                reason=Policy.Validate(target,change,readSelections(setting.Name));
+                reason=ValidateChange(change,readSelections(setting.Name));
                 results.Add(reason is null?Row("PilotCandidate","Exact firmware selection; requires explicit confirmation and fresh validation.",current):
                     Row("UnsupportedValue",reason,current));
             }
             catch(Exception ex){results.Add(Row("Unavailable","Selection query failed ("+ex.GetType().Name+").",current));}
         }
-        return new(profile.Name,profile.SourceModel,profile.SourceBios,target.Model,target.BiosVersion,same,results.ToArray());
+        return new SmartProfilePlan(profile.Name,profile.SourceModel,profile.SourceBios,target.Model,target.BiosVersion,same,results.ToArray())
+        { AuthorizationMode=withSvp?"ExistingSVP":"PasswordFree" };
     }
 }
