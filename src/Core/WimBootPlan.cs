@@ -75,6 +75,29 @@ public static class WimBcdPlan
             Cmd("/enum","all","/v")
         ];
     }
+    public static string[][] BuildOneTimeObjects(string wim,string sdi,Guid loaderId,Guid ramdiskId)
+    {
+        var (drive,wimRelative)=SplitLocal(wim);
+        var (sdiDrive,sdiRelative)=SplitLocal(sdi);
+        if(!drive.Equals(sdiDrive,StringComparison.OrdinalIgnoreCase)||
+            loaderId==Guid.Empty||ramdiskId==Guid.Empty||loaderId==ramdiskId)
+            throw new ArgumentException("Same volume and unique identifiers required.");
+        string loader=loaderId.ToString("B"),ram=ramdiskId.ToString("B");
+        string device=$"ramdisk=[{drive}]{wimRelative},{ram}";
+        return [
+            ["/create",ram,"/d","Lenovo BIOS Manager WinPE RAM disk","/device"],
+            ["/set",ram,"ramdisksdidevice",$"partition={drive}"],
+            ["/set",ram,"ramdisksdipath",sdiRelative],
+            ["/create",loader,"/d",OneTimeDescription(loaderId),"/application","osloader"],
+            ["/set",loader,"device",device],
+            ["/set",loader,"osdevice",device],
+            ["/set",loader,"path",@"\Windows\System32\winload.efi"],
+            ["/set",loader,"systemroot",@"\Windows"],
+            ["/set",loader,"winpe","yes"],
+            ["/set",loader,"detecthal","yes"]
+        ];
+    }
+    public static string OneTimeDescription(Guid id)=>$"Lenovo BIOS Manager One-Time WinPE {id:N}";
     private static (string Drive,string Relative) SplitLocal(string path)
     {
         if(path.Length<4||!char.IsAsciiLetter(path[0])||path[1]!=':'||path[2]!='\\'||

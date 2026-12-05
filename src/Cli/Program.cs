@@ -10,6 +10,8 @@ static int Help()
     export <new-file.json>
     wim-inspect <boot.wim>
     wim-preflight <prepared-folder>
+    wim-schedule <prepared-folder> --confirm
+    wim-cancel <loader-guid> --confirm
     wim-prepare <boot.wim> <boot.sdi> <local-parent> [--backup-bcd]
     wim-prepare-media <mounted-iso-root> <local-parent> [--backup-bcd]
     boot-list
@@ -42,6 +44,20 @@ try
             foreach (var warning in scan.Warnings) Console.Error.WriteLine(warning);
         }
         return scan.IsLenovo && scan.Settings.Length > 0 ? 0 : 2;
+    }
+    if(args is ["wim-schedule",var bootFolder,"--confirm"])
+    {
+        var result=OneTimeBcd.Schedule(bootFolder);
+        Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));
+        return result.Status=="Scheduled"?0:result.Status=="Blocked"?2:3;
+    }
+    if(args is ["wim-cancel",var loaderText,"--confirm"])
+    {
+        if(!Guid.TryParse(loaderText,out var loader)||loader==Guid.Empty)
+        {Console.Error.WriteLine("Specify the exact loader GUID returned by wim-schedule.");return 2;}
+        var result=OneTimeBcd.Cancel(loader);
+        Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));
+        return result.Status=="Cancelled"?0:result.Status=="Blocked"?2:3;
     }
     if(args is ["wim-preflight",var preparedFolder])
     {

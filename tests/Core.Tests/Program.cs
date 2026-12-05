@@ -139,6 +139,19 @@ Check(WimReadiness.FirmwareBlockReason(bootReport with{BootNext=1})!=null,"exist
 Check(new EncryptionReadiness(true,0,0,"test").FullyDecrypted,"decrypted volume");
 Check(!new EncryptionReadiness(true,0,1,"test").FullyDecrypted,"suspended encryption not decrypted");
 Check(!new EncryptionReadiness(false,null,null,"test").FullyDecrypted,"unknown encryption blocked");
+Guid oneTimeId=Guid.NewGuid(),oneTimeRam=Guid.NewGuid();
+var oneTimeCommands=WimBcdPlan.BuildOneTimeObjects(@"C:\WinPE\boot.wim",@"C:\WinPE\boot.sdi",oneTimeId,oneTimeRam);
+Check(oneTimeCommands.Length==10&&oneTimeCommands.All(a=>a[0] is "/create" or "/set"),"live plan creates private objects only");
+Check(oneTimeCommands.Any(a=>a.Contains(WimBcdPlan.OneTimeDescription(oneTimeId))),"unique application marker");
+Check(OneTimeBcdPolicy.CanSchedule(bcdState,oneTimeId)==null,"new private loader eligible");
+Check(OneTimeBcdPolicy.CanSchedule(bcdState,testLoader)!=null,"existing default cannot become temporary loader");
+var pendingBcd=bcdState with {BootSequence=[oneTimeId]};
+Check(OneTimeBcdPolicy.SamePermanentState(bcdState,pendingBcd),"one-time sequence does not change permanent state");
+Check(!OneTimeBcdPolicy.SamePermanentState(bcdState,bcdState with{DisplayOrder=[oneTimeId]}),"permanent order mismatch");
+Check(OneTimeBcdPolicy.CanCancel(pendingBcd,oneTimeId,true)==null,"matching private sequence can be cancelled");
+Check(OneTimeBcdPolicy.CanCancel(pendingBcd,oneTimeId,false)!=null,"no cancellation without application marker");
+Check(OneTimeBcdPolicy.CanCancel(pendingBcd with{BootSequence=[oneTimeId,testLoader]},oneTimeId,true)!=null,"multi-entry sequence preserved");
+Check(OneTimeBcdPolicy.CanCancel(pendingBcd with{PersistBootSequence=true},oneTimeId,true)!=null,"persistent sequence not cancelled");
 if(OperatingSystem.IsWindows()){
     string dir=Path.Combine(Path.GetTempPath(),"LenovoBIOSManager-tests-"+Guid.NewGuid());
     try{

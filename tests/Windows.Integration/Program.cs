@@ -30,6 +30,14 @@ try{await WimPreparation.CreateOfflineStoreAsync(store,wim,sdi,Guid.NewGuid(),Gu
 catch(IOException){existingBlocked=true;}
 Assert(existingBlocked&&Hash(store)==storeHash,"existing offline store is not overwritten");
 Assert(Hash(wim)==hash,"offline BCD construction preserves WIM bytes");
+var bcdState=BcdBootStateReader.Read(store);
+Assert(bcdState.Known&&bcdState.DefaultEntry==loader&&bcdState.DisplayOrder.SequenceEqual(new[]{loader}),
+    "native BCD WMI reads isolated default and display order: "+string.Join("; ",bcdState.Warnings));
+OneTimeBcd.ExerciseOffline(store,log,wim,sdi,Guid.NewGuid(),Guid.NewGuid());
+var after=BcdBootStateReader.Read(store);
+Assert(after.Known&&after.DefaultEntry==loader&&after.DisplayOrder.SequenceEqual(new[]{loader})&&after.BootSequence.Length==0,
+    "native offline one-time schedule and cancellation preserve permanent menu");
+Assert(Hash(wim)==hash,"one-time BCD integration preserves WIM bytes");
 // The public preparation path must reject a data-only WIM before any staging.
 var result=await WimPreparation.PrepareAsync(wim,sdi,folder,false);
 Assert(result.Status=="Blocked"&&result.Directory is null,"nonbootable WIM cannot enter preparation");
