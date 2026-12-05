@@ -67,7 +67,7 @@ public partial class MainWindow : Window
         {
             var report=await Task.Run(FirmwareBootReader.Read);
             new BootInventoryWindow(report){Owner=this}.ShowDialog();
-            Status.Text=$"Boot Manager: {report.Access}. No firmware changes made.";
+            Status.Text="Boot Manager closed. Reopen to inspect current firmware boot variables.";
         }
         catch(Exception ex){Status.Text=$"Boot inventory failed: {ex.Message}";}
         finally{SetBusy(false);}

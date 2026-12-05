@@ -9,6 +9,8 @@ static int Help()
     scan [--json]
     export <new-file.json>
     boot-list
+    boot-next <BootNNNN> --confirm [--recovery-ready]
+    boot-cancel <BootNNNN> --confirm
     capabilities
     inspect-setting <exact-setting-name>
     selections <exact-setting-name>
@@ -42,6 +44,16 @@ try
         var report=FirmwareBootReader.Read();
         Console.WriteLine(JsonSerializer.Serialize(report,Codec.Json));
         return report.Access=="Read only" && report.Warnings.Length==0 ? 0 : 2;
+    }
+    if ((args is ["boot-next",_, "--confirm"] or ["boot-next",_, "--confirm","--recovery-ready"]) ||
+        args is ["boot-cancel",_,"--confirm"])
+    {
+        if(!BootNextPolicy.TryParseId(args[1],out ushort target))
+        {Console.Error.WriteLine("Use the exact BootNNNN hexadecimal identifier from boot-list.");return 2;}
+        var result=args[0]=="boot-cancel"?FirmwareBootReader.Cancel(target):
+            FirmwareBootReader.Schedule(target,args.Length==4);
+        Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));
+        return result.Status is "Scheduled" or "Cancelled"?0:result.Status=="Blocked"?2:3;
     }
     if (args is ["capabilities"])
     {

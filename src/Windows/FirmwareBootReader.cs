@@ -1,11 +1,13 @@
+using System.Buffers.Binary;
 using System.ComponentModel;
+using System.Text.Json;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 using LenovoBiosManager.Core;
 
 namespace LenovoBiosManager.Windows;
 
-// Read only: this class contains no firmware or BCD write API.
+// UEFI inventory plus narrowly scoped BootNext operations. No BootOrder/Boot#### writes.
 public static class FirmwareBootReader
 {
     private const string EfiGlobal = "{8BE4DF61-93CA-11D2-AA0D-00E098032B8C}";
@@ -66,12 +68,14 @@ public static class FirmwareBootReader
         }
         return new("UEFI",order.Length>0?"Read only":"Partial / unavailable",order,current,next,secure,setup,entries.ToArray(),warnings.ToArray());
     }
-    private static byte[]? ReadVariable(string name)
+    private static byte[]? ReadVariable(string name)=>ReadVariable(name,out _);
+    private static byte[]? ReadVariable(string name,out uint attributes)
     {
+        attributes=0;
         for(int capacity=4096;capacity<=1048576;capacity*=2)
         {
             var buffer=new byte[capacity];
-            uint count=Native.GetFirmwareEnvironmentVariableExW(name,EfiGlobal,buffer,(uint)buffer.Length,out _);
+            uint count=Native.GetFirmwareEnvironmentVariableExW(name,EfiGlobal,buffer,(uint)buffer.Length,out attributes);
             int error=Marshal.GetLastPInvokeError();
             if(count>0)
             {
@@ -84,6 +88,102 @@ public static class FirmwareBootReader
         }
         throw new InvalidDataException("UEFI variable exceeds the 1 MiB read limit.");
     }
+
+    public static BootChangeResult Schedule(ushort target,bool recoveryReady) =>
+        Change(target,false,recoveryReady);
+    public static BootChangeResult Cancel(ushort expected) => Change(expected,true,false);
+
+    private static BootChangeResult Change(ushort target,bool cancel,bool recoveryReady)
+    {
+        if(!WmiProvider.IsAdministrator())return new("Blocked","Run as administrator.");
+        if(!Native.GetFirmwareType(out uint type)||type!=2)return new("Blocked","UEFI Windows required.");
+        using var mutex=new Mutex(false,@"Global\LenovoBiosManager_BootNext_Write");
+        bool owned=false;
+        string? backup=null;
+        bool attempted=false;
+        try
+        {
+            try {owned=mutex.WaitOne(TimeSpan.Zero);}
+            catch(AbandonedMutexException){owned=true;return new("Blocked","Prior BootNext operation interrupted; inspect firmware before retrying.");}
+            if(!owned)return new("Blocked","Another BootNext operation is running.");
+            lock(Gate)
+            {
+                var protection=cancel?VolumeProtection.Unknown:BitLockerStatus.ReadSystemVolume();
+                using var privilege=new FirmwarePrivilege();
+                var report=ReadVariables();
+                byte[]? previous=ReadVariable("BootNext",out uint previousAttributes);
+                ushort? actual=previous is null?null:EfiBootCodec.ParseNumber(previous);
+                if(actual!=report.BootNext)return new("Blocked","BootNext changed during inspection; rescan.");
+                string? reason=cancel
+                    ? BootNextPolicy.ValidateCancel(actual,previousAttributes,target)
+                    : BootNextPolicy.ValidateSchedule(report,target,protection,recoveryReady);
+                if(reason is not null)return new("Blocked",reason);
+                byte[] order=ReadVariable("BootOrder",out uint orderAttributes)
+                    ??throw new InvalidDataException("BootOrder unavailable.");
+                if(orderAttributes!=7u || !EfiBootCodec.ParseOrder(order).SequenceEqual(report.BootOrder))
+                    return new("Blocked","BootOrder changed or has unexpected attributes.");
+                string entryName=$"Boot{target:X4}";
+                byte[]? entry=null;
+                if(!cancel)
+                {
+                    entry=ReadVariable(entryName,out uint entryAttributes);
+                    if(entry is null||entryAttributes!=7u)return new("Blocked","Target option unavailable or unexpected variable attributes.");
+                    var fresh=EfiBootCodec.ParseOption(target,entry);
+                    var seen=report.Entries.Single(e=>e.Number==target);
+                    if(!fresh.Valid||fresh.Attributes!=seen.Attributes||fresh.Description!=seen.Description||
+                        !fresh.PathKinds.SequenceEqual(seen.PathKinds))
+                        return new("Blocked","Target boot option changed; rescan.");
+                }
+                string dir=Path.Combine(WmiProvider.BackupDirectory,"Boot");
+                Directory.CreateDirectory(dir);
+                backup=Path.Combine(dir,$"bootnext-{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}.json");
+                using(var stream=new FileStream(backup,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+                {
+                    JsonSerializer.Serialize(stream,new{Operation=cancel?"Cancel":"Schedule",Target=$"Boot{target:X4}",
+                        CapturedAt=DateTimeOffset.UtcNow,Inventory=report,BitLocker=protection.ToString()},Codec.Json);
+                    stream.Flush(true);
+                }
+                // Compare again after creating the diagnostic backup. The firmware API
+                // has no compare-and-swap operation; external writers cannot be excluded.
+                byte[]? last=ReadVariable("BootNext",out uint lastAttrs);
+                byte[]? lastOrder=ReadVariable("BootOrder",out uint lastOrderAttrs);
+                if(!Equal(previous,last)||lastAttrs!=previousAttributes||
+                    !Equal(order,lastOrder)||lastOrderAttrs!=orderAttributes)
+                    return new("Blocked","Boot variables changed during preparation.",backup);
+                if(!cancel)
+                {
+                    byte[]? lastEntry=ReadVariable(entryName,out uint lastEntryAttrs);
+                    if(!Equal(entry,lastEntry)||lastEntryAttrs!=7u)
+                        return new("Blocked","Target boot option changed during preparation.",backup);
+                }
+                byte[]? bytes=cancel?null:new byte[2];
+                if(bytes is not null)BinaryPrimitives.WriteUInt16LittleEndian(bytes,target);
+                attempted=true;
+                // Only BootNext is ever written. Deletion is zero-size with ordinary
+                // NV|BS|RT attributes; authenticated/append attributes are rejected.
+                bool ok=Native.SetFirmwareEnvironmentVariableExW("BootNext",EfiGlobal,bytes,
+                    (uint)(bytes?.Length??0),7u);
+                int error=Marshal.GetLastPInvokeError();
+                if(!ok)return new("UnknownWriteState",$"Firmware rejected operation (Win32 {error}); rescan before retrying.",backup);
+                byte[]? observed=ReadVariable("BootNext",out uint observedAttrs);
+                byte[]? observedOrder=ReadVariable("BootOrder",out uint observedOrderAttrs);
+                if(!Equal(bytes,observed)||(!cancel&&observedAttrs!=7u)||
+                    !Equal(order,observedOrder)||observedOrderAttrs!=orderAttributes)
+                    return new("UnknownWriteState","Readback mismatch; inspect BootNext and BootOrder. No automatic retry or rollback.",backup);
+                return new(cancel?"Cancelled":"Scheduled",
+                    cancel?"BootNext deletion verified. BootOrder unchanged."
+                        :$"BootNext=Boot{target:X4} verified. BootOrder unchanged. Restart manually when ready; boot success is not guaranteed.",backup);
+            }
+        }
+        catch(Exception ex)
+        {
+            return new(attempted?"UnknownWriteState":"Blocked",
+                $"{ex.GetType().Name}: {ex.Message}. Rescan before retrying.",backup);
+        }
+        finally{if(owned)mutex.ReleaseMutex();}
+    }
+    private static bool Equal(byte[]? first,byte[]? second)=>
+        first is null?second is null:second is not null&&first.AsSpan().SequenceEqual(second);
 
     // Preserve the original token privilege state; never change local security policy.
     private sealed class FirmwarePrivilege : IDisposable
@@ -138,6 +238,9 @@ public static class FirmwareBootReader
         internal static extern bool GetFirmwareType(out uint type);
         [DllImport("kernel32.dll",CharSet=CharSet.Unicode,ExactSpelling=true,SetLastError=true)]
         internal static extern uint GetFirmwareEnvironmentVariableExW(string name,string guid,[Out] byte[] buffer,uint size,out uint attributes);
+        [DllImport("kernel32.dll",CharSet=CharSet.Unicode,ExactSpelling=true,SetLastError=true)]
+        [return:MarshalAs(UnmanagedType.Bool)]
+        internal static extern bool SetFirmwareEnvironmentVariableExW(string name,string guid,[In] byte[]? value,uint size,uint attributes);
         [DllImport("kernel32.dll")]
         internal static extern IntPtr GetCurrentProcess();
         [DllImport("advapi32.dll",SetLastError=true)]

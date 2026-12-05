@@ -81,6 +81,25 @@ Check(!EfiBootCodec.ParseOption(1,BootSample([3,5,0,0,..endNode])).Valid,"reject
 Check(!EfiBootCodec.ParseOption(1,BootSample(ip)).Valid,"reject missing end node");
 Check(!EfiBootCodec.ParseOption(1,[1,0,0,0,0,0,65,0]).Valid,"reject unterminated description");
 Check(!EfiBootCodec.ParseOption(1,BootSample([])).Valid,"no path not verified");
+var bootReport=new FirmwareBootInventory("UEFI","Read only",[1],1,null,true,false,
+    [new FirmwareBootEntry(1,"Test PXE",1,["IPv4"],true,"test")],[]);
+Check(BootNextPolicy.TryParseId("Boot00aB",out ushort parsedId)&&parsedId==0xAB,"parse exact BootNNNN identifier");
+Check(!BootNextPolicy.TryParseId("Boot1",out _)&&!BootNextPolicy.TryParseId("Boot+001",out _),"reject invalid BootNext identifier");
+Check(BootNextPolicy.ValidateSchedule(bootReport,1,VolumeProtection.Off,false)==null,"eligible one-time boot");
+Check(BootNextPolicy.ValidateSchedule(bootReport with{BootNext=2},1,VolumeProtection.Off,false)!=null,"preserve preexisting BootNext");
+Check(BootNextPolicy.ValidateSchedule(bootReport,2,VolumeProtection.Off,false)!=null,"reject target outside order");
+Check(BootNextPolicy.ValidateSchedule(bootReport,1,VolumeProtection.Unknown,true)!=null,"unknown BitLocker blocked");
+Check(BootNextPolicy.ValidateSchedule(bootReport,1,VolumeProtection.On,false)!=null,"protected BitLocker acknowledgment required");
+Check(BootNextPolicy.ValidateSchedule(bootReport,1,VolumeProtection.On,true)==null,"explicit recovery readiness");
+Check(BootNextPolicy.ValidateSchedule(bootReport with{SetupMode=true},1,VolumeProtection.Off,false)!=null,"setup mode blocked");
+Check(BootNextPolicy.ValidateSchedule(bootReport with{Warnings=["incomplete"]},1,VolumeProtection.Off,false)!=null,"partial firmware inventory blocked");
+Check(BootNextPolicy.ValidateSchedule(bootReport with{Entries=[bootReport.Entries[0] with{Attributes=9}]},1,VolumeProtection.Off,false)!=null,"hidden boot target blocked");
+Check(BootNextPolicy.ValidateSchedule(bootReport with{Entries=[bootReport.Entries[0] with{Attributes=0}]},1,VolumeProtection.Off,false)!=null,"inactive boot target blocked");
+Check(BootNextPolicy.ValidateSchedule(bootReport with{Entries=[bootReport.Entries[0] with{Attributes=0x101}]},1,VolumeProtection.Off,false)!=null,"nonboot application blocked");
+Check(BootNextPolicy.ValidateCancel(1,7,1)==null,"explicit matching cancel");
+Check(BootNextPolicy.ValidateCancel(2,7,1)!=null,"changed pending entry not cancelled");
+Check(BootNextPolicy.ValidateCancel(1,0x27,1)!=null,"authenticated variable deletion blocked");
+Check(BootNextPolicy.ValidateCancel(null,0,1)!=null,"no pending entry");
 if(OperatingSystem.IsWindows()){
     string dir=Path.Combine(Path.GetTempPath(),"LenovoBIOSManager-tests-"+Guid.NewGuid());
     try{

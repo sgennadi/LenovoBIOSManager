@@ -36,13 +36,21 @@ On certain desktop firmware, CurrentSetting may carry an explicitly labelled opt
 
 Both commands are read-only. The exact setting name depends on firmware. Legacy machines lacking the selection API still cannot be changed by the pilot.
 
-## UEFI Boot Manager (read only)
+## UEFI Boot Manager (restricted one-time boot pilot)
 
 Open Boot Manager in the GUI or run the elevated CLI:
 
     LenovoBIOSManager.Cli.exe boot-list
 
-The inventory reads UEFI BootOrder, BootCurrent, BootNext, SecureBoot and SetupMode using Windows firmware APIs. It temporarily enables the existing SeSystemEnvironmentPrivilege in the process token and restores the prior state. It does not change local policy or elevate itself. It reads only Boot#### identifiers referenced by the three boot variables; unreferenced or dynamically generated boot options may not be shown. Device-path markers (IPv4, IPv6, URI, USB, partition etc.) are hints, not proof of PXE/iPXE/HTTP support, installed media or successful boot. EFI optional data and URI contents are not exported. Legacy BIOS, missing privileges and unreadable firmware variables are reported explicitly; exit code 2 indicates incomplete or unavailable inventory. No BCD changes, NVRAM writes, WIM staging or automatic restart are implemented in this increment.
+The inventory reads UEFI BootOrder, BootCurrent, BootNext, SecureBoot and SetupMode using Windows firmware APIs. It temporarily enables the existing SeSystemEnvironmentPrivilege in the process token and restores the prior state. It does not change local policy or elevate itself. It reads only Boot#### identifiers referenced by the three boot variables; unreferenced or dynamically generated boot options may not be shown. Device-path markers (IPv4, IPv6, URI, USB, partition etc.) are hints, not proof of PXE/iPXE/HTTP support, installed media or successful boot. EFI optional data and URI contents are not exported. Legacy BIOS, missing privileges and unreadable firmware variables are reported explicitly; exit code 2 indicates incomplete or unavailable inventory. The inventory itself never changes firmware. The separate one-time boot pilot can set or delete only the standard BootNext variable (NV|BS|RT) after explicit confirmation. It never creates Boot#### entries or writes BootOrder. Use only on a non-production device until physical validation.
+
+    LenovoBIOSManager.Cli.exe boot-next Boot0001 --confirm
+    LenovoBIOSManager.Cli.exe boot-next Boot0001 --confirm --recovery-ready
+    LenovoBIOSManager.Cli.exe boot-cancel Boot0001 --confirm
+
+Replace Boot0001 with an actual eligible existing active, visible BootOrder entry from boot-list. The GUI provides matching schedule/cancel operations. Scheduling refuses an existing pending BootNext, incomplete inventory, unknown firmware security state, Setup Mode, unsupported path markers, and unknown BitLocker protection state. If system-volume BitLocker protection is on, explicitly acknowledge availability of its recovery key; no keys are read or stored, and protection is never suspended by this tool. Cancellation requires the expected current BootNext and ordinary variable attributes. It may cancel another administrator's scheduled task, so verify ownership first.
+
+A JSON diagnostic snapshot is written before mutation. It is not a raw firmware backup or an automatic rollback. Immediately before mutation the tool rechecks BootNext, BootOrder, and the target variable; afterward it verifies BootNext and BootOrder by readback. The Windows API does not provide atomic compare-and-swap; the mutex coordinates this application only, not Windows or other firmware utilities. Do not run other boot-management tools concurrently. Failed or ambiguous operations are not retried. The GUI disables writes after an uncertain result. Boot success is not guaranteed even when the firmware variable readback succeeds. No BCD changes, WIM staging or automatic restart are implemented.
 
 References: https://uefi.org/specs/UEFI/2.11/03_Boot_Manager.html and https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-getfirmwareenvironmentvariableexw
 
@@ -75,7 +83,7 @@ Before writing, the tool rescans and creates a JSON snapshot in %LOCALAPPDATA%\L
 - https://docs.lenovocdrt.com/ref/bios/sdbm/
 - https://learn.microsoft.com/dotnet/api/system.management.managementobject.invokemethod
 
-Lenovo BIOS settings and values are case-sensitive and model-specific. This project is not affiliated with Lenovo. No hardware validation or actual firmware writes have been performed in the authoring environment. The included simulated test harness must be run on Windows for its write-path tests.
+Lenovo BIOS settings and values are case-sensitive and model-specific. This project is not affiliated with Lenovo. No hardware validation or actual firmware writes have been performed in the authoring environment. The included simulated test harness must be run on Windows for its BIOS write-path tests. BootNext tests cover pure policy and parsing, not native firmware mutation. No CI step invokes boot-next or boot-cancel.
 
 ## License
 
