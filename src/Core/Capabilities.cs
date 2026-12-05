@@ -70,8 +70,8 @@ public static class BiosCapabilities
         features.Add(new("Embedded desktop choices",legacy>0?"Reported":"Not detected",$"{legacy} setting rows; display only."));
         Class("Set setting","Lenovo_SetBiosSetting","Detected class does not prove write permission.");
         Class("Save settings","Lenovo_SaveBiosSettings","Only used by restricted pilot.");
-        Class("Legacy password interface","Lenovo_SetBiosPassword","Detection only; no password-changing method invoked.");
-        Class("Opcode interface","Lenovo_WmiOpcodeInterface","Detection only; no password-changing method invoked.");
+        Class("Legacy password interface","Lenovo_SetBiosPassword","Detected class; separate existing-SVP rotation pilot checks eligibility.");
+        Class("Opcode interface","Lenovo_WmiOpcodeInterface","Detected class; separate existing-SVP rotation pilot checks eligibility.");
         Class("Password state","Lenovo_BiosPasswordSettings",inventory.PasswordDescription);
         Class("Discard settings","Lenovo_DiscardBiosSettings","Detection only.");
         Class("Factory defaults","Lenovo_LoadDefaultSettings","Detection only.");

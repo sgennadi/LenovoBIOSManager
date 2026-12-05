@@ -24,6 +24,7 @@ static int Help()
     boot-next <BootNNNN> --confirm [--recovery-ready]
     boot-cancel <BootNNNN> --confirm
     capabilities
+    password-status
     inspect-setting <exact-setting-name>
     selections <exact-setting-name>
     compare <reference.json> <current.json>
@@ -153,6 +154,12 @@ try
             FirmwareBootReader.Schedule(target,args.Length==4);
         Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));
         return result.Status is "Scheduled" or "Cancelled"?0:result.Status=="Blocked"?2:3;
+    }
+    if(args is ["password-status"])
+    {
+        var result=PasswordManager.Inspect();
+        Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));
+        return result.Eligible?0:2;
     }
     if (args is ["capabilities"])
     {

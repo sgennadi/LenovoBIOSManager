@@ -8,13 +8,14 @@
       <TextBlock x:Name="Capabilities" TextWrapping="Wrap" Margin="0,3,0,0"/>
     </StackPanel>
     <DockPanel Grid.Row="1" Margin="0,0,0,8">
-      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+      <WrapPanel DockPanel.Dock="Right" MaxWidth="540" HorizontalAlignment="Right">
+        <Button x:Name="PasswordButton" Content="Passwords" Width="92" Margin="8,0,0,4" Click="PasswordClick"/>
         <Button x:Name="WimButton" Content="WinPE / WIM" Width="105" Margin="8,0,0,0" Click="WimClick"/>
         <Button x:Name="BootButton" Content="Boot Manager" Width="105" Margin="8,0,0,0" Click="BootClick"/>
         <Button x:Name="ScanButton" Content="Scan" Width="76" Margin="8,0,0,0" Click="ScanClick"/>
         <Button x:Name="CompareButton" Content="Compare" Width="85" Margin="8,0,0,0" Click="CompareClick" IsEnabled="False"/>
         <Button x:Name="ExportButton" Content="Export JSON" Width="105" Margin="8,0,0,0" Click="ExportClick" IsEnabled="False"/>
-      </StackPanel>
+      </WrapPanel>
       <TextBox x:Name="SearchBox" ToolTip="Filter by setting name or value" TextChanged="FilterChanged" Padding="6" AutomationProperties.Name="Search BIOS settings"/>
     </DockPanel>
     <DataGrid Grid.Row="2" x:Name="SettingsGrid" AutoGenerateColumns="False" IsReadOnly="True" SelectionMode="Single" CanUserAddRows="False" SelectionChanged="SelectedChanged" HeadersVisibility="Column" EnableRowVirtualization="True">

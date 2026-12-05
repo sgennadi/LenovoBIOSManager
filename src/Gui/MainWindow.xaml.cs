@@ -25,6 +25,7 @@ public partial class MainWindow : Window
         ScanButton.IsEnabled = !busy;
         BootButton.IsEnabled = !busy;
         WimButton.IsEnabled = !busy;
+        PasswordButton.IsEnabled = !busy && !writeAttempted;
         ExportButton.IsEnabled = !busy && inventory?.Settings.Length > 0;
         CompareButton.IsEnabled = !busy && inventory?.Settings.Length > 0;
         SettingsGrid.IsEnabled = !busy;
@@ -59,6 +60,13 @@ public partial class MainWindow : Window
         }
         catch (Exception ex) { DeviceInfo.Text = "Inventory unavailable"; Capabilities.Text = ""; Diagnostics.Text = ex.ToString(); Status.Text = "Scan failed."; }
         finally { SetBusy(false); }
+    }
+    private async void PasswordClick(object sender,RoutedEventArgs e)
+    {
+        if(busy||writeAttempted)return;
+        var dialog=new PasswordManagerWindow(){Owner=this};
+        dialog.ShowDialog();
+        if(dialog.WriteAttempted){writeAttempted=true;await ScanAsync();Status.Text="Password operation attempted. Verify BIOS before further writes.";}
     }
     private void WimClick(object sender,RoutedEventArgs e)
     {

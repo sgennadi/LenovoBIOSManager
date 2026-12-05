@@ -223,6 +223,32 @@ Check(BcdCleanupPolicy.Evaluate(cleanupIntent,bcdState,cleanupGraph with{Objects
 Check(BcdCleanupPolicy.Evaluate(cleanupIntent,bcdState,cleanupGraph with{Objects=[cleanupObjects[0]]},testLoader).Status=="AlreadyAbsent","absent pair idempotent");
 Check(BcdCleanupPolicy.SameGraphExcept(cleanupGraph,cleanupGraph with{Objects=[cleanupObjects[0]]},oneTimeId,oneTimeRam),"expected deletion only");
 Check(!BcdCleanupPolicy.SameGraphExcept(cleanupGraph,sharedGraph),"unexpected references detected");
+var passwordInventory=valid with{PasswordState=2,ProductName="ThinkCentre M90q",Classes=["Lenovo_WmiOpcodeInterface"]};
+var opcode=PasswordRotation.Inspect(passwordInventory);
+Check(opcode.Eligible&&opcode.Mode=="Opcode","modern supervisor capability");
+Check(!PasswordRotation.Inspect(passwordInventory with{PasswordState=0}).Eligible,"initial password unsupported");
+Check(!PasswordRotation.Inspect(passwordInventory with{PasswordState=130}).Eligible,"certificate excluded");
+Check(!PasswordRotation.Inspect(passwordInventory with{PasswordState=6}).Eligible,"disk protection excluded");
+Check(!PasswordRotation.Inspect(passwordInventory with{ProductName="Unknown"}).Eligible,"unknown family blocked");
+Check(PasswordRotation.Validate(opcode,"OldTest1","NewTest1;")!=null,"opcode delimiter rejected");
+Check(PasswordRotation.Validate(opcode,"OldTest1","")!=null,"clearing blocked");
+Check(PasswordRotation.Validate(opcode,"OldTest1","OldTest1")!=null,"same password blocked");
+var pwCalls=new List<string>();
+var pwResult=PasswordRotation.Execute(opcode,"OldTest1","NewTest2",s=>{pwCalls.Add(s);return "Success";});
+Check(pwResult.Status=="Acknowledged"&&pwCalls.Count==5&&pwCalls[0].StartsWith("WmiOpcodePasswordAdmin:")&&pwCalls[^1]=="WmiOpcodePasswordSetUpdate","desktop opcode sequence");
+pwCalls.Clear();
+var pad=PasswordRotation.Inspect(passwordInventory with{ProductName="ThinkPad T14"});
+pwResult=PasswordRotation.Execute(pad,"OldTest1","NewTest2",s=>{pwCalls.Add(s);return "Success";});
+Check(pwResult.Status=="Acknowledged"&&pwCalls.Count==4&&!pwCalls[0].Contains("Admin"),"ThinkPad skips desktop authentication step");
+pwCalls.Clear();
+var legacyPassword=PasswordRotation.Inspect(passwordInventory with{Classes=["Lenovo_SetBiosPassword"]});
+pwResult=PasswordRotation.Execute(legacyPassword,"OldTest","NewTest",s=>{pwCalls.Add(s);return "Success";});
+Check(pwResult.Status=="Acknowledged"&&pwCalls.SequenceEqual(new[]{"pap,OldTest,NewTest,ascii,us;"}),"legacy rotation");
+pwCalls.Clear();
+pwResult=PasswordRotation.Execute(opcode,"OldTest1","NewTest2",s=>{pwCalls.Add(s);return pwCalls.Count==2?"Access Denied NewTest2":"Success";});
+Check(pwResult.Status=="UnknownWriteState"&&pwCalls.Count==2&&!pwResult.Message.Contains("NewTest2"),"stop on failure and redact provider response");
+pwResult=PasswordRotation.Execute(opcode,"OldTest1","NewTest2",_=>throw new IOException("OldTest1"));
+Check(pwResult.Status=="UnknownWriteState"&&!pwResult.Message.Contains("OldTest1"),"redact provider exception");
 if(OperatingSystem.IsWindows()){
     string dir=Path.Combine(Path.GetTempPath(),"LenovoBIOSManager-tests-"+Guid.NewGuid());
     try{

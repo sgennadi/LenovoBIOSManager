@@ -36,6 +36,18 @@ On certain desktop firmware, CurrentSetting may carry an explicitly labelled opt
 
 Both commands are read-only. The exact setting name depends on firmware. Legacy machines lacking the selection API still cannot be changed by the pilot.
 
+## BIOS Password Manager (existing SVP rotation pilot)
+
+Open **Passwords** in the GUI on a non-production Lenovo. The read-only CLI command is:
+
+    LenovoBIOSManager.Cli.exe password-status
+
+The pilot requires a known machine family, an existing supervisor password, complete inventory and a supported singleton WMI method with one string parameter. It uses the newer Opcode API when available, with the additional desktop authentication step for ThinkCentre and ThinkStation; ThinkPad omits that step. Legacy mode is available only if Opcode is not detected, with ASCII/US keyboard parameters. There is no fallback after an attempted call, automatic retry, reboot, initial password setting, clearing or POP/SMP/disk/certificate modification. The limited input policy excludes separators and controls, uses an 8-character minimum for new Opcode passwords and 6 for legacy; actual firmware password policy can be more restrictive. Legacy accepts alphanumeric only. The application stops on any unacknowledged method return, suppresses raw exception/result details, and disables further BIOS writes in the GUI session after an attempt. The ordinary BIOS write mutex is shared.
+
+Passwords are collected only in masked GUI fields, never passed via CLI arguments, written to files or explicitly logged. Managed strings, OS/WMI provider traces and process/native memory cannot be guaranteed free of cleartext during the operation. Do not collect process dumps or enable verbose WMI tracing while rotating passwords. A firmware acknowledgment is not proof that the new password works; retain the old and new values securely until physical verification. Automated tests use synthetic credentials and a simulated invocation delegate, not real BIOS password changes. The initial-password System Deployment Boot Mode workflow is outside this pilot.
+
+Reference: https://docs.lenovocdrt.com/ref/bios/wmi/wmi_guide/
+
 ## UEFI Boot Manager (restricted one-time boot pilot)
 
 Open Boot Manager in the GUI or run the elevated CLI:
