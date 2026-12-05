@@ -1,0 +1,111 @@
+using System.Text.Json;
+
+namespace LenovoBiosManager.Core;
+
+public sealed record Setting(string Name, string Value, string Raw);
+public sealed record Inventory(string Manufacturer, string Model, string BiosVersion,
+    uint? PasswordState, string[] Classes, Setting[] Settings, string[] Warnings,
+    DateTimeOffset CapturedAt)
+{
+    public bool IsLenovo => Manufacturer.Contains("LENOVO", StringComparison.OrdinalIgnoreCase);
+    public string PasswordDescription => PasswordState switch
+    {
+        null => "Unknown",
+        0 => "No password reported",
+        128 => "Certificate mode reported",
+        _ => $"Protection reported (mask: {PasswordState})"
+    };
+    public bool HasClass(string name) => Classes.Contains(name, StringComparer.OrdinalIgnoreCase);
+}
+public sealed record Change(string Name, string Expected, string Desired);
+public sealed record ApplyResult(string Status, string Message, string? BackupPath = null);
+public interface IBiosProvider
+{
+    Inventory Scan();
+    string[] Selections(string name);
+    string Stage(string name, string value);
+    string Save();
+}
+public static class Codec
+{
+    public static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
+    public static Setting? ParseSetting(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        int comma = raw.IndexOf(',');
+        if (comma <= 0) return null;
+        // Retain the exact reported case and the entire value, including commas.
+        return new(raw[..comma], raw[(comma + 1)..], raw);
+    }
+    public static void WriteInventory(string path, Inventory inventory)
+    {
+        using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        JsonSerializer.Serialize(stream, inventory, Json);
+        stream.Flush(true);
+    }
+}
+public static class Policy
+{
+    // Pilot allow-list. Never infer aliases or write security/boot/storage settings.
+    private static readonly HashSet<string> PilotNames = new(StringComparer.Ordinal)
+    {
+        "WakeOnLAN", "WakeonLAN", "WakeOnLANFromDock", "WakeOnLANDock",
+        "AfterPowerLoss", "After Power Loss", "RestoreACPowerLoss", "ACPowerRecovery"
+    };
+    public static bool IsPilotSetting(string name) => PilotNames.Contains(name);
+    public static bool IsSafeToken(string value) => !string.IsNullOrWhiteSpace(value) &&
+        value == value.Trim() && !value.Any(c => char.IsControl(c) || c is ',' or ';');
+    public static bool Success(string value) => value.Equals("Success", StringComparison.OrdinalIgnoreCase);
+    public static string? Validate(Inventory inventory, Change change, string[] choices)
+    {
+        if (!inventory.IsLenovo) return "Not a Lenovo computer.";
+        if (inventory.PasswordState != 0) return "Password/certificate protection is present or unknown; write blocked.";
+        if (!inventory.HasClass("Lenovo_SetBiosSetting") || !inventory.HasClass("Lenovo_SaveBiosSettings") ||
+            !inventory.HasClass("Lenovo_GetBiosSelections")) return "Required WMI capabilities not detected.";
+        if (!IsPilotSetting(change.Name)) return "Not in the preview write allow-list.";
+        if (!IsSafeToken(change.Name) || !IsSafeToken(change.Desired)) return "Invalid setting/value format.";
+        var matches = inventory.Settings.Where(s => s.Name == change.Name).ToArray();
+        if (matches.Length != 1) return "Setting missing or ambiguous.";
+        if (matches[0].Value != change.Expected) return "Current value changed since preview; rescan.";
+        if (change.Expected == change.Desired) return "No change necessary.";
+        if (!choices.Contains(change.Desired, StringComparer.Ordinal)) return "Value not reported by firmware.";
+        return null;
+    }
+}
+public sealed class ChangeService(IBiosProvider provider)
+{
+    public ApplyResult Apply(Change change, string backupDirectory)
+    {
+        // Cross-process exclusion for this application only, not other vendor tools.
+        using var mutex = new Mutex(false, "Global\\LenovoBiosManager_Preview_Write");
+        bool owned = false;
+        try
+        {
+            try { owned = mutex.WaitOne(TimeSpan.Zero); }
+            catch (AbandonedMutexException) { owned = true; return new("Blocked", "Previous writer exited unexpectedly. Reboot and inspect BIOS before retrying."); }
+            if (!owned) return new("Blocked", "Another application instance is writing.");
+            var inventory = provider.Scan();
+            // Validate non-selection prerequisites before querying the method.
+            var preliminary = Policy.Validate(inventory, change, [change.Desired]);
+            if (preliminary is not null) return new("Blocked", preliminary);
+            var validation = Policy.Validate(inventory, change, provider.Selections(change.Name));
+            if (validation is not null) return new("Blocked", validation);
+            Directory.CreateDirectory(backupDirectory);
+            string backup = Path.Combine(backupDirectory, $"bios-{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}.json");
+            Codec.WriteInventory(backup, inventory); // No successful backup, no write.
+            try
+            {
+                string staged = provider.Stage(change.Name, change.Desired);
+                if (!Policy.Success(staged)) return new("StageFailed", $"Firmware returned: {staged}. Save was not called. Inspect and reboot before retrying.", backup);
+                string saved = provider.Save();
+                if (!Policy.Success(saved)) return new("SaveFailed", $"Firmware returned: {saved}. State may be pending. Do not retry automatically.", backup);
+                return new("SavedPendingReboot", "Firmware acknowledged save. Restart manually, then rescan to verify. This is not yet a verified change.", backup);
+            }
+            catch (Exception ex)
+            {
+                return new("UnknownWriteState", $"WMI operation failed ({ex.GetType().Name}). A change may be pending; inspect before reboot/retry.", backup);
+            }
+        }
+        finally { if (owned) mutex.ReleaseMutex(); }
+    }
+}

@@ -1,0 +1,4 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net10.0-windows</TargetFramework><EnableWindowsTargeting>true</EnableWindowsTargeting><OutputType>Exe</OutputType><AssemblyName>LenovoBIOSManager.Cli</AssemblyName></PropertyGroup>
+  <ItemGroup><ProjectReference Include="../Windows/Windows.csproj" /></ItemGroup>
+</Project>

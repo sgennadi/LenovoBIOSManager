@@ -1,0 +1,55 @@
+# Lenovo BIOS Manager 0.1.0-preview.1
+
+Independent, unofficial C# implementation for local Lenovo firmware inventory. No Lenovo source code included. Source preview only; not a tested release. Windows 10/11 x64, .NET 10 SDK for build. The GUI uses WPF with PerMonitorV2 DPI awareness, the CLI uses native .NET and System.Management (no PowerShell runtime needed). No external network access is used by the application.
+
+## Build on Windows
+
+Install the .NET 10 SDK or Visual Studio with .NET desktop development. Run build.cmd (NuGet access required). The script runs simulated tests and publishes self-contained x64 GUI and CLI into out\GUI and out\CLI. A GitHub Actions workflow is included. The project is not signed. Open LenovoBIOSManager.slnx in Visual Studio 2026.
+
+## First pilot: read only
+
+1. Start out\GUI\LenovoBIOSManager.exe normally. It queries local WMI for hardware identity, BIOS version, Lenovo classes, settings, and password state. Non-Lenovo computers are not queried for vendor WMI.
+2. Search settings or export a new JSON inventory. Existing export files will not be overwritten.
+3. Open Diagnostics to see capabilities and WMI errors. Click a setting and Read choices to query firmware selections, if supported. Missing selections do not indicate lack of all BIOS support.
+4. Collect inventories from several ThinkCentre M-series models before enabling any writes. Treat inventory JSON as internal information; it contains machine model and firmware configuration, not password values.
+
+CLI examples (CMD):
+
+    LenovoBIOSManager.Cli.exe scan
+    LenovoBIOSManager.Cli.exe scan --json
+    LenovoBIOSManager.Cli.exe export BIOS.json
+    LenovoBIOSManager.Cli.exe selections WakeOnLAN
+    LenovoBIOSManager.Cli.exe plan WakeOnLAN Enable
+
+Exact names and choices depend on the BIOS. The examples are not universal. Exit codes: 0 = successful inventory/plan/export or firmware acknowledged save, 2 = unavailable/blocked/invalid arguments, 3 = error or ambiguous firmware state.
+
+## Optional controlled write pilot
+
+Only on a non-production test device. Ensure no other BIOS utility is running and no firmware changes are pending. Record baseline and recovery information. Open the GUI as Administrator; select a pilot setting and read choices, then select a desired value and explicitly confirm. Alternatively, use an elevated CMD:
+
+    LenovoBIOSManager.Cli.exe apply WakeOnLAN Disable Enable --confirm
+
+Replace exact old/new values with those actually observed. Writes are limited to a short case-sensitive allow-list of Wake-on-LAN and AC recovery names, require PasswordState=0, require Set/Save/GetSelections classes, require an unambiguous exact current value and a firmware-reported desired value. Secure Boot, TPM, storage mode, boot order, BIOS passwords and certificates cannot be modified by this version. Older ThinkCentre firmware without GetBiosSelections remains inventory-only. Unsupported WMI return formats fail closed.
+
+Before writing, the tool rescans and creates a JSON snapshot in %LOCALAPPDATA%\LenovoBIOSManager\Backups. This is an inventory, not a binary BIOS backup and not a guaranteed rollback. It stages one setting and calls save only on a literal successful stage result. It does not automatically discard changes, retry or reboot. A failed or interrupted write may leave pending changes. Inspect firmware and restart manually if appropriate; rescan after restart to verify. The application does not claim that a save is verified before reboot. The GUI allows at most one apply attempt per session. The mutex coordinates this application's concurrent processes only; other vendor tools are not controlled. Do not perform multiple writes without a restart and verification.
+
+## Roadmap
+
+- Validate actual ThinkCentre M700/M900 and current M-series generations; add model-specific capability adapter using observed firmware results. No guessed aliases.
+- Profile comparison/import and batch dry-run; modern/legacy authentication with protected secrets and explicit authorization.
+- Separate UEFI BootNext and WIM/ISO boot staging with BCD backup, Secure Boot/BitLocker checks and cancellation.
+- WinPE-compatible CLI and System Deployment Boot Mode, when available. Ordinary WinPE does not activate this firmware mode.
+- Official signed Lenovo BIOS update packages, remote AD/FOG workflows, localization EN/RU/HE and signed portable distribution.
+
+## References
+
+- https://docs.lenovocdrt.com/ref/bios/wmi/wmi_guide/
+- https://docs.lenovocdrt.com/guides/tbct_v2/
+- https://docs.lenovocdrt.com/ref/bios/sdbm/
+- https://learn.microsoft.com/dotnet/api/system.management.managementobject.invokemethod
+
+Lenovo BIOS settings and values are case-sensitive and model-specific. This project is not affiliated with Lenovo. No hardware validation or actual firmware writes have been performed in the authoring environment. The included simulated test harness must be run on Windows for its write-path tests.
+
+## License
+
+MIT. See LICENSE.

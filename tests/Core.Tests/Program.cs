@@ -1,0 +1,52 @@
+using LenovoBiosManager.Core;
+
+var valid = new Inventory("LENOVO","Test model","TEST",0,["Lenovo_SetBiosSetting","Lenovo_SaveBiosSettings","Lenovo_GetBiosSelections"],[new("WakeOnLAN","Disable","WakeOnLAN,Disable")],[],DateTimeOffset.UtcNow);
+var change = new Change("WakeOnLAN","Disable","Enable");
+string[] choices = ["Enable","Disable"];
+int tests = 0;
+void Check(bool condition,string label){if(!condition)throw new Exception("FAIL: "+label);Console.WriteLine("PASS: "+label);tests++;}
+Check(Codec.ParseSetting("BootOrder,USB:HDD,other")?.Value=="USB:HDD,other","preserve comma-containing values");
+Check(Codec.ParseSetting("invalid")==null,"reject malformed row");
+Check(Policy.Validate(valid,change,choices)==null,"valid pilot");
+Check(Policy.Validate(valid with{Manufacturer="Other"},change,choices)!=null,"reject non-Lenovo");
+Check(Policy.Validate(valid with{PasswordState=null},change,choices)!=null,"unknown password state");
+Check(Policy.Validate(valid with{PasswordState=2},change,choices)!=null,"password-protected");
+Check(Policy.Validate(valid with{PasswordState=128},change,choices)!=null,"certificate protection");
+Check(Policy.Validate(valid with{Classes=[]},change,choices)!=null,"unsupported capability");
+Check(Policy.Validate(valid,change with{Expected="Old"},choices)!=null,"stale preview");
+Check(Policy.Validate(valid,change with{Desired="enable"},choices)!=null,"case-sensitive value");
+Check(Policy.Validate(valid,change with{Desired="Disable"},choices)!=null,"no-op");
+Check(Policy.Validate(valid,change with{Name="SecureBoot"},choices)!=null,"security setting blocked");
+Check(Policy.Validate(valid,change with{Desired="Enable;"},["Enable;"])!=null,"reject delimiter");
+Check(Policy.Validate(valid with{Settings=[valid.Settings[0],valid.Settings[0]]},change,choices)!=null,"duplicate name blocked");
+if(OperatingSystem.IsWindows()){
+    string dir=Path.Combine(Path.GetTempPath(),"LenovoBIOSManager-tests-"+Guid.NewGuid());
+    try{
+        var f=new Fake(valid,choices);var r=new ChangeService(f).Apply(change,dir);
+        Check(r.Status=="SavedPendingReboot"&&f.Calls.SequenceEqual(new[]{"stage","save"})&&File.Exists(r.BackupPath),"backup and stage/save order");
+        f=new Fake(valid,choices){StageResult="System Busy"};r=new ChangeService(f).Apply(change,dir);
+        Check(r.Status=="StageFailed"&&f.Calls.SequenceEqual(new[]{"stage"}),"no save on stage failure");
+        f=new Fake(valid,choices){SaveResult="Access Denied"};r=new ChangeService(f).Apply(change,dir);
+        Check(r.Status=="SaveFailed"&&f.Calls.Count==2,"no retry on save failure");
+        f=new Fake(valid with{PasswordState=2},choices);r=new ChangeService(f).Apply(change,dir);
+        Check(r.Status=="Blocked"&&f.Calls.Count==0,"blocked before write");
+        f=new Fake(valid,choices){ThrowOnStage=true};r=new ChangeService(f).Apply(change,dir);
+        Check(r.Status=="UnknownWriteState"&&f.Calls.Count==1,"ambiguous write failure");
+        // A real backup failure: pass a file path as the directory.
+        string file=Path.Combine(dir,"blocked");File.WriteAllText(file,"test");f=new Fake(valid,choices);
+        try{new ChangeService(f).Apply(change,file);}catch(IOException){}
+        Check(f.Calls.Count==0,"backup failure prevents writing");
+    }finally{if(Directory.Exists(dir))Directory.Delete(dir,true);}
+}
+Console.WriteLine($"{tests} tests passed (simulated provider; no actual BIOS access).");
+sealed class Fake(Inventory inventory,string[] choices):IBiosProvider
+{
+    public List<string> Calls {get;}=[];
+    public string StageResult {get;init;}="Success";
+    public string SaveResult {get;init;}="Success";
+    public bool ThrowOnStage {get;init;}
+    public Inventory Scan()=>inventory;
+    public string[] Selections(string name)=>choices;
+    public string Stage(string name,string value){Calls.Add("stage");if(ThrowOnStage)throw new IOException();return StageResult;}
+    public string Save(){Calls.Add("save");return SaveResult;}
+}

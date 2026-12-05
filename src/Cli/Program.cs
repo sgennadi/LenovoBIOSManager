@@ -1,0 +1,69 @@
+using System.Text.Json;
+using LenovoBiosManager.Core;
+using LenovoBiosManager.Windows;
+
+static int Help()
+{
+    Console.WriteLine("""
+    Lenovo BIOS Manager 0.1.0-preview.1 (unofficial)
+    scan [--json]
+    export <new-file.json>
+    selections <exact-setting-name>
+    plan <exact-setting-name> <new-value>
+    apply <exact-setting-name> <expected-old-value> <new-value> --confirm
+    Apply requires elevation, a password-free BIOS, a supported pilot setting,
+    firmware-reported choices and an exact expected value. Never reboots automatically.
+    """);
+    return 0;
+}
+try
+{
+    var provider = new WmiProvider();
+    if (args.Length == 0 || args is ["--help"] or ["-h"]) return Help();
+    if (args is ["scan"] or ["scan", "--json"])
+    {
+        var scan = provider.Scan();
+        if (args.Length == 2) Console.WriteLine(JsonSerializer.Serialize(scan,Codec.Json));
+        else
+        {
+            Console.WriteLine($"{scan.Manufacturer} | {scan.Model} | BIOS {scan.BiosVersion}\nPassword state: {scan.PasswordDescription}");
+            foreach (var s in scan.Settings) Console.WriteLine($"{s.Name} = {s.Value}");
+            foreach (var warning in scan.Warnings) Console.Error.WriteLine(warning);
+        }
+        return scan.IsLenovo && scan.Settings.Length > 0 ? 0 : 2;
+    }
+    if (args is ["export", var path])
+    {
+        var scan = provider.Scan();
+        if (!scan.IsLenovo || scan.Settings.Length == 0) { Console.Error.WriteLine("No BIOS inventory available."); return 2; }
+        Codec.WriteInventory(path,scan); Console.WriteLine(Path.GetFullPath(path)); return 0;
+    }
+    if (args is ["selections", var name])
+    {
+        var scan = provider.Scan();
+        if (!scan.IsLenovo || !scan.HasClass("Lenovo_GetBiosSelections") || scan.Settings.Count(s=>s.Name==name)!=1) { Console.Error.WriteLine("Selection query unsupported or ambiguous."); return 2; }
+        var choices = provider.Selections(name);
+        foreach (var choice in choices) Console.WriteLine(choice);
+        return choices.Length > 0 ? 0 : 2;
+    }
+    if (args is ["plan", var setting, var desired])
+    {
+        var scan = provider.Scan();
+        var matches = scan.Settings.Where(s=>s.Name==setting).ToArray();
+        if (matches.Length != 1) { Console.Error.WriteLine("Setting missing or ambiguous."); return 2; }
+        var change = new Change(setting,matches[0].Value,desired);
+        var reason = Policy.Validate(scan,change,[desired]);
+        if (reason is null) reason = Policy.Validate(scan,change,provider.Selections(setting));
+        Console.WriteLine(JsonSerializer.Serialize(new { change, Eligible = reason is null, Reason = reason },Codec.Json));
+        return reason is null ? 0 : 2;
+    }
+    if (args is ["apply", var item, var expected, var value, "--confirm"])
+    {
+        if (!WmiProvider.IsAdministrator()) { Console.Error.WriteLine("Run as administrator."); return 2; }
+        var result = new ChangeService(provider).Apply(new(item,expected,value),WmiProvider.BackupDirectory);
+        Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));
+        return result.Status == "SavedPendingReboot" ? 0 : result.Status == "Blocked" ? 2 : 3;
+    }
+    Console.Error.WriteLine("Invalid arguments. Use --help."); return 2;
+}
+catch (Exception ex) { Console.Error.WriteLine($"{ex.GetType().Name}: {ex.Message}"); return 3; }

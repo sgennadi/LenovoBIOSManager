@@ -1,0 +1,98 @@
+using System.Windows;
+using System.Windows.Controls;
+using Microsoft.Win32;
+using LenovoBiosManager.Core;
+using LenovoBiosManager.Windows;
+
+namespace LenovoBiosManager.Gui;
+
+public partial class MainWindow : Window
+{
+    private readonly WmiProvider provider = new();
+    private Inventory? inventory;
+    private bool busy;
+    private bool writeAttempted;
+    public MainWindow()
+    {
+        InitializeComponent();
+        Loaded += async (_,_) => await ScanAsync();
+        Closing += (_,e) => { if (busy) { e.Cancel = true; Status.Text = "A WMI operation is running. Do not terminate during a write."; } };
+    }
+    private void SetBusy(bool value)
+    {
+        busy = value;
+        ScanButton.IsEnabled = !busy;
+        ExportButton.IsEnabled = !busy && inventory?.Settings.Length > 0;
+        SettingsGrid.IsEnabled = !busy;
+        SearchBox.IsEnabled = !busy;
+        Choices.IsEnabled = !busy && Choices.Items.Count > 0;
+        UpdateButtons();
+    }
+    private void UpdateButtons()
+    {
+        if (SettingsGrid is null || ReadChoicesButton is null || ApplyButton is null || Choices is null) return;
+        var selected = SettingsGrid.SelectedItem as Setting;
+        ReadChoicesButton.IsEnabled = !busy && selected is not null && inventory?.HasClass("Lenovo_GetBiosSelections") == true;
+        ApplyButton.IsEnabled = !busy && !writeAttempted && selected is not null && Choices.SelectedItem is string value &&
+            inventory is not null && WmiProvider.IsAdministrator() && Policy.Validate(inventory,new(selected.Name,selected.Value,value),Choices.Items.Cast<string>().ToArray()) is null;
+    }
+    private async Task ScanAsync()
+    {
+        if (busy) return;
+        inventory = null; SettingsGrid.ItemsSource = null; SetBusy(true); Status.Text = "Reading local WMI...";
+        try
+        {
+            inventory = await Task.Run(provider.Scan);
+            DeviceInfo.Text = $"{inventory.Manufacturer} | {inventory.Model} | BIOS {inventory.BiosVersion}";
+            Capabilities.Text = $"{inventory.Settings.Length} settings | {inventory.Classes.Length} WMI classes | {inventory.PasswordDescription} | {(WmiProvider.IsAdministrator()?"Administrator":"Read-only (not elevated)")}";
+            Diagnostics.Text = string.Join(Environment.NewLine,inventory.Warnings.Concat(inventory.Classes));
+            Filter();
+            Status.Text = inventory.Settings.Length == 0 ? "No BIOS settings available. See diagnostics." : "Inventory loaded. Export or select a setting.";
+        }
+        catch (Exception ex) { DeviceInfo.Text = "Inventory unavailable"; Capabilities.Text = ""; Diagnostics.Text = ex.ToString(); Status.Text = "Scan failed."; }
+        finally { SetBusy(false); }
+    }
+    private async void ScanClick(object sender,RoutedEventArgs e) => await ScanAsync();
+    private void FilterChanged(object sender,TextChangedEventArgs e) { if (SettingsGrid is not null) Filter(); }
+    private void Filter()
+    {
+        var query = SearchBox.Text.Trim();
+        SettingsGrid.ItemsSource = inventory?.Settings.Where(s=>s.Name.Contains(query,StringComparison.OrdinalIgnoreCase)||s.Value.Contains(query,StringComparison.OrdinalIgnoreCase)).ToArray();
+    }
+    private void SelectedChanged(object sender,SelectionChangedEventArgs e)
+    {
+        if (Choices is null || SelectedInfo is null) return;
+        Choices.ItemsSource = null; Choices.IsEnabled = false;
+        SelectedInfo.Text = SettingsGrid.SelectedItem is Setting s ? $"{s.Name} = {s.Value} | {(Policy.IsPilotSetting(s.Name)?"Pilot allow-list":"Inventory only")}" : "Select a setting to inspect.";
+        UpdateButtons();
+    }
+    private void ChoiceChanged(object sender,SelectionChangedEventArgs e) => UpdateButtons();
+    private async void ChoicesClick(object sender,RoutedEventArgs e)
+    {
+        if (busy || SettingsGrid.SelectedItem is not Setting selected) return;
+        SetBusy(true); Choices.ItemsSource=null; Status.Text="Querying firmware choices...";
+        try { var choices=await Task.Run(()=>provider.Selections(selected.Name)); Choices.ItemsSource=choices; Status.Text=choices.Length==0?"No usable choices reported; editing is blocked.":"Choose a value to preview. Only eligible pilot settings can be applied."; }
+        catch(Exception ex){Status.Text=$"Selection query failed: {ex.Message}";}
+        finally {SetBusy(false);}
+    }
+    private void ExportClick(object sender,RoutedEventArgs e)
+    {
+        if (inventory is null || busy) return;
+        var dialog=new SaveFileDialog{Filter="JSON inventory (*.json)|*.json",FileName=$"BIOS-{DateTime.Now:yyyyMMdd-HHmmss}.json",AddExtension=true,OverwritePrompt=true};
+        if(dialog.ShowDialog(this)!=true)return;
+        try { Codec.WriteInventory(dialog.FileName,inventory); Status.Text=$"Exported: {dialog.FileName}"; }
+        catch(Exception ex){Status.Text=$"Export failed (choose a new file): {ex.Message}";}
+    }
+    private async void ApplyClick(object sender,RoutedEventArgs e)
+    {
+        if(busy||writeAttempted||inventory is null||!WmiProvider.IsAdministrator()||SettingsGrid.SelectedItem is not Setting selected||Choices.SelectedItem is not string value)return;
+        var change=new Change(selected.Name,selected.Value,value);
+        var error=Policy.Validate(inventory,change,Choices.Items.Cast<string>().ToArray());
+        if(error is not null){Status.Text=error;return;}
+        if(MessageBox.Show(this,$"{change.Name}\nCurrent: {change.Expected}\nNew: {change.Desired}\n\nA snapshot will be saved before writing. Ensure no other BIOS management tool is running or has pending changes. No automatic restart. Apply this one setting?","Confirm firmware change",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+        SetBusy(true); Status.Text="Rechecking and applying one firmware setting..."; writeAttempted=true;
+        try {var result=await Task.Run(()=>new ChangeService(provider).Apply(change,WmiProvider.BackupDirectory)); Status.Text=$"{result.Status}: {result.Message}"; if(result.BackupPath is not null)Diagnostics.Text+=$"\nBackup: {result.BackupPath}";}
+        catch(Exception ex){Status.Text=$"Operation failed: {ex.Message}. Inspect BIOS before retrying.";}
+        finally{SetBusy(false);}
+    }
+}
