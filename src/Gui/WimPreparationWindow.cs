@@ -18,6 +18,7 @@ internal sealed class WimPreparationWindow : Window
     private readonly StackPanel fields=new();
     private readonly Button inspect=new(){Content="Inspect WIM",Padding=new Thickness(10,4,10,4),Margin=new Thickness(0,0,8,0)};
     private readonly Button prepare=new(){Content="Prepare offline",Padding=new Thickness(10,4,10,4),Margin=new Thickness(0,0,8,0)};
+    private readonly Button preflight=new(){Content="Check prepared folder",Padding=new Thickness(10,4,10,4),Margin=new Thickness(0,0,8,0)};
     private readonly Button close=new(){Content="Close",IsCancel=true,Padding=new Thickness(10,4,10,4)};
     private bool busy;
     public WimPreparationWindow()
@@ -39,10 +40,11 @@ internal sealed class WimPreparationWindow : Window
         fields.Children.Add(backup);
         DockPanel.SetDock(fields,Dock.Top);root.Children.Add(fields);
         var buttons=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,10,0,0)};
-        buttons.Children.Add(inspect);buttons.Children.Add(prepare);buttons.Children.Add(close);
+        buttons.Children.Add(inspect);buttons.Children.Add(prepare);buttons.Children.Add(preflight);buttons.Children.Add(close);
         DockPanel.SetDock(buttons,Dock.Bottom);root.Children.Add(buttons);root.Children.Add(output);Content=root;
         inspect.Click+=async(_,_)=>await RunAsync(false);
         prepare.Click+=async(_,_)=>await RunAsync(true);
+        preflight.Click+=async(_,_)=>await PreflightAsync();
         close.Click+=(_,_)=>Close();
         Closing+=(_,e)=>{if(busy)e.Cancel=true;};
         prepare.IsEnabled=WmiProvider.IsAdministrator();
@@ -61,12 +63,24 @@ internal sealed class WimPreparationWindow : Window
         var picker=new OpenFileDialog{Filter=filter,CheckFileExists=true};
         if(picker.ShowDialog(this)==true)target.Text=picker.FileName;
     }
+    private async Task PreflightAsync()
+    {
+        if(busy)return;
+        var picker=new OpenFolderDialog{Title="Select a completed WinPE staging directory"};
+        if(picker.ShowDialog(this)!=true)return;
+        string folder=picker.FolderName;
+        busy=true;fields.IsEnabled=false;inspect.IsEnabled=false;prepare.IsEnabled=false;preflight.IsEnabled=false;close.IsEnabled=false;
+        output.Text="Checking image hashes, BCD, UEFI, encryption and RAM...";
+        try{var report=await Task.Run(()=>WimPreflight.Inspect(folder));output.Text=JsonSerializer.Serialize(report,Codec.Json);}
+        catch(Exception ex){output.Text=ex.Message;}
+        finally{busy=false;fields.IsEnabled=true;inspect.IsEnabled=true;prepare.IsEnabled=WmiProvider.IsAdministrator();preflight.IsEnabled=true;close.IsEnabled=true;}
+    }
     private async Task RunAsync(bool copy)
     {
         if(busy)return;
         string w=wim.Text.Trim(),s=sdi.Text.Trim(),d=destination.Text.Trim();
         bool export=backup.IsChecked==true;
-        busy=true;fields.IsEnabled=false;inspect.IsEnabled=false;prepare.IsEnabled=false;close.IsEnabled=false;
+        busy=true;fields.IsEnabled=false;inspect.IsEnabled=false;prepare.IsEnabled=false;preflight.IsEnabled=false;close.IsEnabled=false;
         output.Text=copy?"Preparing and hashing files. Large WIMs may take time...":"Reading WIM metadata...";
         try
         {
@@ -75,6 +89,6 @@ internal sealed class WimPreparationWindow : Window
             output.Text=JsonSerializer.Serialize(result,Codec.Json);
         }
         catch(Exception ex){output.Text=$"{ex.GetType().Name}: {ex.Message}";}
-        finally{busy=false;fields.IsEnabled=true;inspect.IsEnabled=true;prepare.IsEnabled=WmiProvider.IsAdministrator();close.IsEnabled=true;}
+        finally{busy=false;fields.IsEnabled=true;inspect.IsEnabled=true;prepare.IsEnabled=WmiProvider.IsAdministrator();preflight.IsEnabled=true;close.IsEnabled=true;}
     }
 }

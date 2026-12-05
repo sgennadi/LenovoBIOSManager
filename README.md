@@ -70,6 +70,18 @@ Files are copied to a unique staging directory, hashed with SHA-256 and reread t
 
 Microsoft references: https://learn.microsoft.com/windows-hardware/manufacture/desktop/wim/dd834971(v=msdn.10) and https://learn.microsoft.com/windows/deployment/configure-a-pxe-server-to-load-windows-pe
 
+## WinPE readiness check (read only)
+
+After successful offline preparation, use **Check prepared folder** in the GUI or:
+
+    LenovoBIOSManager.Cli.exe wim-preflight C:\Staging\WinPE-...
+
+The checker validates the expected manifest fields, fixed local NTFS staging path, file presence, SHA-256 against the local preparation manifest, WIM boot metadata and SDI header. It reads the isolated BCD boot manager and the system BCD boot manager through the documented BCD WMI provider, checking for existing or persistent BootSequence and a valid default entry. It also checks for pending UEFI BootNext, the current Secure Boot/Setup Mode state, both protection and conversion status on the staging and OS volumes, and usable physical RAM. The conservative RAM heuristic is the greater of 4 GiB or WIM+SDI+2 GiB; this is a project policy, not a Microsoft boot requirement.
+
+The check requires administrator rights. Encrypted, partially encrypted, suspended or unknown volume states are not considered ready; it never changes BitLocker. The SHA-256 manifest is unsigned and cannot prove provenance or protect against replacement of the entire staging directory. Only use administrator-controlled staging folders and trusted images. A passing result is preliminary, not verification of all BCD device elements, ACL security, Secure Boot compatibility or bootability. No active BCD, UEFI variable, volume, reboot or cleanup operation is performed.
+
+References: https://learn.microsoft.com/en-us/previous-versions/windows/desktop/bcd/enumerateelements-bcdobject and https://learn.microsoft.com/en-us/windows/win32/secprov/getconversionstatus-win32-encryptablevolume
+
 ## Native Windows integration checks
 
 CI runs tests/Run-WindowsIntegration.ps1 after the simulated tests and CLI build. It uses DISM to capture a tiny disposable data-only WIM, verifies the native WIMGAPI metadata and original file hash, confirms that a nonbootable WIM is blocked, and exercises the same offline BCD builder with disposable input paths. The SDI is deliberately synthetic, so this test cannot represent a working WinPE boot. All BCDEdit mutations target the newly created offline store. CI checks that an existing offline store is not overwritten and removes only the integration fixture directory. Run the test locally only on an elevated disposable Windows VM. No boot or firmware write is attempted.

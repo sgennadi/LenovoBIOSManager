@@ -9,6 +9,7 @@ static int Help()
     scan [--json]
     export <new-file.json>
     wim-inspect <boot.wim>
+    wim-preflight <prepared-folder>
     wim-prepare <boot.wim> <boot.sdi> <local-parent> [--backup-bcd]
     wim-prepare-media <mounted-iso-root> <local-parent> [--backup-bcd]
     boot-list
@@ -41,6 +42,12 @@ try
             foreach (var warning in scan.Warnings) Console.Error.WriteLine(warning);
         }
         return scan.IsLenovo && scan.Settings.Length > 0 ? 0 : 2;
+    }
+    if(args is ["wim-preflight",var preparedFolder])
+    {
+        var readiness=WimPreflight.Inspect(preparedFolder);
+        Console.WriteLine(JsonSerializer.Serialize(readiness,Codec.Json));
+        return readiness.PreliminaryReady?0:2;
     }
     if(args is ["wim-inspect",var wimPath])
     {

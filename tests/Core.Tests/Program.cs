@@ -120,6 +120,25 @@ Check(plan.Any(a=>a.Contains(@"ramdisk=[C:]\WinPE\boot.wim,"+testRam.ToString("B
 Check(plan.Any(a=>a.Contains(@"\Windows\System32\winload.efi")),"UEFI WinPE loader");
 bool invalidPath=false;try{WimBcdPlan.Build(@"C:\WinPE\Offline.bcd",@"C:\a,b\boot.wim",@"C:\WinPE\boot.sdi",testLoader,testRam);}catch(ArgumentException){invalidPath=true;}
 Check(invalidPath,"reject BCD delimiter in path");
+var readyManifest=new PreparedWimManifest(1,"OfflinePrepared",testLoader,testRam,
+    "boot.wim","boot.sdi","Offline.bcd",new string('A',64),new string('b',64));
+Check(WimReadiness.ValidManifest(readyManifest),"prepared manifest schema");
+Check(!WimReadiness.ValidManifest(readyManifest with{Wim=@"..\other.wim"}),"manifest path substitution rejected");
+Check(!WimReadiness.ValidManifest(readyManifest with{WimSha256="abc"}),"manifest hash format required");
+Check(!WimReadiness.ValidManifest(readyManifest with{LoaderId=testRam}),"manifest IDs unique");
+Check(WimReadiness.SuggestedRam(500000000,4096)==4UL*1024*1024*1024,"preview RAM floor");
+Check(WimReadiness.SuggestedRam(4L*1024*1024*1024,4096)>6UL*1024*1024*1024,"larger image RAM heuristic");
+var bcdState=new BcdBootState(true,testLoader,[testLoader],[],false,[]);
+Check(WimReadiness.BcdBlockReason(bcdState)==null,"no pending BCD boot sequence");
+Check(WimReadiness.BcdBlockReason(bcdState with{BootSequence=[testLoader]})!=null,"pending BCD sequence blocks");
+Check(WimReadiness.BcdBlockReason(bcdState with{PersistBootSequence=true})!=null,"persistent BCD sequence blocks");
+Check(WimReadiness.BcdBlockReason(bcdState with{Known=false})!=null,"unknown BCD state blocked");
+Check(WimReadiness.BcdBlockReason(bcdState with{DisplayOrder=[]})!=null,"missing display order blocked");
+Check(WimReadiness.FirmwareBlockReason(bootReport)==null,"firmware preflight");
+Check(WimReadiness.FirmwareBlockReason(bootReport with{BootNext=1})!=null,"existing UEFI BootNext blocks WIM");
+Check(new EncryptionReadiness(true,0,0,"test").FullyDecrypted,"decrypted volume");
+Check(!new EncryptionReadiness(true,0,1,"test").FullyDecrypted,"suspended encryption not decrypted");
+Check(!new EncryptionReadiness(false,null,null,"test").FullyDecrypted,"unknown encryption blocked");
 if(OperatingSystem.IsWindows()){
     string dir=Path.Combine(Path.GetTempPath(),"LenovoBIOSManager-tests-"+Guid.NewGuid());
     try{
