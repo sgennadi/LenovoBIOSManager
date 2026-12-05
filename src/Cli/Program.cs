@@ -26,6 +26,7 @@ static int Help()
     capabilities
     password-status
     firmware-check
+    firmware-inspect <package.exe> [expected-sha256]
     firmware-catalog <machine-type> <10|11>
     auth-setting-status
     inspect-setting <exact-setting-name>
@@ -167,6 +168,12 @@ try
         var capability=AuthenticatedSettings.Inspect(provider.Scan());
         Console.WriteLine(JsonSerializer.Serialize(capability,Codec.Json));
         return capability.Eligible?0:2;
+    }
+    if(args is ["firmware-inspect",_] or ["firmware-inspect",_,_])
+    {
+        var result=FirmwareSignature.Inspect(args[1],args.Length==3?args[2]:null);
+        Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));
+        return result.Status=="TrustedSignature"?0:2;
     }
     if(args is ["firmware-check"] or ["firmware-catalog",_,_])
     {

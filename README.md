@@ -67,7 +67,17 @@ Open BIOS Updates, then Check Lenovo catalog, or use:
     LenovoBIOSManager.Cli.exe firmware-check
     LenovoBIOSManager.Cli.exe firmware-catalog 12AB 11
 
-The first command uses matching machine type evidence from Win32_ComputerSystem and Win32_ComputerSystemProduct, and detects the Windows client build. The second is an explicit catalog lookup, not a local compatibility check. Only official download.lenovo.com HTTPS URLs are accepted. No redirect, external XML entity, authentication, arbitrary package host or executable launch is permitted. The parser limits XML size and record count. BIOS image-code revision comparisons are hints only, not authoritative version ordering. Unrecognized descriptors are reported as unavailable or partial; no catalog candidates does not establish that BIOS is current. Verify the exact product, supported machine types, release notes and prerequisites on Lenovo's support page. Catalog format fixtures are synthetic; live catalog response and actual hardware compatibility require validation. Package signature inspection and firmware flashing are not implemented in this increment. No BIOS changes are made.
+The first command uses matching machine type evidence from Win32_ComputerSystem and Win32_ComputerSystemProduct, and detects the Windows client build. The second is an explicit catalog lookup, not a local compatibility check. Only official download.lenovo.com HTTPS URLs are accepted. No redirect, external XML entity, authentication, arbitrary package host or executable launch is permitted. The parser limits XML size and record count. BIOS image-code revision comparisons are hints only, not authoritative version ordering. Unrecognized descriptors are reported as unavailable or partial; no catalog candidates does not establish that BIOS is current. Verify the exact product, supported machine types, release notes and prerequisites on Lenovo's support page. Catalog format fixtures are synthetic; live catalog response and actual hardware compatibility require validation. Local signature inspection is available separately. Firmware flashing is not implemented. No BIOS changes are made.
+
+## Local firmware signature inspection
+
+Choose Verify local EXE in BIOS Updates or use:
+
+    LenovoBIOSManager.Cli.exe firmware-inspect C:\Downloads\bios.exe [EXPECTED_SHA256]
+
+The optional digest must come from an independently trusted source. The inspection holds a read-only file handle, computes SHA-256, checks the optional pin, calls WinVerifyTrust with revocation checking requested and obtains the actual selected signer from the trust state. Certificate checks may use network access. The file is hashed again afterward. Local EXE files up to 2 GiB only. No package is executed or trust policy changed. A trusted signature is not proof of Lenovo publisher identity or exact model compatibility: independently verify both and review release notes before any firmware update. Missing signer identity or a nonzero trust result never produces TrustedSignature. Native CI checks unsigned-file rejection, hash mismatch and unchanged file content. A real signed Lenovo package and hardware still need validation.
+
+Reference: https://learn.microsoft.com/windows/win32/api/wintrust/nf-wintrust-winverifytrust
 
 ## UEFI Boot Manager (restricted one-time boot pilot)
 

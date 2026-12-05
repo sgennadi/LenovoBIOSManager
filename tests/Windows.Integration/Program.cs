@@ -44,6 +44,16 @@ Assert(Hash(wim)==hash,"native private BCD cleanup preserves image and permanent
 var result=await WimPreparation.PrepareAsync(wim,sdi,folder,false);
 Assert(result.Status=="Blocked"&&result.Directory is null,"nonbootable WIM cannot enter preparation");
 await IsoFixture.TestAsync(wim,folder);
+string unsigned=Path.Combine(folder,"unsigned-package.exe");
+File.WriteAllText(unsigned,"Intentionally unsigned, nonexecutable fixture.");
+string originalHash=Hash(unsigned);
+var mismatch=FirmwareSignature.Inspect(unsigned,new string('0',64));
+Assert(mismatch.Status=="HashMismatch","firmware package checksum mismatch rejected");
+var unsignedReport=FirmwareSignature.Inspect(unsigned,originalHash);
+Assert(unsignedReport.Status=="NotTrusted"&&unsignedReport.ExpectedHashMatches==true&&
+    unsignedReport.TrustResult is not null&&unsignedReport.TrustResult!="0x00000000",
+    "native WinVerifyTrust rejects unsigned fixture");
+Assert(Hash(unsigned)==originalHash,"signature inspection preserves file bytes");
 Console.WriteLine("PASS: native WIMGAPI, ISO and offline BCDEdit integration complete. No system BCD mutation or boot attempted.");
 static string Hash(string path)
 {

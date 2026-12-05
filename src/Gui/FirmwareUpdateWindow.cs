@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using Microsoft.Win32;
 using LenovoBiosManager.Core;
 using LenovoBiosManager.Windows;
 
@@ -14,7 +15,9 @@ internal sealed class FirmwareUpdateWindow:Window
     private readonly Button cancel=new(){Content="Cancel check",Padding=new Thickness(12,6,12,6),Margin=new Thickness(0,0,8,0),IsEnabled=false};
     private readonly Button copy=new(){Content="Copy report",Padding=new Thickness(12,6,12,6),Margin=new Thickness(0,0,8,0),IsEnabled=false};
     private readonly Button close=new(){Content="Close",Padding=new Thickness(12,6,12,6),IsCancel=true};
+    private readonly Button inspect=new(){Content="Verify local EXE...",Padding=new Thickness(12,6,12,6),Margin=new Thickness(0,0,8,0)};
     private CancellationTokenSource? cts;
+    private bool checkingSignature;
     public FirmwareUpdateWindow()
     {
         Title="BIOS Firmware Update Manager — catalog discovery";
@@ -25,19 +28,36 @@ internal sealed class FirmwareUpdateWindow:Window
         head.Children.Add(new TextBlock{Text="Check the machine type and Windows version against Lenovo's HTTPS catalog. Only machine type and OS version are sent in the request path; the installed BIOS version is compared locally. Candidates are not verified as applicable. Review Lenovo's release notes. No download or firmware flash is performed.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,6)});
         head.Children.Add(status);DockPanel.SetDock(head,Dock.Top);root.Children.Add(head);
         var buttons=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,8,0,0)};
-        foreach(var b in new[]{check,cancel,copy,close})buttons.Children.Add(b);
+        foreach(var b in new[]{check,inspect,cancel,copy,close})buttons.Children.Add(b);
         DockPanel.SetDock(buttons,Dock.Bottom);root.Children.Add(buttons);root.Children.Add(report);Content=root;
         check.Click+=async(_,_)=>await CheckAsync();
+        inspect.Click+=async(_,_)=>await InspectAsync();
         cancel.Click+=(_,_)=>{cts?.Cancel();cancel.IsEnabled=false;status.Text="Cancelling...";};
         copy.Click+=(_,_)=>{try{if(report.Text.Length>0)Clipboard.SetText(report.Text);}catch(Exception ex){status.Text=ex.Message;}};
         close.Click+=(_,_)=>Close();
-        Closing+=(_,e)=>{if(cts is not null){cts.Cancel();e.Cancel=true;}};
+        Closing+=(_,e)=>{if(checkingSignature)e.Cancel=true;else if(cts is not null){cts.Cancel();e.Cancel=true;}};
+    }
+    private async Task InspectAsync()
+    {
+        if(cts is not null||checkingSignature)return;
+        var picker=new OpenFileDialog{Title="Select BIOS package",Filter="Executable (*.exe)|*.exe",CheckFileExists=true};
+        if(picker.ShowDialog(this)!=true)return;
+        checkingSignature=true;inspect.IsEnabled=check.IsEnabled=copy.IsEnabled=close.IsEnabled=false;
+        report.Clear();status.Text="Checking SHA-256 and Windows Authenticode trust...";
+        try
+        {
+            var result=await Task.Run(()=>FirmwareSignature.Inspect(picker.FileName));
+            report.Text=JsonSerializer.Serialize(result,Codec.Json);
+            status.Text=result.Status+": "+result.Message;
+        }
+        catch(Exception ex){status.Text="Verification unavailable: "+ex.Message;}
+        finally{checkingSignature=false;inspect.IsEnabled=check.IsEnabled=close.IsEnabled=true;copy.IsEnabled=report.Text.Length>0;}
     }
     private async Task CheckAsync()
     {
         if(cts is not null)return;
         using var source=new CancellationTokenSource();
-        cts=source;check.IsEnabled=copy.IsEnabled=close.IsEnabled=false;cancel.IsEnabled=true;
+        cts=source;inspect.IsEnabled=check.IsEnabled=copy.IsEnabled=close.IsEnabled=false;cancel.IsEnabled=true;
         status.Text="Reading local hardware and checking Lenovo catalog...";report.Clear();
         try
         {
@@ -47,6 +67,6 @@ internal sealed class FirmwareUpdateWindow:Window
         }
         catch(OperationCanceledException){status.Text="Check cancelled.";}
         catch(Exception ex){status.Text=$"{ex.GetType().Name}: {ex.Message}";}
-        finally{cts=null;check.IsEnabled=close.IsEnabled=true;cancel.IsEnabled=false;copy.IsEnabled=report.Text.Length>0;}
+        finally{cts=null;inspect.IsEnabled=check.IsEnabled=close.IsEnabled=true;cancel.IsEnabled=false;copy.IsEnabled=report.Text.Length>0;}
     }
 }
