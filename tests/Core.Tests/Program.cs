@@ -325,6 +325,30 @@ Check(ProfileApplyPolicy.BlockReason(batchProfile,protectedBatchPlan with{Author
     "invalid authorization mode blocked");
 Check(SmartProfiles.Plan(batchProfile,protectedBatchInventory with{PasswordState=130},_=>choices,true)
     .Rows.All(r=>r.Status=="Blocked"),"certificate profile blocked");
+Check(FirmwareCatalog.MachineType("12AB0001US")=="12AB","Lenovo machine type");
+Check(FirmwareCatalog.MachineType("ThinkCentre")==null,"reject marketing model for catalog");
+Check(FirmwareCatalog.CatalogUri("12AB","11").AbsoluteUri=="https://download.lenovo.com/catalog/12AB_win11.xml","Lenovo catalog address");
+Check(!FirmwareCatalog.OfficialFile(new Uri("https://download.lenovo.com.evil.invalid/a.exe"),".exe"),"reject lookalike host");
+Check(!FirmwareCatalog.OfficialFile(new Uri("http://download.lenovo.com/a.exe"),".exe"),"reject insecure firmware URL");
+Check(!FirmwareCatalog.OfficialFile(new Uri("https://download.lenovo.com/a.exe?x=1"),".exe"),"reject firmware query token");
+using(var catalogFixture=new MemoryStream(System.Text.Encoding.UTF8.GetBytes(
+    "<packages><package><category>BIOS UEFI</category><location>https://download.lenovo.com/pccbbs/test/m3akt20a.xml</location></package><package><category>Audio</category><location>audio.xml</location></package></packages>")))
+{
+    Check(FirmwareCatalog.ReadCatalog(catalogFixture,FirmwareCatalog.CatalogUri("12AB","11")).Single().AbsolutePath.EndsWith("m3akt20a.xml"),"select BIOS descriptor only");
+}
+using(var descriptorFixture=new MemoryStream(System.Text.Encoding.UTF8.GetBytes(
+    "<Package id='m3akt20a' version='M3AKT20A'><ReleaseDate>2026-01-01</ReleaseDate><Files><Installer><File><Name>m3akt20a.exe</Name></File></Installer><Readme><File><Name>m3akt20a.txt</Name></File></Readme></Files></Package>")))
+{
+    var candidate=FirmwareCatalog.ReadDescriptor(descriptorFixture,new Uri("https://download.lenovo.com/pccbbs/test/m3akt20a.xml"),"M3AKT19A");
+    Check(candidate.InstallerUrl=="https://download.lenovo.com/pccbbs/test/m3akt20a.exe"&&candidate.Comparison=="Higher revision (review)","descriptor candidate is review only");
+}
+Check(FirmwareCatalog.Compare("M3AKT19A","M4AKT20A")=="Different image family","cross-family version never upgraded");
+Check(FirmwareCatalog.Compare("N3XET19W","N3XET20W")=="Review version","ThinkPad version review");
+Check(FirmwareCatalog.Compare("1.10","1.11")=="Review version","unknown version review");
+bool catalogDtd=false;
+try{using var fixture=new MemoryStream(System.Text.Encoding.UTF8.GetBytes("<!DOCTYPE packages SYSTEM 'file:///test'><packages/>"));FirmwareCatalog.ReadCatalog(fixture,FirmwareCatalog.CatalogUri("12AB","11"));}
+catch(System.Xml.XmlException){catalogDtd=true;}
+Check(catalogDtd,"catalog external entities blocked");
 if(OperatingSystem.IsWindows()){
     string dir=Path.Combine(Path.GetTempPath(),"LenovoBIOSManager-tests-"+Guid.NewGuid());
     try{

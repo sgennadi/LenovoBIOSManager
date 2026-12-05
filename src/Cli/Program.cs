@@ -25,6 +25,8 @@ static int Help()
     boot-cancel <BootNNNN> --confirm
     capabilities
     password-status
+    firmware-check
+    firmware-catalog <machine-type> <10|11>
     auth-setting-status
     inspect-setting <exact-setting-name>
     selections <exact-setting-name>
@@ -165,6 +167,13 @@ try
         var capability=AuthenticatedSettings.Inspect(provider.Scan());
         Console.WriteLine(JsonSerializer.Serialize(capability,Codec.Json));
         return capability.Eligible?0:2;
+    }
+    if(args is ["firmware-check"] or ["firmware-catalog",_,_])
+    {
+        var report=args.Length==1?await FirmwareUpdates.CheckLocalAsync():
+            await FirmwareUpdates.CheckAsync(args[1],args[2]);
+        Console.WriteLine(JsonSerializer.Serialize(report,Codec.Json));
+        return report.Status is "ReviewCandidates" or "NoCatalogCandidates"?0:2;
     }
     if(args is ["password-status"])
     {

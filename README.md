@@ -1,6 +1,6 @@
 # Lenovo BIOS Manager 0.1.0-preview.1
 
-Independent, unofficial C# implementation for local Lenovo firmware inventory. No Lenovo source code included. Source preview only; not a tested release. Windows 10/11 x64, .NET 10 SDK for build. The GUI uses WPF with PerMonitorV2 DPI awareness, the CLI uses native .NET and System.Management (no PowerShell runtime needed). Network access is used only for explicitly requested WinPE downloads.
+Independent, unofficial C# implementation for local Lenovo firmware inventory. No Lenovo source code included. Source preview only; not a tested release. Windows 10/11 x64, .NET 10 SDK for build. The GUI uses WPF with PerMonitorV2 DPI awareness, the CLI uses native .NET and System.Management (no PowerShell runtime needed). Network access is used only for explicitly requested WinPE downloads and Lenovo firmware catalog checks.
 
 ## Build on Windows
 
@@ -59,6 +59,15 @@ The protected path is separate from the password-free write policy. It requires 
 All required method instances/schemas are inspected before mutation. The service shares the BIOS write mutex, rescans, checks choices, writes an inventory backup without the supplied password, rescans again and applies just one setting. Failed stage/authentication stops before Save; unknown or failed operations may leave pending changes and must be inspected. Successful Save requires a manual reboot and verification. Other firmware tools cannot be excluded by the application's mutex. Begin from a clean reboot. No BIOS password change, certificate authentication, security/boot/storage-setting changes or automatic reboot are included in this path. Protected batch application is separately available in the Profiles GUI. Old desktops without explicit selections remain inventory-only. Passwords are not explicitly logged or saved; temporary cleartext in managed memory and OS/WMI buffers cannot be eliminated. Tests simulate method sequences and failure paths; they do not exercise actual firmware or validate a real supervisor password.
 
 Reference: https://docs.lenovocdrt.com/ref/bios/wmi/wmi_guide/
+
+## BIOS Firmware Update Manager (catalog discovery)
+
+Open BIOS Updates, then Check Lenovo catalog, or use:
+
+    LenovoBIOSManager.Cli.exe firmware-check
+    LenovoBIOSManager.Cli.exe firmware-catalog 12AB 11
+
+The first command uses matching machine type evidence from Win32_ComputerSystem and Win32_ComputerSystemProduct, and detects the Windows client build. The second is an explicit catalog lookup, not a local compatibility check. Only official download.lenovo.com HTTPS URLs are accepted. No redirect, external XML entity, authentication, arbitrary package host or executable launch is permitted. The parser limits XML size and record count. BIOS image-code revision comparisons are hints only, not authoritative version ordering. Unrecognized descriptors are reported as unavailable or partial; no catalog candidates does not establish that BIOS is current. Verify the exact product, supported machine types, release notes and prerequisites on Lenovo's support page. Catalog format fixtures are synthetic; live catalog response and actual hardware compatibility require validation. Package signature inspection and firmware flashing are not implemented in this increment. No BIOS changes are made.
 
 ## UEFI Boot Manager (restricted one-time boot pilot)
 

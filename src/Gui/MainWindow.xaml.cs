@@ -24,6 +24,7 @@ public partial class MainWindow : Window
         busy = value;
         ScanButton.IsEnabled = !busy;
         BootButton.IsEnabled = !busy;
+        FirmwareButton.IsEnabled = !busy;
         WimButton.IsEnabled = !busy;
         PasswordButton.IsEnabled = !busy && !writeAttempted;
         ExportButton.IsEnabled = !busy && inventory?.Settings.Length > 0;
@@ -65,6 +66,11 @@ public partial class MainWindow : Window
         }
         catch (Exception ex) { DeviceInfo.Text = "Inventory unavailable"; Capabilities.Text = ""; Diagnostics.Text = ex.ToString(); Status.Text = "Scan failed."; }
         finally { SetBusy(false); }
+    }
+    private void FirmwareClick(object sender,RoutedEventArgs e)
+    {
+        if(busy)return;
+        new FirmwareUpdateWindow(){Owner=this}.ShowDialog();
     }
     private async void PasswordClick(object sender,RoutedEventArgs e)
     {

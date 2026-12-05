@@ -9,6 +9,7 @@
     </StackPanel>
     <DockPanel Grid.Row="1" Margin="0,0,0,8">
       <WrapPanel DockPanel.Dock="Right" MaxWidth="540" HorizontalAlignment="Right">
+        <Button x:Name="FirmwareButton" Content="BIOS Updates" Width="105" Margin="8,0,0,4" Click="FirmwareClick"/>
         <Button x:Name="PasswordButton" Content="Passwords" Width="92" Margin="8,0,0,4" Click="PasswordClick"/>
         <Button x:Name="WimButton" Content="WinPE / WIM" Width="105" Margin="8,0,0,0" Click="WimClick"/>
         <Button x:Name="BootButton" Content="Boot Manager" Width="105" Margin="8,0,0,0" Click="BootClick"/>
