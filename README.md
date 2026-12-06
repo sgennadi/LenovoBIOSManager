@@ -79,13 +79,30 @@ The current local catalog is refreshed; partial or ambiguous results and a chang
 
 ## Official Lenovo installer launch (experimental)
 
-Use **Review installer...** in BIOS Updates with a newly downloaded schema 2 package (original vendor filename retained). The CLI provides a read-only check only:
+Use **Review installer...** in BIOS Updates with a newly downloaded schema 2 package (original vendor filename retained). The interactive installer has a read-only CLI plan command. A separate unattended CLI workflow is described below:
 
     LenovoBIOSManager.Cli.exe firmware-install-plan PACKAGE_FOLDER PACKAGE_SHA256 SIGNER_CERTIFICATE_SHA256
 
 The interactive launch pilot requires an elevated administrator, a fixed NTFS package folder with trusted administrator/SYSTEM/TrustedInstaller ownership and ACLs, no unexpected directory entries, and two independently established SHA-256 pins: exact package and Lenovo signer certificate. The normal user-owned download folder is intentionally not accepted for elevated execution; arrange an appropriately administrator-controlled location before downloading. Do not trust pins merely because the inspected file supplies them. The tool rechecks the unsigned local manifest against a fresh official catalog and actual local BIOS, requires a higher same-family revision hint, re-verifies Authenticode and both pins, and requires all local preflight observations to be complete. This narrow pilot blocks encrypted OS volumes, including protection suspended, and ambiguous model/version/power cases. It does not request BitLocker changes.
 
 The operator must separately confirm Lenovo publisher identity, exact model applicability, power, version sequencing, release notes and all vendor prerequisites. The GUI displays a preliminary report, asks for explicit confirmation and reruns checks. An intent journal is written before process launch, preventing automatic reuse of that folder. The executable is launched through the normal Windows shell with its original filename, Internet-zone mark retained and **no arguments**: no silent, force, downgrade, password or reboot overrides. Lenovo's own installer can perform firmware updates or restart. The application does not monitor completion or claim successful flashing; it closes after a launch attempt. Mutexes cover the application's checks/launch only, not external tools or vendor child processes. Do not run other management tools until completion and verified restart. A failed/uncertain attempt is not automatically retried. No real package launch or flash is exercised in CI; this pilot is not suitable for production until hardware-validated.
+
+## Unattended Lenovo BIOS deployment (experimental)
+
+The silent workflow is separate from the interactive installer. On a test system, a deployment administrator must independently review and extract the exact verified Lenovo BIOS package into its own Payload subfolder under the schema 2 download directory. Preserve the vendor's filenames and layout. Read the package-specific Lenovo instructions, verify that the exact entry point supports the documented silent and no-reboot behavior, confirm the intended source/target version ordering and all prerequisites, and select the appropriate fixed adapter. Do not use these commands on an unreviewed package.
+
+    LenovoBIOSManager.Cli.exe firmware-silent-manifest C:\BIOS\Package ThinkCentre-Flash-SCCM
+    LenovoBIOSManager.Cli.exe firmware-install C:\BIOS\Package APPROVED_MANIFEST_SHA256 --silent
+
+The first command creates Silent.json without overwriting it and prints its SHA-256. Review the manifest and extracted file provenance before distributing that approved hash independently to deployment targets. The second command is noninteractive: no application dialog, UAC elevation attempt, password prompt or fallback to the interactive installer. It requires an already elevated administrator or SYSTEM, a trusted local fixed NTFS directory, a matching approved manifest hash, the original pinned signed vendor wrapper and identical extracted file hashes. Only the exact approved model family, machine type, source BIOS and catalog package can run. Password-protected BIOS, encrypted OS volumes, changed catalogs and incomplete diagnostics are blocked. No automatic extraction, BitLocker changes or credentials are included.
+
+Supported adapter names are ThinkPad-WINUPTP, ThinkPad-WINUPTP64, ThinkCentre-Flash-SCCM, ThinkCentre-Flash64-SCCM, ThinkStation-Flash-SCCM, and ThinkStation-Flashx64-SCCM, **only where the individual package instructions confirm the exact executable/script and flags**. ThinkPad uses -s; supported desktop scripts use /quiet /sccm. The original reviewed scripts are run by system cmd.exe with fixed arguments; no arbitrary command or user-supplied switches. ThinkPad version ordering is reviewed in advance through the pinned exact source/target manifest; ambiguous comparisons do not themselves establish upgrade eligibility. The program will not knowingly invoke same-version, recognized downgrade or different-family updates. It does not bypass Lenovo's own checks or use forced switches.
+
+The application records InstallerIntent.json before starting, waits for the vendor entry process without killing it, and records InstallerResult.json on return. It never requests a reboot itself. An unexpected vendor implementation can still display UI or restart despite selected switches, which is why exact package-specific pilot validation is mandatory. Do not run other BIOS utilities concurrently. The result is not a verified flash outcome.
+
+Exit code 2: blocked before launch. 3: vendor exit or launch outcome requires review (raw vendor code retained where available). 3010: documented WINUPTP silent success, reboot and verify according to deployment policy. Desktop return-code semantics are intentionally not inferred until the exact package is validated. No automatic retry after launch. The same directory cannot be reused after intent creation; investigate the result. Tests are simulated; actual unattended Lenovo updates must be validated on representative hardware before production rollout.
+
+Reference: https://docs.lenovocdrt.com/ref/bios/bios_guide/
 
 ## Firmware preflight diagnostics (read only)
 

@@ -8,7 +8,7 @@ public static class FirmwareInstallPolicy
         string.Equals(expectedSigner,signer,StringComparison.OrdinalIgnoreCase);
 
     public static string? BlockReason(FirmwareCatalogReport recorded,FirmwareCandidate selected,
-        FirmwareCatalogReport fresh,FirmwareReadinessReport readiness)
+        FirmwareCatalogReport fresh,FirmwareReadinessReport readiness,bool allowReviewedThinkPad=false)
     {
         try
         {
@@ -20,7 +20,8 @@ public static class FirmwareInstallPolicy
             _=FirmwareDownloadPolicy.PackageName(selected);
         }
         catch(Exception){return "Catalog incomplete, invalid or ambiguous.";}
-        if(selected.Comparison!="Higher revision (review)")
+        if(selected.Comparison!="Higher revision (review)"&&
+            !(allowReviewedThinkPad&&selected.Comparison=="Review version"&&recorded.InstalledBios!=selected.Version))
             return "Launch pilot requires a higher revision hint in the same recognized image family. Other version formats require manual vendor review.";
         string[] required=["Hardware","Power","BitLocker","Pending restart","UEFI","Windows boot manager"];
         if(readiness.Checks.Length!=required.Length+1||

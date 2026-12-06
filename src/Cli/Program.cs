@@ -28,6 +28,8 @@ static int Help()
     firmware-check
     firmware-preflight
     firmware-install-plan <package-folder> <package-sha256> <signer-certificate-sha256>
+    firmware-silent-manifest <package-folder> <adapter>
+    firmware-install <package-folder> <approved-manifest-sha256> --silent
     firmware-inspect <package.exe> [expected-sha256]
     firmware-download <catalog-package-id> <expected-sha256> <local-parent>
     firmware-catalog <machine-type> <10|11>
@@ -171,6 +173,26 @@ try
         var capability=AuthenticatedSettings.Inspect(provider.Scan());
         Console.WriteLine(JsonSerializer.Serialize(capability,Codec.Json));
         return capability.Eligible?0:2;
+    }
+    if(args is ["firmware-silent-manifest",var silentFolder,var adapter])
+    {
+        var manifest=FirmwareSilentInstaller.CreateManifest(silentFolder,adapter);
+        string destination=Path.Combine(Path.GetFullPath(silentFolder),"Silent.json");
+        using(var stream=new FileStream(destination,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+        {JsonSerializer.Serialize(stream,manifest,Codec.Json);stream.Flush(true);}
+        using var input=File.OpenRead(destination);
+        Console.WriteLine(JsonSerializer.Serialize(new{
+            Status="ManifestCreated",Path=destination,
+            Sha256=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(input)),
+            Message="Review package provenance, extraction, vendor silent switches and exact source/target versions before approving and distributing this hash."
+        },Codec.Json));
+        return 0;
+    }
+    if(args is ["firmware-install",var silentPackage,var manifestHash,"--silent"])
+    {
+        var result=FirmwareSilentInstaller.Run(silentPackage,manifestHash);
+        Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));
+        return result.ExitCode;
     }
     if(args is ["firmware-install-plan",var installFolder,var installHash,var signerHash])
     {

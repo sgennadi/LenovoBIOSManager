@@ -403,6 +403,23 @@ var lowerCatalog=firmwareReport with{Candidates=[lowerFixture]};
 Check(FirmwareInstallPolicy.BlockReason(lowerCatalog,lowerFixture,lowerCatalog,installDiagnostics)!=null,"downgrade blocked");
 Check(FirmwareInstallPolicy.PinsMatch(new string('A',64),new string('B',64),new string('a',64),new string('b',64)),"independent package and signer pins");
 Check(!FirmwareInstallPolicy.PinsMatch(new string('A',64),new string('B',64),new string('A',64),new string('C',64)),"signer mismatch blocks");
+var silentPlan=new FirmwareSilentPlan(1,"ThinkCentre-Flash-SCCM","12AB","M3AKT19A",
+    firmwareFixture.Id,firmwareFixture.Version,new string('A',64),new string('B',64),new string('C',64),
+    [new("Flash.cmd",100,new string('D',64)),new("image.bin",100,new string('E',64))]);
+FirmwareSilentPolicy.Validate(silentPlan);
+Check(FirmwareSilentPolicy.Command("ThinkPad-WINUPTP").Arguments.SequenceEqual(new[]{"-s"}),"ThinkPad fixed silent arguments");
+Check(FirmwareSilentPolicy.Command("ThinkCentre-Flash-SCCM").Arguments.SequenceEqual(new[]{"/quiet","/sccm"}),"desktop fixed silent arguments");
+Check(FirmwareRejected(()=>FirmwareSilentPolicy.Command("custom.exe")),"no arbitrary silent command");
+Check(FirmwareRejected(()=>FirmwareSilentPolicy.Validate(silentPlan with{Files=[new("../Flash.cmd",100,new string('D',64))]})),"silent traversal blocked");
+Check(FirmwareRejected(()=>FirmwareSilentPolicy.Validate(silentPlan with{Files=[new("Flash.cmd",100,new string('D',64)),new("flash.CMD",100,new string('E',64))]})),"case duplicate payload blocked");
+Check(FirmwareRejected(()=>FirmwareSilentPolicy.Validate(silentPlan with{Files=[new("Other.exe",100,new string('D',64))]})),"exact vendor entry point required");
+Check(FirmwareSilentPolicy.SameFiles(silentPlan.Files,silentPlan.Files.Reverse().ToArray()),"payload order irrelevant");
+Check(!FirmwareSilentPolicy.SameFiles(silentPlan.Files,[silentPlan.Files[0]]),"missing payload blocked");
+Check(FirmwareSilentPolicy.Family("ThinkCentre","ThinkCentre M90q")=="ThinkCentre","silent family detected");
+Check(FirmwareSilentPolicy.Family("ThinkPad","ThinkStation")==null,"ambiguous silent family blocked");
+Check(FirmwareSilentPolicy.Interpret(FirmwareSilentPolicy.Command("ThinkPad-WINUPTP"),1).ExitCode==3010,"documented WINUPTP silent success requires restart");
+Check(FirmwareSilentPolicy.Interpret(FirmwareSilentPolicy.Command("ThinkCentre-Flash-SCCM"),0).ExitCode==3,"unknown desktop return semantics not declared success");
+Check(FirmwareSilentPolicy.Interpret(FirmwareSilentPolicy.Command("ThinkPad-WINUPTP"),5).ExitCode==3,"unknown vendor exit not success");
 if(OperatingSystem.IsWindows()){
     string dir=Path.Combine(Path.GetTempPath(),"LenovoBIOSManager-tests-"+Guid.NewGuid());
     try{
