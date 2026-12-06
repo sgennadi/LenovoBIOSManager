@@ -716,6 +716,42 @@ Check(FirmwareRejected(()=>FleetProfileDeployment.ReadSvp(new StringReader(new s
 Check(FirmwareRejected(()=>FleetProfileDeployment.ReadSvp(new StringReader("Test;1"),authSettingCapability)),"opcode delimiter rejected");
 Check(FirmwareRejected(()=>FleetProfileDeployment.ReadSvp(new StringReader(""),authSettingCapability)),"empty SVP rejected");
 Check(FirmwareRejected(()=>FleetProfileDeployment.ReadSvp(new StringReader("Test!1"),authLegacy)),"legacy punctuation rejected");
+Check(FleetFirmwareReview.WindowsClientVersion("10.0.19045","1","19045")=="10","fleet Windows 10 client");
+Check(FleetFirmwareReview.WindowsClientVersion("10.0.26100","1","26100")=="11","fleet Windows 11 client");
+Check(FleetFirmwareReview.WindowsClientVersion("10.0.26100","3","26100")==null,"fleet server not a client");
+Check(FleetFirmwareReview.WindowsClientVersion("10.0.26100","1","19045")==null,"fleet inconsistent build rejected");
+Check(FleetFirmwareReview.WindowsClientVersion("6.3.9600","1","9600")==null,"fleet unsupported operating system");
+int fleetCatalogCalls=0;
+var fleetFirmwareTargets=new[]{"pc1.example.invalid","pc2.example.invalid","pc3.example.invalid","pc4.example.invalid"};
+var fleetFirmwareResult=await FleetFirmwareReview.RunAsync(fleetFirmwareTargets,t=>t.StartsWith("pc3")?
+    new FleetFirmwareDevice(t,"NotLenovo","fixture"):t.StartsWith("pc4")?
+    new FleetFirmwareDevice(t,"Unavailable","fixture"):
+    new FleetFirmwareDevice(t,"Complete","fixture","12AB0001US","12AB","11",t.StartsWith("pc1")?"M3AKT19A":"M3AKT20A"),
+    (mt,os,token)=>{Interlocked.Increment(ref fleetCatalogCalls);return Task.FromResult(firmwareReport);});
+Check(fleetCatalogCalls==1&&fleetFirmwareResult.Groups.Length==1,"one catalog request per machine type and OS");
+Check(fleetFirmwareResult.ReviewCount==1&&fleetFirmwareResult.SameImageCount==1,"comparison recalculated for each device");
+Check(fleetFirmwareResult.Results[0].Candidates.Single().Comparison=="Higher revision (review)"&&
+    fleetFirmwareResult.Results[1].Candidates.Single().Comparison=="Same image code","fleet per-device revision hints");
+Check(fleetFirmwareResult.NotApplicableCount==1&&fleetFirmwareResult.IncompleteCount==1&&fleetFirmwareResult.ExitCode==3,"fleet incomplete target retained");
+var fleetWrongCatalog=await FleetFirmwareReview.RunAsync([fleetFirmwareTargets[0]],t=>
+    new FleetFirmwareDevice(t,"Complete","fixture","12AB0001US","12AB","11","M3AKT19A"),
+    (mt,os,token)=>Task.FromResult(firmwareReport with{MachineType="12AC"}));
+Check(fleetWrongCatalog.Results.Single().Status=="CatalogIncomplete","mismatched catalog rejected");
+var fleetWrongMachine=await FleetFirmwareReview.RunAsync([fleetFirmwareTargets[0]],t=>
+    new FleetFirmwareDevice(t,"Complete","fixture","12AC0001US","12AB","11","M3AKT19A"),
+    (mt,os,token)=>throw new InvalidOperationException("must not query"));
+Check(fleetWrongMachine.Groups.Length==0&&fleetWrongMachine.Results.Single().Status=="InventoryUnavailable","inconsistent machine type excluded");
+var fleetEmptyCatalog=await FleetFirmwareReview.RunAsync([fleetFirmwareTargets[0]],t=>
+    new FleetFirmwareDevice(t,"Complete","fixture","12AB0001US","12AB","11","M3AKT19A"),
+    (mt,os,token)=>Task.FromResult(firmwareReport with{Status="NoCatalogCandidates",Candidates=[]}));
+Check(fleetEmptyCatalog.NoCatalogCount==1&&fleetEmptyCatalog.SameImageCount==0,"empty catalog does not mean up to date");
+using(var fleetFirmwareCancel=new CancellationTokenSource())
+{
+    fleetFirmwareCancel.Cancel();
+    var skippedReview=await FleetFirmwareReview.RunAsync([fleetFirmwareTargets[0]],_=>throw new Exception(),
+        (_,_,_)=>throw new Exception(),cancellation:fleetFirmwareCancel.Token);
+    Check(skippedReview.ExitCode==130&&skippedReview.Results.Single().Status=="NotStarted","cancelled firmware review performs no queries");
+}
 if(OperatingSystem.IsWindows()){
     string dir=Path.Combine(Path.GetTempPath(),"LenovoBIOSManager-tests-"+Guid.NewGuid());
     try{

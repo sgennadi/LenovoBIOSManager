@@ -1,0 +1,45 @@
+using LenovoBiosManager.Core;
+
+namespace LenovoBiosManager.Windows;
+
+public static partial class RemoteBiosInventory
+{
+    public static FleetFirmwareDevice ReadFirmwareDevice(string target)
+    {
+        if(!DirectoryInventoryPolicy.ValidFqdn(target))
+            return new(target,"Unavailable","Explicit domain FQDN required.");
+        try
+        {
+            var cim=Scope(target,@"root\cimv2");
+            var identity=Read(cim,"SELECT Manufacturer,Model,DNSHostName,Domain,PartOfDomain FROM Win32_ComputerSystem",1,
+                x=>(Manufacturer:Text(x,"Manufacturer"),Model:Text(x,"Model"),Host:Text(x,"DNSHostName"),
+                    Domain:Text(x,"Domain"),Joined:Text(x,"PartOfDomain").Equals("True",StringComparison.OrdinalIgnoreCase))).Single();
+            if(!DirectoryInventoryPolicy.IdentityMatches(target,identity.Host,identity.Domain,identity.Joined))
+                return new(target,"IdentityMismatch","Remote Windows identity differs.");
+            if(string.IsNullOrWhiteSpace(identity.Manufacturer))
+                return new(target,"Unavailable","Manufacturer unavailable.");
+            if(!identity.Manufacturer.Trim().Equals("LENOVO",StringComparison.OrdinalIgnoreCase))
+                return new(target,"NotLenovo","Not identified as Lenovo.",identity.Model);
+            string product=Read(cim,"SELECT Name FROM Win32_ComputerSystemProduct",1,x=>Text(x,"Name")).Single();
+            string? mt=FirmwareCatalog.MachineType(product);
+            string bios=Read(cim,"SELECT SMBIOSBIOSVersion FROM Win32_BIOS",1,x=>Text(x,"SMBIOSBIOSVersion")).Single();
+            if(mt is null||mt!=FirmwareCatalog.MachineType(identity.Model)||string.IsNullOrWhiteSpace(bios)||bios=="Unknown")
+                return new(target,"Unavailable","Machine type disagreement or missing BIOS revision.",identity.Model,BiosVersion:bios);
+            var os=Read(cim,"SELECT Version,ProductType,BuildNumber FROM Win32_OperatingSystem",1,
+                x=>(Version:Text(x,"Version"),Type:Text(x,"ProductType"),Build:Text(x,"BuildNumber"))).Single();
+            string? windows=FleetFirmwareReview.WindowsClientVersion(os.Version,os.Type,os.Build);
+            if(windows is null)
+                return new(target,"UnsupportedOS","Verified Windows 10/11 client catalog identity required.",identity.Model,mt,BiosVersion:bios);
+            return new(target,"Complete","Read-only CIM observation; no BIOS method invoked.",identity.Model,mt,windows,bios);
+        }
+        catch(Exception ex){return new(target,"Unavailable","Remote inventory failed ("+ex.GetType().Name+"). Check Kerberos and WMI access.");}
+    }
+}
+
+public static class FleetFirmwareUpdates
+{
+    public static Task<FleetFirmwareReviewReport> ReviewAsync(IEnumerable<string> targets,int parallelism=4,
+        CancellationToken cancellation=default)=>
+        FleetFirmwareReview.RunAsync(targets,RemoteBiosInventory.ReadFirmwareDevice,
+            (mt,os,token)=>FirmwareUpdates.CheckAsync(mt,os,"Unknown",token),parallelism,cancellation);
+}

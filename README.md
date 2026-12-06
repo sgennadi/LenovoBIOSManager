@@ -417,6 +417,16 @@ Only a trusted local secret producer should supply one supported ASCII password 
 
 The local operation repeats identity, auth capability, plan, firmware selection, backup and pre-write validation, uses the existing protected batch stage/authenticate/save implementation, and records an attempt before mutation. Failed authentication or uncertain results stop; there is no retry, password discovery, alternate authentication, reboot or remote credential transmission. This only applies the narrow existing pilot setting allow-list and does not change the SVP itself. Hardware and real domain validation are required before rollout.
 
+### Smart BIOS Update: fleet catalog review
+
+Select up to 200 eligible domain computer records in Remote / AD and open **Smart BIOS Update**. The module reads CIM hardware identity, BIOS revision and client OS version using the existing Kerberos-only remote connection. It does not require Lenovo's settings provider. It verifies that the system model and computer-system-product name agree on the Lenovo machine type; Windows Server, unsupported OS versions and inconsistent inventory are excluded from catalog lookup.
+
+Four bounded inventory workers feed groups keyed by machine type and Windows 10/11 client version. Two catalog workers request each distinct official Lenovo catalog once per review. Each computer receives its own revision comparison, including explicit incomplete and not-applicable states. A matching image code or empty catalog does not establish full firmware compliance, and revision hints are not permission to update. Inspect Lenovo documentation and exact hardware compatibility separately. Reports retain the catalog and per-device candidates and can be exported as a new JSON file. No firmware file is downloaded, installed or executed by this review.
+
+    LenovoBIOSManager.Cli.exe fleet-firmware-review targets.json --silent
+
+The target list uses the existing explicit FQDN JSON-array format. Exit 0 indicates completed review (including candidates for review and non-applicable devices), 3 incomplete inventory/catalog, 130 cancelled queued work, and 2 invalid input. Cancel stops new work and active HTTP requests; synchronous CIM queries must return. The vendor receives machine type and OS catalog requests, not computer names or passwords. No remote processes, changes to Windows, BIOS updates or reboot. CI exercises simulated grouping, catalog matching and cancellation, not live AD or live Lenovo catalog availability.
+
 ## Roadmap
 
 - Validate actual ThinkCentre M700/M900 and current M-series generations; add model-specific capability adapter using observed firmware results. No guessed aliases.

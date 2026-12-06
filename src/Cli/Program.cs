@@ -46,6 +46,7 @@ static int Help()
     firmware-inspect <package.exe> [expected-sha256]
     firmware-download <catalog-package-id> <expected-sha256> <local-parent>
     firmware-catalog <machine-type> <10|11>
+    fleet-firmware-review <targets.json> --silent
     auth-setting-status
     inspect-setting <exact-setting-name>
     selections <exact-setting-name>
@@ -160,6 +161,22 @@ try
         using var output=Console.OpenStandardOutput();
         JsonSerializer.Serialize(output,result,Codec.Json);output.Flush();
         return result.ExitCode;
+    }
+    if(args is ["fleet-firmware-review",var firmwareTargets,"--silent"])
+    {
+        using var input=File.OpenRead(firmwareTargets);
+        if(input.Length is <=0 or >131072)throw new InvalidDataException("Invalid target list size.");
+        var targets=RemoteBatchInventory.Targets(JsonSerializer.Deserialize<string[]>(input)??[]);
+        using var cancellation=new CancellationTokenSource();
+        ConsoleCancelEventHandler handler=(_,e)=>{e.Cancel=true;cancellation.Cancel();};
+        Console.CancelKeyPress+=handler;
+        try
+        {
+            var result=await FleetFirmwareUpdates.ReviewAsync(targets,cancellation:cancellation.Token);
+            Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));
+            return result.ExitCode;
+        }
+        finally{Console.CancelKeyPress-=handler;}
     }
     if(args is ["remote-scan",var remoteTarget,"--silent"])
     {
