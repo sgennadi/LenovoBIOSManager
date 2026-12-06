@@ -519,6 +519,15 @@ Check(!WinPeIsoPolicy.HasDualBootCatalog(new MemoryStream(isoCatalogFixture)),"i
 isoCatalogFixture[isoCatalog+28]^=1;isoCatalogFixture[isoCatalog+104]=255;
 Check(!WinPeIsoPolicy.HasDualBootCatalog(new MemoryStream(isoCatalogFixture)),"out-of-range boot image rejected");
 Check(!WinPeIsoPolicy.HasDualBootCatalog(new MemoryStream(new byte[100])),"truncated ISO rejected");
+Check(WinPeIsoPolicy.ValidBatchPath(@"C:\Program Files (x86)\Windows Kits\10"),"ADK standard path supports spaces and parentheses");
+Check(!WinPeIsoPolicy.ValidBatchPath(@"C:\PE%TEMP%\Image"),"batch expansion rejected");
+Check(!WinPeIsoPolicy.ValidBatchPath(@"C:\PE!VAR!\Image"),"delayed expansion rejected");
+Check(!WinPeIsoPolicy.ValidBatchPath(@"C:\PE&whoami"),"batch metacharacters rejected");
+Check(WinPeIsoPolicy.BootExCommand(@"C:\ADK\MakeWinPEMedia.cmd",@"C:\PE Work",@"C:\PE Work\result.iso")==
+    "call \"C:\\ADK\\MakeWinPEMedia.cmd\" /ISO /F \"C:\\PE Work\" \"C:\\PE Work\\result.iso\" /bootex","official silent ISO bootex command");
+Check(FirmwareRejected(()=>WinPeIsoPolicy.BootExCommand(@"C:\ADK\other.cmd",@"C:\PE",@"C:\PE\result.iso")),"only approved MakeWinPEMedia entry point");
+Check(FirmwareRejected(()=>WinPeIsoPolicy.BootExCommand(@"C:\ADK\MakeWinPEMedia.cmd",@"C:\PE",@"C:\PE\result&.iso")),"unsafe ISO output rejected");
+Check(WinPeIsoPolicy.IsBootExLoader("EFI/BOOT/BOOTX64.EFI")&&!WinPeIsoPolicy.IsBootExLoader("sources/boot.wim"),"only named EFI loaders may change");
 if(OperatingSystem.IsWindows()){
     string dir=Path.Combine(Path.GetTempPath(),"LenovoBIOSManager-tests-"+Guid.NewGuid());
     try{

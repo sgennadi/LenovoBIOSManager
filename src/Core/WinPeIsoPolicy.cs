@@ -12,6 +12,22 @@ public static class WinPeIsoPolicy
         ["-m","-o","-h","-u2","-udfver102","-lLENOVO_WINPE",
          "-bootdata:2#p0,e,betfsboot.com#pEF,e,befisys.bin","Media","LenovoBIOSManager-WinPE.iso"];
 
+    public static bool ValidBatchPath(string path)=>
+        path.Length is >=4 and <=220&&char.IsAsciiLetter(path[0])&&path[1]==':'&&path[2]=='\\'&&
+        path[3..].All(c=>char.IsAsciiLetterOrDigit(c)||c is '\\' or ' ' or '.' or '_' or '-' or '(' or ')');
+
+    public static bool IsBootExLoader(string path)=>new[]{"bootmgr.efi","efi/boot/bootx64.efi",
+        "efi/microsoft/boot/bootmgfw.efi"}.Contains(path,StringComparer.OrdinalIgnoreCase);
+
+    public static string BootExCommand(string script,string work,string iso)
+    {
+        if(!ValidBatchPath(script)||!ValidBatchPath(work)||!ValidBatchPath(iso)||
+            !script.EndsWith(@"\MakeWinPEMedia.cmd",StringComparison.OrdinalIgnoreCase)||
+            !iso.EndsWith(".iso",StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("Trusted ADK script and private ISO paths required.");
+        return $"call \"{script}\" /ISO /F \"{work}\" \"{iso}\" /bootex";
+    }
+
     public static bool ValidMediaPath(string relative)=>
         !string.IsNullOrWhiteSpace(relative)&&relative.Length<=200&&!relative.Contains('\\')&&
         relative.Split('/').All(p=>p.Length is >0 and <=128&&p!="."&&p!=".."&&
