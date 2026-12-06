@@ -186,6 +186,14 @@ A per-WinPE-session marker in the Windows system directory contains no secret an
 
 Reference: https://docs.lenovocdrt.com/ref/bios/sdbm/
 
+## Inject the WinPE CLI into a separate boot.wim (experimental)
+
+    LenovoBIOSManager.Cli.exe winpe-inject C:\Media\sources\boot.wim SOURCE_SHA256 C:\Tools\LenovoBIOSManager.WinPE.exe TOOL_SHA256 C:\TrustedWorkspace --silent
+
+Run already elevated on an AMD64 Windows technician PC. Source and tool must be independently approved; the command verifies both SHA-256 pins and holds read-only handles. It requires an existing trusted local fixed NTFS parent and sufficient space (three source WIM sizes plus a 4 GiB conservative reserve). The tool creates a private workspace, copies the original WIM, automatically selects the explicitly bootable AMD64 WindowsPE index, and uses system DISM to mount only that copy with integrity checking. Existing neutral AMD64 WinPE-WMI and WinPE-NetFX packages must be reported Installed by DISM in English; optional component installation is not implemented. Use matching ADK components and language resources before injection.
+
+Only LenovoBIOSManager.WinPE.exe is copied into the new image directory \LenovoBIOSManager. Existing files are never overwritten. No startnet.cmd, winpeshl.ini, registry, firmware, credential or startup behavior is changed. Run the CLI explicitly from your existing WinPE workflow. The method commits the copy, inspects metadata and reopens read-only to verify the embedded executable hash and required package state. It publishes boot.wim and Injection.json only after successful checks; never modifies the original WIM. A partial workspace is retained on error. Only the private mount path is discarded on failure; global DISM cleanup is not invoked. Inspect DISM.log and Injection.log if mount state is uncertain. Exit code 0 means injected for review, 2 preflight blocked, 3 incomplete. No boot is attempted; the image needs independent provenance, ADK compatibility and boot testing. CI checks pure package parsing and image layout policy; actual WinPE servicing and boot must be tested with a real approved ADK image. Host DISM must support the source image version.
+
 ## WinPE / WIM Boot Manager: offline preparation
 
 Run the GUI's WinPE / WIM section, or use:

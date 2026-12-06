@@ -1,0 +1,175 @@
+using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text.Json;
+using LenovoBiosManager.Core;
+
+namespace LenovoBiosManager.Windows;
+
+public sealed record WinPeInjectionResult(string Status,string Message,string? Directory=null,
+    string? Wim=null,uint? BootIndex=null,string? SourceSha256=null,string? WimSha256=null,
+    string? ToolSha256=null,string? Log=null);
+
+public static class WinPeInjection
+{
+    public static WinPeInjectionResult Prepare(string source,string sourceHash,string tool,string toolHash,string parent)
+    {
+        string? folder=null,mount=null,log=null;
+        bool mountAttempted=false;
+        try
+        {
+            if(!WmiProvider.IsAdministrator())return new("Blocked","Already elevated administrator or SYSTEM required.");
+            if(!Environment.Is64BitProcess||
+                System.Runtime.InteropServices.RuntimeInformation.OSArchitecture!=System.Runtime.InteropServices.Architecture.X64)
+                return new("Blocked","Windows AMD64 technician system required.");
+            if(!WimReadiness.IsSha256(sourceHash)||!WimReadiness.IsSha256(toolHash))
+                return new("Blocked","Independently trusted SHA-256 pins for source WIM and WinPE CLI are required.");
+            source=LocalPath(source);tool=LocalPath(tool);parent=LocalPath(parent);
+            if(!Path.GetExtension(source).Equals(".wim",StringComparison.OrdinalIgnoreCase)||
+                !Path.GetFileName(tool).Equals(WinPeInjectionPolicy.ToolName,StringComparison.OrdinalIgnoreCase))
+                return new("Blocked","Select a WIM and the exact WinPE CLI executable.");
+            CheckInput(source);CheckInput(tool);
+            using var sourceInput=File.OpenRead(source);
+            using var toolInput=File.OpenRead(tool);
+            if(sourceInput.Length is <=0 or >8589934592L||toolInput.Length is <=0 or >67108864L)
+                return new("Blocked","Source WIM or tool exceeds supported size.");
+            if(!Matches(sourceInput,sourceHash)||!Matches(toolInput,toolHash))
+                return new("Blocked","Source or tool SHA-256 mismatch.");
+            var before=WimReader.Inspect(source);
+            string? reason=WinPeInjectionPolicy.BlockReason(before);
+            if(reason is not null)return new("Blocked",reason);
+            var drive=new DriveInfo(Path.GetPathRoot(parent)!);
+            if(drive.DriveType!=DriveType.Fixed||!drive.DriveFormat.Equals("NTFS",StringComparison.OrdinalIgnoreCase))
+                return new("Blocked","Existing fixed local NTFS destination required.");
+            BootPathTrust.RequireTrusted(parent);
+            if(drive.AvailableFreeSpace<sourceInput.Length*3+4L*1024*1024*1024)
+                return new("Blocked","Insufficient workspace (three WIM sizes plus 4 GiB reserve).");
+            folder=Path.Combine(parent,"PE-"+Guid.NewGuid().ToString("N"));
+            mount=Path.Combine(folder,"Mount");
+            string scratch=Path.Combine(folder,"Scratch"),working=Path.Combine(folder,"working.wim");
+            string final=Path.Combine(folder,"boot.wim");
+            log=Path.Combine(folder,"Injection.log");
+            if(folder.Length>180||Directory.Exists(folder)||File.Exists(folder))
+                return new("Blocked","Use a shorter destination path; workspace collision or excessive path length.");
+            Directory.CreateDirectory(folder);
+            BootPathTrust.RequireTrusted(folder);
+            Directory.CreateDirectory(mount);Directory.CreateDirectory(scratch);
+            BootPathTrust.RequireTrusted(mount);BootPathTrust.RequireTrusted(scratch);
+            using(var copy=new FileStream(working,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+            {sourceInput.CopyTo(copy);copy.Flush(true);}
+            if(!Hash(working).Equals(sourceHash,StringComparison.OrdinalIgnoreCase))
+                throw new IOException("Staged WIM differs from the pinned source.");
+            var copyInfo=WimReader.Inspect(working);
+            if(!WinPeInjectionPolicy.SameImageLayout(before,copyInfo))
+                throw new InvalidDataException("Copy WIM layout differs.");
+            string index=before.BootIndex.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            string[] mountArgs=["/Mount-Image","/ImageFile:"+working,"/Index:"+index,"/MountDir:"+mount,"/CheckIntegrity"];
+            mountAttempted=true;
+            Run(log,scratch,mountArgs);
+            string packages=Run(log,scratch,["/Image:"+mount,"/Get-Packages","/Format:Table"]);
+            if(!WinPeInjectionPolicy.HasRequiredPackages(packages))
+                throw new InvalidDataException("Installed neutral AMD64 WinPE-WMI and WinPE-NetFX components are required. Install matching ADK components first.");
+            string app=Path.Combine(mount,WinPeInjectionPolicy.ImageDirectory);
+            if(Directory.Exists(app)||File.Exists(app))
+                throw new IOException("Application directory already exists; no overwrite.");
+            Directory.CreateDirectory(app);
+            string destination=Path.Combine(app,WinPeInjectionPolicy.ToolName);
+            using(var output=new FileStream(destination,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+            {toolInput.CopyTo(output);output.Flush(true);}
+            if(!Hash(destination).Equals(toolHash,StringComparison.OrdinalIgnoreCase))
+                throw new IOException("Injected tool hash mismatch.");
+            Run(log,scratch,["/Unmount-Image","/MountDir:"+mount,"/Commit","/CheckIntegrity"]);
+            mountAttempted=false;
+            var after=WimReader.Inspect(working);
+            if(!WinPeInjectionPolicy.SameImageLayout(before,after))
+                throw new InvalidDataException("Committed image metadata changed unexpectedly.");
+            // Reopen the committed image read-only and verify the embedded bytes.
+            if(Directory.EnumerateFileSystemEntries(mount).Any())
+                throw new IOException("Mount directory not empty after commit.");
+            mountAttempted=true;
+            Run(log,scratch,[..mountArgs,"/ReadOnly"]);
+            if(!Hash(destination).Equals(toolHash,StringComparison.OrdinalIgnoreCase)||
+                !WinPeInjectionPolicy.HasRequiredPackages(Run(log,scratch,["/Image:"+mount,"/Get-Packages","/Format:Table"])))
+                throw new InvalidDataException("Committed payload or component verification failed.");
+            Run(log,scratch,["/Unmount-Image","/MountDir:"+mount,"/Discard"]);
+            mountAttempted=false;
+            if(!Matches(sourceInput,sourceHash)||!Matches(toolInput,toolHash))
+                throw new IOException("Source changed while preparing the image.");
+            string resultHash=Hash(working);
+            File.Move(working,final,false);
+            using(var manifest=new FileStream(Path.Combine(folder,"Injection.json"),FileMode.CreateNew,FileAccess.Write,FileShare.None))
+            {
+                JsonSerializer.Serialize(manifest,new{Schema=1,Status="InjectedForReview",CreatedUtc=DateTimeOffset.UtcNow,
+                    BootIndex=before.BootIndex,SourceSha256=sourceHash.ToUpperInvariant(),WimSha256=resultHash,
+                    ToolSha256=toolHash.ToUpperInvariant(),ImagePath=WinPeInjectionPolicy.ImageDirectory+"/"+WinPeInjectionPolicy.ToolName,
+                    Note="Image edited offline. No startup script changed; no password included or firmware operation attempted."},Codec.Json);
+                manifest.Flush(true);
+            }
+            return new("InjectedForReview","Tool injected and verified in a separate WIM. Source unchanged; actual WinPE runtime and boot not verified.",
+                folder,final,before.BootIndex,sourceHash,resultHash,toolHash,log);
+        }
+        catch(Exception ex)
+        {
+            string cleanup="";
+            if(mountAttempted&&mount is not null&&folder is not null&&log is not null)
+            {
+                try
+                {
+                    // Only our unique mount path. Never global DISM cleanup or
+                    // recursive deletion of an uncertain mounted directory.
+                    Run(log,Path.Combine(folder,"Scratch"),["/Unmount-Image","/MountDir:"+mount,"/Discard"]);
+                    cleanup=" Private mount discard acknowledged.";
+                }
+                catch(Exception){cleanup=" Private mount state uncertain; inspect DISM log and mount directory before manual cleanup.";}
+            }
+            return new(folder is null?"Blocked":"Incomplete",
+                $"{ex.GetType().Name}: {ex.Message}.{cleanup} Partial workspace retained; do not deploy.",folder,Log:log);
+        }
+    }
+
+    private static string LocalPath(string value)
+    {
+        string path=Path.GetFullPath(value);
+        if(path.Length>240||path.Length<4||!char.IsAsciiLetter(path[0])||path[1]!=':'||path[2]!='\\'||
+            path[3..].Contains(':')||path.Any(char.IsControl))
+            throw new ArgumentException("Canonical local drive path required.");
+        return path;
+    }
+    private static void CheckInput(string path)
+    {
+        var file=new FileInfo(path);
+        if(!file.Exists||(file.Attributes&(FileAttributes.ReparsePoint|FileAttributes.Offline))!=0)
+            throw new IOException("Missing or redirected source file.");
+        for(var dir=file.Directory;dir is not null;dir=dir.Parent)
+            if(!dir.Exists||(dir.Attributes&FileAttributes.ReparsePoint)!=0)
+                throw new IOException("Source path contains redirected directory.");
+    }
+    private static string Hash(string path)
+    {using var stream=File.OpenRead(path);return Convert.ToHexString(SHA256.HashData(stream));}
+    private static bool Matches(FileStream stream,string expected)
+    {
+        stream.Position=0;
+        string actual=Convert.ToHexString(SHA256.HashData(stream));
+        stream.Position=0;
+        return actual.Equals(expected,StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string Run(string log,string scratch,string[] arguments)
+    {
+        string dism=Path.Combine(Environment.SystemDirectory,"dism.exe");
+        var start=new ProcessStartInfo(dism){UseShellExecute=false,CreateNoWindow=true,
+            RedirectStandardOutput=true,RedirectStandardError=true,WorkingDirectory=Environment.SystemDirectory};
+        start.ArgumentList.Add("/English");
+        start.ArgumentList.Add("/LogPath:"+Path.Combine(Path.GetDirectoryName(log)!,"DISM.log"));
+        start.ArgumentList.Add("/ScratchDir:"+scratch);
+        foreach(string a in arguments)start.ArgumentList.Add(a);
+        File.AppendAllText(log,"\r\n"+DateTimeOffset.UtcNow.ToString("O")+" DISM "+string.Join(" | ",arguments)+"\r\n");
+        using var process=Process.Start(start)??throw new IOException("DISM did not start.");
+        var stdout=process.StandardOutput.ReadToEndAsync();
+        var stderr=process.StandardError.ReadToEndAsync();
+        process.WaitForExit(); // Never kill a servicing process during a mount/commit.
+        string result=stdout.GetAwaiter().GetResult();
+        File.AppendAllText(log,result+"\r\n"+stderr.GetAwaiter().GetResult()+"\r\nExit: "+process.ExitCode+"\r\n");
+        if(process.ExitCode!=0)throw new IOException("DISM returned "+process.ExitCode+". See logs.");
+        return result;
+    }
+}

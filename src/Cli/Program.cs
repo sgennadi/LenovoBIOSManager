@@ -12,6 +12,7 @@ static int Help()
     iso-prepare <image.iso> <local-parent> [--backup-bcd]
     wim-download <wim-url> <wim-sha256> <sdi-url> <sdi-sha256> <local-parent> [--allow-http] [--backup-bcd]
     wim-inspect <boot.wim>
+    winpe-inject <boot.wim> <source-sha256> <WinPE.exe> <tool-sha256> <local-parent> --silent
     wim-preflight <prepared-folder>
     wim-status
     wim-cleanup-plan <operation-journal-folder>
@@ -86,6 +87,12 @@ try
             return result.Status=="OfflinePrepared"?0:result.Status=="Blocked"?2:result.Status=="Cancelled"?130:3;
         }
         finally{Console.CancelKeyPress-=handler;}
+    }
+    if(args is ["winpe-inject",var sourceWim,var sourcePin,var peTool,var toolPin,var peParent,"--silent"])
+    {
+        var result=WinPeInjection.Prepare(sourceWim,sourcePin,peTool,toolPin,peParent);
+        Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));
+        return result.Status=="InjectedForReview"?0:result.Status=="Blocked"?2:3;
     }
     if(args is ["iso-inspect",var isoPath])
     {

@@ -454,6 +454,20 @@ Check(FirmwareVerification.Evaluate(silentPlan,verifyDigest,verifyIntent with{Sc
 Check(FirmwareVerification.Evaluate(silentPlan,verifyDigest,verifyIntent with{PlanSha256=new string('B',64)},verifyAfter).ExitCode==2,"changed manifest pin");
 Check(FirmwareVerification.Evaluate(silentPlan,verifyDigest,verifyIntent with{Plan=silentPlan with{Files=[silentPlan.Files[0]]}},verifyAfter).ExitCode==2,"changed journal payload");
 Check(FirmwareVerification.Evaluate(silentPlan,verifyDigest,verifyIntent with{Plan=silentPlan with{Files=silentPlan.Files.Reverse().ToArray()}},verifyAfter,1).VendorExitCode==1,"equivalent payload and vendor exit retained");
+string peWmi="Microsoft-Windows-WinPE-WMI-Package~31bf3856ad364e35~amd64~~10.0.26100.1 | Installed | Feature Pack";
+string peNetFx="Microsoft-Windows-WinPE-NetFX-Package~31bf3856ad364e35~amd64~~10.0.26100.1 | Installed | Feature Pack";
+Check(WinPeInjectionPolicy.HasRequiredPackages(peWmi+"\r\n"+peNetFx),"required neutral WinPE components");
+Check(!WinPeInjectionPolicy.HasRequiredPackages(peWmi),"missing NetFX rejected");
+Check(!WinPeInjectionPolicy.HasRequiredPackages(peWmi+"\n"+peNetFx.Replace("Installed","Install Pending")),"pending component rejected");
+Check(!WinPeInjectionPolicy.HasRequiredPackages(peWmi+"\n"+peNetFx.Replace("amd64","arm64")),"wrong component architecture rejected");
+Check(!WinPeInjectionPolicy.HasRequiredPackages(peWmi+"\n"+peNetFx.Replace("~~","~en-US~")),"language satellite not sufficient");
+Check(!WinPeInjectionPolicy.HasRequiredPackages(peWmi+"\n"+peWmi+"\n"+peNetFx),"ambiguous duplicate component rejected");
+var injectionFixture=new WimReport(1,1,1,1,1000,[new(1,"WinPE","9","WindowsPE","")],[]);
+Check(WinPeInjectionPolicy.BlockReason(injectionFixture)==null,"eligible AMD64 boot WIM");
+Check(WinPeInjectionPolicy.BlockReason(injectionFixture with{BootIndex=0})!=null,"nonbootable image rejected");
+Check(WinPeInjectionPolicy.BlockReason(injectionFixture with{Images=[new(1,"Setup","9","Client","")]})!=null,"non-PE image rejected");
+Check(WinPeInjectionPolicy.SameImageLayout(injectionFixture,injectionFixture with{FileSize=2000}),"edited image size may change");
+Check(!WinPeInjectionPolicy.SameImageLayout(injectionFixture,injectionFixture with{Images=[new(1,"Other","9","WindowsPE","")]}),"unexpected image layout rejected");
 if(OperatingSystem.IsWindows()){
     string dir=Path.Combine(Path.GetTempPath(),"LenovoBIOSManager-tests-"+Guid.NewGuid());
     try{
