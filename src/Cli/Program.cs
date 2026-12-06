@@ -12,6 +12,8 @@ static int Help()
     ad-search <auto|DC-FQDN> <computer-prefix> [base-DN] --silent
     remote-scan <computer-FQDN> --silent
     remote-scan-batch <targets.json> [--parallel <1-8>] --silent
+    compliance-profile <batch.json> <profile.json> --silent
+    compliance-snapshot <batch.json> <reference.json> --silent
     export <new-file.json>
     winpe-iso <injection-folder> <wim-sha256> <local-parent> <auto|ADK-root> [--bootex] --silent
     iso-inspect <image.iso>
@@ -106,6 +108,20 @@ try
             return result.ExitCode;
         }
         finally{Console.CancelKeyPress-=handler;}
+    }
+    if(args.Length==4&&args[0] is ("compliance-profile" or "compliance-snapshot")&&args[3]=="--silent")
+    {
+        FleetComplianceReport result;
+        try
+        {
+            var batch=FleetCompliance.LoadBatch(args[1]);
+            result=args[0]=="compliance-profile"?FleetCompliance.Compare(batch,SmartProfiles.Load(args[2])):
+                FleetCompliance.Compare(batch,ProfileComparison.LoadSnapshot(args[2]));
+        }
+        catch(Exception ex){Console.Error.WriteLine("Invalid comparison input: "+ex.Message);return 2;}
+        using var output=Console.OpenStandardOutput();
+        JsonSerializer.Serialize(output,result,Codec.Json);output.Flush();
+        return result.ExitCode;
     }
     if(args is ["remote-scan",var remoteTarget,"--silent"])
     {

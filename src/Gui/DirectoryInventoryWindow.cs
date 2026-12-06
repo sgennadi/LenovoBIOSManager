@@ -19,7 +19,7 @@ internal sealed class DirectoryInventoryWindow:Window
         VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
     private readonly Button search=MakeButton("Search AD"),scan=MakeButton("Read BIOS"),
         copy=MakeButton("Copy JSON"),export=MakeButton("Export JSON..."),close=MakeButton("Close"),
-        discover=MakeButton("Discover domain"),browse=MakeButton("Browse OU..."),batch=MakeButton("Read selected...");
+        discover=MakeButton("Discover domain"),browse=MakeButton("Browse OU..."),batch=MakeButton("Read selected..."),compliance=MakeButton("Compliance...");
     private readonly ProgressBar progress=new(){Height=6};
     private readonly StackPanel fields=new();
     private bool busy;
@@ -42,7 +42,7 @@ internal sealed class DirectoryInventoryWindow:Window
         AddField("Computer name prefix",prefix);
         AddField("Search base DN (optional; default domain)",baseDn);
         var searchRow=new WrapPanel();
-        searchRow.Children.Add(discover);searchRow.Children.Add(browse);searchRow.Children.Add(search);
+        searchRow.Children.Add(discover);searchRow.Children.Add(browse);searchRow.Children.Add(search);searchRow.Children.Add(compliance);
         fields.Children.Add(searchRow);
         var scroll=new ScrollViewer{Content=fields,MaxHeight=200,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
         Grid.SetRow(scroll,1);root.Children.Add(scroll);
@@ -77,6 +77,7 @@ internal sealed class DirectoryInventoryWindow:Window
         batch.Click+=(_,_)=>OpenBatch();
         copy.Click+=(_,_)=>{try{if(report.Text.Length>0)Clipboard.SetText(report.Text);}catch(Exception ex){status.Text=ex.Message;}};
         export.Click+=(_,_)=>Export();
+        compliance.Click+=(_,_)=>{if(!busy)new FleetComplianceWindow(){Owner=this}.ShowDialog();};
         close.Click+=(_,_)=>Close();
         Closing+=(_,e)=>{if(busy){e.Cancel=true;status.Text="A network query is still running."; }};
         status.Text="Discover the current domain, browse an OU, or enter a target FQDN. No automatic host scans.";
@@ -103,6 +104,7 @@ internal sealed class DirectoryInventoryWindow:Window
         search.IsEnabled=!busy&&validController&&DirectoryInventoryPolicy.ValidPrefix(prefix.Text.Trim());
         scan.IsEnabled=!busy&&DirectoryInventoryPolicy.ValidFqdn(host.Text.Trim());
         batch.IsEnabled=!busy&&SelectedTargets().Length>0;
+        compliance.IsEnabled=!busy;
         copy.IsEnabled=export.IsEnabled=!busy&&report.Text.Length>0;
         close.IsEnabled=!busy;progress.IsIndeterminate=busy;
     }

@@ -384,6 +384,15 @@ Select multiple eligible computers in the AD results with Ctrl/Shift and choose 
 
 The UTF-8 JSON input is an array of explicit FQDN strings, for example ["pc01.example.invalid","pc02.example.invalid"]. No subnet, wildcard expansion, ping sweep, implicit enumeration or credential fallback. At most 200 targets, deduplicated case-insensitively; max 8 concurrent queries per process. Output is JSON on stdout. Exit 0 all targets evaluated (including non-Lenovo), 2 invalid input, 3 incomplete, 130 queued targets cancelled. Ctrl+C or Cancel queue stops claiming new targets; active synchronous WMI calls finish or return errors under existing best-effort timeouts. There is no guaranteed total time limit and no forced termination. Cancelled targets are retained as NotStarted. Each host's raw settings are bounded to 262,144 characters. No BIOS change, remote process launch, reboot, firewall change, retry or automatic scan of the entire directory. Parallelism and cancellation are simulated in CI; real domain/DCOM access and GUI behavior need validation. Start small before using larger batches.
 
+### BIOS Compliance Manager (offline)
+
+Open Compliance from the Remote / AD window to load an exported Mass Inventory JSON, or open it directly from a completed Mass BIOS Inventory session. Choose Smart Profile for comparison of selected exact settings or Full snapshot for comparison of the entire captured setting list, including extra names. Select an independently reviewed reference. The report groups targets by model and BIOS revision, shows compliant/non-compliant/review/not-applicable counts, and provides per-device observed differences. Filter by status, inspect differences, and export JSON to a new file.
+
+    LenovoBIOSManager.Cli.exe compliance-profile C:\Admin\batch.json C:\Admin\profile.json --silent
+    LenovoBIOSManager.Cli.exe compliance-snapshot C:\Admin\batch.json C:\Admin\reference.json --silent
+
+Only complete, valid Lenovo observations with the same model and BIOS revision are comparable. Values and setting names are case-sensitive; missing or ambiguous names require review, not inferred aliases or write eligibility. A non-Lenovo observation is not applicable, never proof of compliance. Protected BIOS can still match observed values. The report retains unavailable and cancelled devices. Exit 0 means all comparable devices match and no unresolved targets remain, 2 invalid input, 3 review required or no comparable devices, 4 confirmed deviations without unresolved targets. The first 256 detailed differences per device are included; counts retain all detected differences. Offline batch input is capped at 128 MiB and 200 targets. Historical observations are not evidence of current BIOS state, and JSON files are not authenticated attestations. No WMI selection queries, network connections, remote commands, profile application or firmware changes. CI validates simulated comparison cases; real UI and domain inventories require validation.
+
 ## Roadmap
 
 - Validate actual ThinkCentre M700/M900 and current M-series generations; add model-specific capability adapter using observed firmware results. No guessed aliases.

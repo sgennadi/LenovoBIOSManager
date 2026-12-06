@@ -605,6 +605,44 @@ using(var remotePreCancel=new CancellationTokenSource())
         cancellationToken:remotePreCancel.Token);
     Check(remotePreCancelled.NotStartedCount==3&&remotePreCancelled.ExitCode==130,"pre-cancelled batch invokes no provider");
 }
+var fleetStart=DateTimeOffset.UtcNow;
+RemoteInventoryReport FleetRow(int number,Inventory? inventory,string status="Complete")=>
+    new(status,"fixture",$"fleet{number}.example.invalid",inventory);
+RemoteBatchReport FleetBatch(params RemoteInventoryReport[] rows)=>
+    new("Complete","fixture",fleetStart,fleetStart.AddMinutes(1),4,rows);
+var fleetProfile=SmartProfiles.Capture(valid,"Reference",[valid.Settings[0].Name]);
+var fleetMatched=FleetCompliance.Compare(FleetBatch(FleetRow(1,valid)),fleetProfile);
+Check(fleetMatched.ExitCode==0&&fleetMatched.Compliant==1&&fleetMatched.Results[0].Matched==1,"fleet exact profile match");
+var fleetChanged=FleetCompliance.Compare(FleetBatch(FleetRow(1,changed)),fleetProfile);
+Check(fleetChanged.ExitCode==4&&fleetChanged.NonCompliant==1&&fleetChanged.Results[0].Changed==1,"fleet profile value deviation");
+var fleetMixed=FleetCompliance.Compare(FleetBatch(
+    FleetRow(1,valid),FleetRow(2,changed),FleetRow(3,valid with{BiosVersion="OTHER"}),
+    FleetRow(4,valid with{Model="Other Model"}),FleetRow(5,null,"Unavailable"),
+    FleetRow(6,valid with{Manufacturer="Other"},"NotLenovo")),fleetProfile);
+Check(fleetMixed.Status=="ReviewRequired"&&fleetMixed.Compliant==1&&fleetMixed.NonCompliant==1&&
+    fleetMixed.Review==3&&fleetMixed.NotApplicable==1&&fleetMixed.ExitCode==3,"fleet aggregate retains incomplete and not applicable targets");
+Check(fleetMixed.Groups.Sum(g=>g.Total)==6&&fleetMixed.Groups.Length==4,"fleet grouping by model and BIOS");
+Check(fleetMixed.Results[2].Status=="ReviewBios"&&fleetMixed.Results[3].Status=="ReviewModel","firmware and model mismatches separate");
+Check(FleetCompliance.Compare(FleetBatch(FleetRow(1,valid with{Warnings=["partial"]})),fleetProfile)
+    .Results.Single().Status=="NotEvaluated","warnings cannot pass compliance");
+Check(FleetCompliance.Compare(FleetBatch(FleetRow(1,null,"NotStarted")),fleetProfile).ExitCode==3,"cancelled target not compliant");
+Check(FleetCompliance.Compare(FleetBatch(FleetRow(1,valid with{Manufacturer="Other"},"NotLenovo")),fleetProfile)
+    .Status=="NoComparableDevices","all non-Lenovo is not compliance success");
+var fleetMissing=valid with{Settings=[new("Different","Enable","Different,Enable")]};
+Check(FleetCompliance.Compare(FleetBatch(FleetRow(1,fleetMissing)),fleetProfile).Results[0].Missing==1,"missing exact name requires review");
+var fleetDuplicate=valid with{Settings=[valid.Settings[0],new("wakeonlan","Enable","wakeonlan,Enable")]};
+Check(FleetCompliance.Compare(FleetBatch(FleetRow(1,fleetDuplicate)),fleetProfile).Results[0].Ambiguous==1,"case collision not silently normalized");
+var fleetExtra=valid with{Settings=[..valid.Settings,new("Extra","Enable","Extra,Enable")]};
+Check(FleetCompliance.Compare(FleetBatch(FleetRow(1,fleetExtra)),fleetProfile).ExitCode==0,"profile compares selected values only");
+Check(FleetCompliance.Compare(FleetBatch(FleetRow(1,fleetExtra)),valid).Results[0].Extra==1,"snapshot reports extra settings");
+Check(FleetCompliance.Compare(FleetBatch(FleetRow(1,valid with{PasswordState=2})),fleetProfile).ExitCode==0,"password protection does not imply noncompliance");
+Check(FirmwareRejected(()=>FleetCompliance.Compare(FleetBatch(FleetRow(1,valid),FleetRow(1,changed)),fleetProfile)),"duplicate fleet target rejected");
+Check(FirmwareRejected(()=>FleetCompliance.Compare(FleetBatch(FleetRow(1,valid)),fleetDuplicate)),"ambiguous full reference rejected");
+Check(FirmwareRejected(()=>FleetCompliance.Compare(FleetBatch(FleetRow(1,valid)),fleetProfile with{SourceBios="Unknown"})),"unknown reference firmware rejected");
+var fleetLarge=valid with{Settings=Enumerable.Range(0,300).Select(i=>new Setting("Setting"+i,"Enable","Setting"+i+",Enable")).ToArray()};
+var fleetLargeChanged=fleetLarge with{Settings=fleetLarge.Settings.Select(s=>s with{Value="Disable",Raw=s.Name+",Disable"}).ToArray()};
+var fleetLimited=FleetCompliance.Compare(FleetBatch(FleetRow(1,fleetLargeChanged)),fleetLarge).Results.Single();
+Check(fleetLimited.Changed==300&&fleetLimited.Differences.Length==256&&fleetLimited.DifferencesTruncated,"bounded detailed differences retain exact counts");
 if(OperatingSystem.IsWindows()){
     string dir=Path.Combine(Path.GetTempPath(),"LenovoBIOSManager-tests-"+Guid.NewGuid());
     try{

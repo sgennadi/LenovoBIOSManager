@@ -30,7 +30,7 @@ internal sealed class RemoteBatchWindow:Window
     private readonly TextBox detail=new(){IsReadOnly=true,TextWrapping=TextWrapping.Wrap,
         VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
     private readonly Button start=ButtonFor("Start inventory"),cancel=ButtonFor("Cancel queue"),
-        export=ButtonFor("Export JSON..."),close=ButtonFor("Close");
+        export=ButtonFor("Export JSON..."),compliance=ButtonFor("Compliance..."),close=ButtonFor("Close");
     private CancellationTokenSource? operation;
     private RemoteBatchReport? result;
 
@@ -62,12 +62,15 @@ internal sealed class RemoteBatchWindow:Window
         Grid.SetRow(activity,2);root.Children.Add(activity);
         Grid.SetRow(detail,3);root.Children.Add(detail);
         var footer=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,8,0,0)};
-        footer.Children.Add(export);footer.Children.Add(close);Grid.SetRow(footer,4);root.Children.Add(footer);
+        footer.Children.Add(compliance);footer.Children.Add(export);footer.Children.Add(close);Grid.SetRow(footer,4);root.Children.Add(footer);
         Content=root;progress.Maximum=targets.Length;
         grid.SelectionChanged+=(_,_)=>ShowDetail();
         start.Click+=async(_,_)=>await RunAsync();
         cancel.Click+=(_,_)=>{operation?.Cancel();cancel.IsEnabled=false;status.Text="Cancelling queued work; waiting for active WMI queries...";};
         export.Click+=(_,_)=>Export();
+        compliance.Click+=(_,_)=>{
+            if(operation is null&&result is not null)new FleetComplianceWindow(result){Owner=this}.ShowDialog();
+        };
         close.Click+=(_,_)=>Close();
         Closing+=(_,e)=>{if(operation is not null){e.Cancel=true;status.Text="Cancel queue and allow active queries to return before closing.";}};
         status.Text="Ready. Review the explicit target list before starting.";
@@ -89,7 +92,7 @@ internal sealed class RemoteBatchWindow:Window
         start.IsEnabled=idle&&result is null;
         parallelism.IsEnabled=idle&&result is null;
         cancel.IsEnabled=!idle&&operation?.IsCancellationRequested==false;
-        export.IsEnabled=idle&&result is not null;
+        export.IsEnabled=compliance.IsEnabled=idle&&result is not null;
         close.IsEnabled=idle;
     }
 
