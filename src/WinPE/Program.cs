@@ -8,7 +8,7 @@ using Microsoft.Win32;
 
 namespace LenovoBiosManager.WinPE
 {
-    internal static class Program
+    internal static partial class Program
     {
         private static int Main(string[] args)
         {
@@ -16,10 +16,16 @@ namespace LenovoBiosManager.WinPE
             {
                 Console.WriteLine("LenovoBIOSManager.WinPE.exe scan --silent");
                 Console.WriteLine("LenovoBIOSManager.WinPE.exe sdbm-status --silent");
-                Console.WriteLine("Read-only pilot; no firmware writes or password prompts.");
+                Console.WriteLine("LenovoBIOSManager.WinPE.exe svp-plan <exact-model> <exact-bios> --silent");
+                Console.WriteLine("LenovoBIOSManager.WinPE.exe svp-initialize <exact-model> <exact-bios> --stdin --silent");
+                Console.WriteLine("Initial SVP pilot: verified SDBM only; no interactive password prompts.");
                 return 0;
             }
             if(args.Length==1&&args[0]=="--self-test")return SelfTest();
+            if(args.Length==4&&args[0]=="svp-plan"&&args[3]=="--silent")
+                return InitialSvp(args[1],args[2],false);
+            if(args.Length==5&&args[0]=="svp-initialize"&&args[3]=="--stdin"&&args[4]=="--silent")
+                return InitialSvp(args[1],args[2],true);
             if(args.Length!=2||args[1]!="--silent"||
                 (args[0]!="scan"&&args[0]!="sdbm-status"))
             {
@@ -181,6 +187,29 @@ namespace LenovoBiosManager.WinPE
             check(Status(true,true,"12AB","BIOS","Active","0",1)=="IncompleteInventory");
             check(Status(true,true,"","BIOS","Active","0",0)=="IncompleteInventory");
             check(Quote("a\"\\\n")=="\"a\\\"\\\\\\u000a\"");
+            check(ValidInitialSecret("Test9"));
+            check(ValidInitialSecret("TestOnly1234"));
+            check(!ValidInitialSecret("abcd"));
+            check(!ValidInitialSecret("Test;123"));
+            check(!ValidInitialSecret("Test,123"));
+            check(!ValidInitialSecret("Test123456789"));
+            check(ReadInitialSecret(new System.IO.StringReader("Test9\r\n"))=="Test9");
+            check(ReadInitialSecret(new System.IO.StringReader("Test9\nOther"))==null);
+            check(ReadInitialSecret(new System.IO.StringReader("Test9"))=="Test9");
+            check(ReadInitialSecret(new System.IO.StringReader("Test9\n\n"))==null);
+            check(ReadInitialSecret(new System.IO.StringReader(new string('A',13)))==null);
+            var calls=new List<string>();
+            var result=InitialSvpSequence("TestOnly9",s=>{calls.Add(s);return true;},s=>{calls.Add(s);return true;});
+            check(result=="SavedPendingReboot"&&calls.SequenceEqual(new[]{"pap,TestOnly9,TestOnly9,ascii,us","TestOnly9,ascii,us"}));
+            calls.Clear();
+            result=InitialSvpSequence("TestOnly9",s=>{calls.Add(s);return false;},s=>{calls.Add(s);return true;});
+            check(result=="SetNotAcknowledged"&&calls.Count==1);
+            result=InitialSvpSequence("TestOnly9",s=>true,s=>false);
+            check(result=="SaveNotAcknowledged");
+            result=InitialSvpSequence("TestOnly9",s=>{throw new Exception("TestOnly9");},s=>true);
+            check(result=="UnknownWriteState");
+            result=InitialSvpSequence("invalid,secret",s=>{throw new Exception();},s=>{throw new Exception();});
+            check(result=="Blocked");
             Console.WriteLine(passed+" WinPE simulated policy tests passed (no WMI or firmware access).");
             return 0;
         }
