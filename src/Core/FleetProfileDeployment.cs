@@ -3,6 +3,7 @@ using System.Text.Json;
 
 namespace LenovoBiosManager.Core;
 
+public sealed record FleetManifestExport(string Path,string Sha256,int ReadyCount,int AlreadyMatchedCount,int BlockedCount);
 public sealed record FleetProfileTarget(string Target,string Status,string Message,string? DeviceHash=null,
     SmartProfilePlan? Plan=null);
 public sealed record FleetProfileManifest(int Schema,DateTimeOffset CreatedUtc,SmartProfile Profile,FleetProfileTarget[] Targets)
@@ -97,6 +98,20 @@ public static class FleetProfileDeployment
                 r.Plan.AllMatched!=(r.Status=="AlreadyMatched"))||
             eligible.Select(r=>r.DeviceHash).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=eligible.Length)
             throw new InvalidDataException("Invalid eligible target plan or duplicate device fingerprint.");
+    }
+
+    // One export implementation for both UI and CLI. Serialize once and
+    // hash exactly the bytes written; an existing file is never replaced.
+    public static FleetManifestExport Export(string path,FleetProfileManifest manifest)
+    {
+        Validate(manifest);
+        byte[] bytes=JsonSerializer.SerializeToUtf8Bytes(manifest,Codec.Json);
+        if(bytes.Length is <=0 or >33554432)throw new InvalidDataException("Fleet manifest exceeds size limit.");
+        string full=Path.GetFullPath(path);
+        using(var output=new FileStream(full,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+        {output.Write(bytes);output.Flush(true);}
+        return new(full,Convert.ToHexString(SHA256.HashData(bytes)),manifest.ReadyCount,
+            manifest.AlreadyMatchedCount,manifest.BlockedCount);
     }
 
     public static FleetProfileManifest LoadApproved(Stream input,string hash)

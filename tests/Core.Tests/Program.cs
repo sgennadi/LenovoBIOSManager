@@ -662,8 +662,8 @@ Check(FirmwareRejected(()=>FleetProfileDeployment.Select(deployManifest,"other.e
 Check(FirmwareRejected(()=>FleetProfileDeployment.Select(deployManifest,deployTarget,deployHash,DateTimeOffset.UtcNow.AddHours(25))),"expired deployment manifest rejected");
 using(var deployStream=new MemoryStream(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(deployManifest,Codec.Json)))
 {
-    string digest=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(deployStream.ToArray()));
-    Check(FleetProfileDeployment.LoadApproved(deployStream,digest).ReadyCount==1,"pinned manifest round trip");
+    string deployDigest=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(deployStream.ToArray()));
+    Check(FleetProfileDeployment.LoadApproved(deployStream,deployDigest).ReadyCount==1,"pinned manifest round trip");
     Check(FirmwareRejected(()=>FleetProfileDeployment.LoadApproved(deployStream,new string('F',64))),"modified manifest pin rejected");
 }
 var deployDuplicates=await FleetProfileDeployment.PlanAsync(deployProfile,["fleet1.example.invalid","fleet2.example.invalid"],
@@ -676,6 +676,23 @@ using(var deployCancelled=new CancellationTokenSource())
         cancellation:deployCancelled.Token);
     Check(skipped.Targets.Single().Status=="NotStarted","cancelled plan invokes no remote read");
 }
+string deployExportDir=Path.Combine(Path.GetTempPath(),"LBM-Export-"+Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(deployExportDir);
+try
+{
+    string deployExportPath=Path.Combine(deployExportDir,"manifest.json");
+    var deployExport=FleetProfileDeployment.Export(deployExportPath,deployManifest);
+    Check(deployExport.ReadyCount==1&&deployExport.BlockedCount==0,"fleet export counts");
+    using(var deployFile=File.OpenRead(deployExportPath))
+        Check(FleetProfileDeployment.LoadApproved(deployFile,deployExport.Sha256).ReadyCount==1,"fleet export exact bytes match reported hash");
+    bool deployOverwriteBlocked=false;
+    try{FleetProfileDeployment.Export(deployExportPath,deployManifest);}
+    catch(IOException){deployOverwriteBlocked=true;}
+    Check(deployOverwriteBlocked,"fleet export never overwrites");
+    using(var deployFile=File.OpenRead(deployExportPath))
+        Check(FleetProfileDeployment.LoadApproved(deployFile,deployExport.Sha256).ReadyCount==1,"existing export preserved");
+}
+finally{Directory.Delete(deployExportDir,true);}
 if(OperatingSystem.IsWindows()){
     string dir=Path.Combine(Path.GetTempPath(),"LenovoBIOSManager-tests-"+Guid.NewGuid());
     try{

@@ -127,12 +127,9 @@ try
         {
             var manifest=await FleetProfileDeployment.PlanAsync(profile,targets,RemoteBiosInventory.PlanProfile,
                 cancellation:cancellation.Token);
-            using(var output=new FileStream(fleetOutput,FileMode.CreateNew,FileAccess.Write,FileShare.None))
-            {JsonSerializer.Serialize(output,manifest,Codec.Json);output.Flush(true);}
-            using var input=File.OpenRead(fleetOutput);
-            Console.WriteLine(JsonSerializer.Serialize(new{Status="PreparedForReview",Path=Path.GetFullPath(fleetOutput),
-                Sha256=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(input)),
-                manifest.ReadyCount,manifest.AlreadyMatchedCount,manifest.BlockedCount},Codec.Json));
+            var exported=FleetProfileDeployment.Export(fleetOutput,manifest);
+            Console.WriteLine(JsonSerializer.Serialize(new{Status="PreparedForReview",exported.Path,
+                exported.Sha256,exported.ReadyCount,exported.AlreadyMatchedCount,exported.BlockedCount},Codec.Json));
             return manifest.Targets.Any(t=>t.Status=="NotStarted")?130:manifest.ExitCode;
         }
         finally{Console.CancelKeyPress-=handler;}

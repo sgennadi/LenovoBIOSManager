@@ -19,7 +19,7 @@ internal sealed class DirectoryInventoryWindow:Window
         VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
     private readonly Button search=MakeButton("Search AD"),scan=MakeButton("Read BIOS"),
         copy=MakeButton("Copy JSON"),export=MakeButton("Export JSON..."),close=MakeButton("Close"),
-        discover=MakeButton("Discover domain"),browse=MakeButton("Browse OU..."),batch=MakeButton("Read selected..."),compliance=MakeButton("Compliance...");
+        discover=MakeButton("Discover domain"),browse=MakeButton("Browse OU..."),batch=MakeButton("Read selected..."),compliance=MakeButton("Compliance..."),deployment=MakeButton("Plan deployment...");
     private readonly ProgressBar progress=new(){Height=6};
     private readonly StackPanel fields=new();
     private bool busy;
@@ -42,7 +42,7 @@ internal sealed class DirectoryInventoryWindow:Window
         AddField("Computer name prefix",prefix);
         AddField("Search base DN (optional; default domain)",baseDn);
         var searchRow=new WrapPanel();
-        searchRow.Children.Add(discover);searchRow.Children.Add(browse);searchRow.Children.Add(search);searchRow.Children.Add(compliance);
+        searchRow.Children.Add(discover);searchRow.Children.Add(browse);searchRow.Children.Add(search);searchRow.Children.Add(compliance);searchRow.Children.Add(deployment);
         fields.Children.Add(searchRow);
         var scroll=new ScrollViewer{Content=fields,MaxHeight=200,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
         Grid.SetRow(scroll,1);root.Children.Add(scroll);
@@ -75,6 +75,11 @@ internal sealed class DirectoryInventoryWindow:Window
         search.Click+=async(_,_)=>await SearchAsync();
         scan.Click+=async(_,_)=>await ScanAsync();
         batch.Click+=(_,_)=>OpenBatch();
+        deployment.Click+=(_,_)=>{
+            if(busy)return;
+            var targets=SelectedTargets();
+            if(targets.Length>0)new FleetDeploymentWindow(targets){Owner=this}.ShowDialog();
+        };
         copy.Click+=(_,_)=>{try{if(report.Text.Length>0)Clipboard.SetText(report.Text);}catch(Exception ex){status.Text=ex.Message;}};
         export.Click+=(_,_)=>Export();
         compliance.Click+=(_,_)=>{if(!busy)new FleetComplianceWindow(){Owner=this}.ShowDialog();};
@@ -103,7 +108,7 @@ internal sealed class DirectoryInventoryWindow:Window
         discover.IsEnabled=browse.IsEnabled=!busy&&validController;
         search.IsEnabled=!busy&&validController&&DirectoryInventoryPolicy.ValidPrefix(prefix.Text.Trim());
         scan.IsEnabled=!busy&&DirectoryInventoryPolicy.ValidFqdn(host.Text.Trim());
-        batch.IsEnabled=!busy&&SelectedTargets().Length>0;
+        batch.IsEnabled=deployment.IsEnabled=!busy&&SelectedTargets().Length>0;
         compliance.IsEnabled=!busy;
         copy.IsEnabled=export.IsEnabled=!busy&&report.Text.Length>0;
         close.IsEnabled=!busy;progress.IsIndeterminate=busy;
