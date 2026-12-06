@@ -8,5 +8,9 @@ dotnet publish src\Gui\Gui.csproj -c Release -r win-x64 --self-contained true -p
 dotnet publish src\Cli\Cli.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false -o out\CLI || exit /b 1
 if not exist out\GUI\LenovoBIOSManager.exe exit /b 1
 if not exist out\CLI\LenovoBIOSManager.Cli.exe exit /b 1
-echo Build complete: out\GUI and out\CLI
+dotnet build src\WinPE\WinPE.csproj -c Release -o out\CLI\WinPE || exit /b 1
+if not exist out\CLI\WinPE\LenovoBIOSManager.WinPE.exe exit /b 1
+out\CLI\WinPE\LenovoBIOSManager.WinPE.exe --help || exit /b 1
+out\CLI\WinPE\LenovoBIOSManager.WinPE.exe --self-test || exit /b 1
+echo Build complete: out\GUI, out\CLI and out\CLI\WinPE
 exit /b 0

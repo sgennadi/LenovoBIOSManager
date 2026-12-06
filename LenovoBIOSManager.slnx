@@ -4,6 +4,7 @@
     <Project Path="src/Windows/Windows.csproj" />
     <Project Path="src/Gui/Gui.csproj" />
     <Project Path="src/Cli/Cli.csproj" />
+    <Project Path="src/WinPE/WinPE.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Core.Tests/Core.Tests.csproj" />

@@ -162,6 +162,19 @@ A JSON diagnostic snapshot is written before mutation. It is not a raw firmware 
 
 References: https://uefi.org/specs/UEFI/2.11/03_Boot_Manager.html and https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-getfirmwareenvironmentvariableexw
 
+## WinPE provisioning diagnostics (separate CLI)
+
+The build includes out\CLI\WinPE\LenovoBIOSManager.WinPE.exe, an experimental AMD64 console tool targeting the .NET Framework 4.5 API surface. It is separate from the desktop .NET 10 executable. Install the matching ADK optional components WinPE-WMI and then WinPE-NetFX, including matching language resources where required. Copy the WinPE output directory into the image and run after wpeinit. No PowerShell or WPF is required by this diagnostic executable.
+
+    LenovoBIOSManager.WinPE.exe scan --silent
+    LenovoBIOSManager.WinPE.exe sdbm-status --silent
+
+Both commands use only local registry/CIM/WMI observations and emit JSON on standard output without prompts, shell commands, network access or firmware writes. scan returns 0 for a complete basic Lenovo WinPE inventory, otherwise 2. sdbm-status returns 0 only when the WinPE indicator, Lenovo identity, zero password state and exact CurrentSetting=Enable are observed with no diagnostic warnings; otherwise 2. A present API class does not establish write support. The SDBM status class was introduced on 2023 models; missing class is reported as NotExposed, not proof that the model lacks SDBM. On supported models Lenovo documents activating System Deployment Boot Mode via F12 followed by Delete and booting external media. Ordinary PXE/WinPE boot does not activate it. No initial SVP setup, password change, TPM action, security setting change or automatic reboot is implemented in this module. CI runs --help and simulated --self-test on full Windows; actual ADK WinPE runtime compatibility and WMI availability require testing in a booted image.
+
+References:
+- https://docs.lenovocdrt.com/ref/bios/sdbm/
+- https://learn.microsoft.com/windows-hardware/manufacture/desktop/winpe-add-packages--optional-components-reference
+
 ## WinPE / WIM Boot Manager: offline preparation
 
 Run the GUI's WinPE / WIM section, or use:
@@ -285,7 +298,7 @@ Before writing, the tool rescans and creates a JSON snapshot in %LOCALAPPDATA%\L
 - Validate actual ThinkCentre M700/M900 and current M-series generations; add model-specific capability adapter using observed firmware results. No guessed aliases.
 - Profile comparison/import and batch dry-run; modern/legacy authentication with protected secrets and explicit authorization.
 - Separate UEFI BootNext and WIM/ISO boot staging with BCD backup, Secure Boot/BitLocker checks and cancellation.
-- WinPE-compatible CLI and System Deployment Boot Mode, when available. Ordinary WinPE does not activate this firmware mode.
+- Validate the separate WinPE CLI on real ADK images and Lenovo hardware; then add controlled provisioning when available. Ordinary WinPE does not activate SDBM.
 - Official signed Lenovo BIOS update packages, remote AD/FOG workflows, localization EN/RU/HE and signed portable distribution.
 
 ## References
