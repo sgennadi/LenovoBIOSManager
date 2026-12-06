@@ -11,10 +11,13 @@ public sealed record WinPeInjectionResult(string Status,string Message,string? D
 
 public static class WinPeInjection
 {
-    public static WinPeInjectionResult Prepare(string source,string sourceHash,string tool,string toolHash,string parent)
+    public static WinPeInjectionResult Prepare(string source,string sourceHash,string tool,string toolHash,string parent,string? adkRoot=null)
     {
         string? folder=null,mount=null,log=null;
         bool mountAttempted=false;
+        string dism=Path.Combine(Environment.SystemDirectory,"dism.exe");
+        string? ocRoot=null;
+        var added=new List<string>();
         try
         {
             if(!WmiProvider.IsAdministrator())return new("Blocked","Already elevated administrator or SYSTEM required.");
@@ -41,6 +44,17 @@ public static class WinPeInjection
             if(drive.DriveType!=DriveType.Fixed||!drive.DriveFormat.Equals("NTFS",StringComparison.OrdinalIgnoreCase))
                 return new("Blocked","Existing fixed local NTFS destination required.");
             BootPathTrust.RequireTrusted(parent);
+            if(adkRoot is not null)
+            {
+                string root=LocalPath(adkRoot.Equals("auto",StringComparison.OrdinalIgnoreCase)?
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+                        @"Windows Kits\10\Assessment and Deployment Kit"):adkRoot);
+                string dismDir=Path.Combine(root,@"Deployment Tools\amd64\DISM");
+                ocRoot=Path.Combine(root,@"Windows Preinstallation Environment\amd64\WinPE_OCs");
+                BootPathTrust.RequireTrusted(dismDir,"dism.exe");
+                BootPathTrust.RequireTrusted(ocRoot);
+                dism=Path.Combine(dismDir,"dism.exe");
+            }
             if(drive.AvailableFreeSpace<sourceInput.Length*3+4L*1024*1024*1024)
                 return new("Blocked","Insufficient workspace (three WIM sizes plus 4 GiB reserve).");
             folder=Path.Combine(parent,"PE-"+Guid.NewGuid().ToString("N"));
@@ -64,10 +78,41 @@ public static class WinPeInjection
             string index=before.BootIndex.ToString(System.Globalization.CultureInfo.InvariantCulture);
             string[] mountArgs=["/Mount-Image","/ImageFile:"+working,"/Index:"+index,"/MountDir:"+mount,"/CheckIntegrity"];
             mountAttempted=true;
-            Run(log,scratch,mountArgs);
-            string packages=Run(log,scratch,["/Image:"+mount,"/Get-Packages","/Format:Table"]);
+            Run(dism,log,scratch,mountArgs);
+            string packages=Run(dism,log,scratch,["/Image:"+mount,"/Get-Packages","/Format:Table"]);
+            if(ocRoot is not null)
+            {
+                string Dism(params string[] args)=>Run(dism,log,scratch,["/Image:"+mount,..args]);
+                var intl=WinPeAdkPolicy.International(Dism("/Get-Intl"));
+                var installed=WinPeAdkPolicy.Packages(packages);
+                var missing=WinPeAdkPolicy.Missing(intl,installed);
+                var neutral=installed.Where(p=>p.Language=="").ToDictionary(p=>p.Component,p=>p.Version);
+                // All required source files must exist before the first add.
+                foreach(var cab in missing)
+                {
+                    string file=Path.Combine(ocRoot,cab.RelativePath.Replace('/','\\'));
+                    BootPathTrust.RequireTrusted(Path.GetDirectoryName(file)!,Path.GetFileName(file));
+                    CheckInput(file);
+                }
+                foreach(var cab in missing)
+                {
+                    string file=Path.Combine(ocRoot,cab.RelativePath.Replace('/','\\'));
+                    using var cabLock=File.OpenRead(file);
+                    var version=WinPeAdkPolicy.ValidateCab(Dism("/Get-PackageInfo","/PackagePath:"+file),
+                        cab,intl.ImageVersion,neutral.GetValueOrDefault(cab.Component));
+                    Dism("/Add-Package","/PackagePath:"+file);
+                    if(cab.Language=="")neutral[cab.Component]=version;
+                    added.Add(cab.RelativePath);
+                    var state=WinPeAdkPolicy.Packages(Dism("/Get-Packages","/Format:Table"));
+                    if(!state.Any(p=>p.Component==cab.Component&&p.Language==cab.Language&&p.Version==version))
+                        throw new InvalidDataException("DISM did not report the expected installed package.");
+                }
+                packages=Dism("/Get-Packages","/Format:Table");
+                if(WinPeAdkPolicy.Missing(intl,WinPeAdkPolicy.Packages(packages)).Length!=0)
+                    throw new InvalidDataException("Component or language verification incomplete.");
+            }
             if(!WinPeInjectionPolicy.HasRequiredPackages(packages))
-                throw new InvalidDataException("Installed neutral AMD64 WinPE-WMI and WinPE-NetFX components are required. Install matching ADK components first.");
+                throw new InvalidDataException("Installed neutral AMD64 WinPE-WMI and WinPE-NetFX components are required. Use the ADK injection mode if missing.");
             string app=Path.Combine(mount,WinPeInjectionPolicy.ImageDirectory);
             if(Directory.Exists(app)||File.Exists(app))
                 throw new IOException("Application directory already exists; no overwrite.");
@@ -77,7 +122,7 @@ public static class WinPeInjection
             {toolInput.CopyTo(output);output.Flush(true);}
             if(!Hash(destination).Equals(toolHash,StringComparison.OrdinalIgnoreCase))
                 throw new IOException("Injected tool hash mismatch.");
-            Run(log,scratch,["/Unmount-Image","/MountDir:"+mount,"/Commit","/CheckIntegrity"]);
+            Run(dism,log,scratch,["/Unmount-Image","/MountDir:"+mount,"/Commit","/CheckIntegrity"]);
             mountAttempted=false;
             var after=WimReader.Inspect(working);
             if(!WinPeInjectionPolicy.SameImageLayout(before,after))
@@ -86,11 +131,18 @@ public static class WinPeInjection
             if(Directory.EnumerateFileSystemEntries(mount).Any())
                 throw new IOException("Mount directory not empty after commit.");
             mountAttempted=true;
-            Run(log,scratch,[..mountArgs,"/ReadOnly"]);
+            Run(dism,log,scratch,[..mountArgs,"/ReadOnly"]);
             if(!Hash(destination).Equals(toolHash,StringComparison.OrdinalIgnoreCase)||
-                !WinPeInjectionPolicy.HasRequiredPackages(Run(log,scratch,["/Image:"+mount,"/Get-Packages","/Format:Table"])))
+                !WinPeInjectionPolicy.HasRequiredPackages(Run(dism,log,scratch,["/Image:"+mount,"/Get-Packages","/Format:Table"])))
                 throw new InvalidDataException("Committed payload or component verification failed.");
-            Run(log,scratch,["/Unmount-Image","/MountDir:"+mount,"/Discard"]);
+            if(ocRoot is not null)
+            {
+                var intl=WinPeAdkPolicy.International(Run(dism,log,scratch,["/Image:"+mount,"/Get-Intl"]));
+                var installed=WinPeAdkPolicy.Packages(Run(dism,log,scratch,["/Image:"+mount,"/Get-Packages","/Format:Table"]));
+                if(WinPeAdkPolicy.Missing(intl,installed).Length!=0)
+                    throw new InvalidDataException("Committed image component language verification failed.");
+            }
+            Run(dism,log,scratch,["/Unmount-Image","/MountDir:"+mount,"/Discard"]);
             mountAttempted=false;
             if(!Matches(sourceInput,sourceHash)||!Matches(toolInput,toolHash))
                 throw new IOException("Source changed while preparing the image.");
@@ -100,7 +152,7 @@ public static class WinPeInjection
             {
                 JsonSerializer.Serialize(manifest,new{Schema=1,Status="InjectedForReview",CreatedUtc=DateTimeOffset.UtcNow,
                     BootIndex=before.BootIndex,SourceSha256=sourceHash.ToUpperInvariant(),WimSha256=resultHash,
-                    ToolSha256=toolHash.ToUpperInvariant(),ImagePath=WinPeInjectionPolicy.ImageDirectory+"/"+WinPeInjectionPolicy.ToolName,
+                    ToolSha256=toolHash.ToUpperInvariant(),AdkComponentsAdded=added.ToArray(),ImagePath=WinPeInjectionPolicy.ImageDirectory+"/"+WinPeInjectionPolicy.ToolName,
                     Note="Image edited offline. No startup script changed; no password included or firmware operation attempted."},Codec.Json);
                 manifest.Flush(true);
             }
@@ -116,7 +168,7 @@ public static class WinPeInjection
                 {
                     // Only our unique mount path. Never global DISM cleanup or
                     // recursive deletion of an uncertain mounted directory.
-                    Run(log,Path.Combine(folder,"Scratch"),["/Unmount-Image","/MountDir:"+mount,"/Discard"]);
+                    Run(dism,log,Path.Combine(folder,"Scratch"),["/Unmount-Image","/MountDir:"+mount,"/Discard"]);
                     cleanup=" Private mount discard acknowledged.";
                 }
                 catch(Exception){cleanup=" Private mount state uncertain; inspect DISM log and mount directory before manual cleanup.";}
@@ -153,11 +205,10 @@ public static class WinPeInjection
         return actual.Equals(expected,StringComparison.OrdinalIgnoreCase);
     }
 
-    private static string Run(string log,string scratch,string[] arguments)
+    private static string Run(string dism,string log,string scratch,string[] arguments)
     {
-        string dism=Path.Combine(Environment.SystemDirectory,"dism.exe");
         var start=new ProcessStartInfo(dism){UseShellExecute=false,CreateNoWindow=true,
-            RedirectStandardOutput=true,RedirectStandardError=true,WorkingDirectory=Environment.SystemDirectory};
+            RedirectStandardOutput=true,RedirectStandardError=true,WorkingDirectory=Path.GetDirectoryName(dism)!};
         start.ArgumentList.Add("/English");
         start.ArgumentList.Add("/LogPath:"+Path.Combine(Path.GetDirectoryName(log)!,"DISM.log"));
         start.ArgumentList.Add("/ScratchDir:"+scratch);

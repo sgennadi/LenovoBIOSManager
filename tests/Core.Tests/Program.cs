@@ -468,6 +468,25 @@ Check(WinPeInjectionPolicy.BlockReason(injectionFixture with{BootIndex=0})!=null
 Check(WinPeInjectionPolicy.BlockReason(injectionFixture with{Images=[new(1,"Setup","9","Client","")]})!=null,"non-PE image rejected");
 Check(WinPeInjectionPolicy.SameImageLayout(injectionFixture,injectionFixture with{FileSize=2000}),"edited image size may change");
 Check(!WinPeInjectionPolicy.SameImageLayout(injectionFixture,injectionFixture with{Images=[new(1,"Other","9","WindowsPE","")]}),"unexpected image layout rejected");
+string peIntl="Image Version : 10.0.26100.1742\r\nDefault system UI language : en-US\r\nInstalled language(s): en-US\r\nInstalled language(s): he-IL";
+var peInternational=WinPeAdkPolicy.International(peIntl);
+Check(peInternational.Languages.SequenceEqual(new[]{"en-us","he-il"}),"WinPE language inventory");
+var peMissing=WinPeAdkPolicy.Missing(peInternational,[]);
+Check(peMissing.Select(p=>p.RelativePath).SequenceEqual(new[]{"WinPE-WMI.cab","en-us/WinPE-WMI_en-us.cab","he-il/WinPE-WMI_he-il.cab","WinPE-NetFX.cab","en-us/WinPE-NetFX_en-us.cab","he-il/WinPE-NetFX_he-il.cab"}),"WMI first then NetFX including languages");
+var peInstalled=WinPeAdkPolicy.Packages(peWmi+"\n"+peNetFx);
+Check(WinPeAdkPolicy.Missing(peInternational,peInstalled).Length==4,"skip installed neutral components");
+Check(FirmwareRejected(()=>WinPeAdkPolicy.International(peIntl.Replace("Installed language(s): en-US","Installed language(s): fr-FR"))),"missing default language rejected");
+Check(FirmwareRejected(()=>WinPeAdkPolicy.Packages(peWmi.Replace("Installed","Install Pending"))),"pending ADK component rejected");
+Check(FirmwareRejected(()=>WinPeAdkPolicy.Packages(peWmi+"\n"+peWmi)),"ambiguous package versions rejected");
+Check(FirmwareRejected(()=>WinPeAdkPolicy.Missing(peInternational,WinPeAdkPolicy.Packages(peWmi.Replace("26100","22621")))),"wrong image build rejected");
+string peCabInfo="Package Identity : "+peWmi.Split('|')[0].Trim()+"\nApplicable : Yes";
+Check(WinPeAdkPolicy.ValidateCab(peCabInfo,peMissing[0],peInternational.ImageVersion,null)==new Version(10,0,26100,1),"ADK matching base build accepted despite servicing revision");
+Check(FirmwareRejected(()=>WinPeAdkPolicy.ValidateCab(peCabInfo.Replace("Applicable : Yes","Applicable : No"),peMissing[0],peInternational.ImageVersion,null)),"DISM applicability required");
+Check(FirmwareRejected(()=>WinPeAdkPolicy.ValidateCab(peCabInfo.Replace("26100","22621"),peMissing[0],peInternational.ImageVersion,null)),"wrong ADK build blocked");
+Check(FirmwareRejected(()=>WinPeAdkPolicy.ValidateCab(peCabInfo,peMissing[1],peInternational.ImageVersion,new Version(10,0,26100,1))),"neutral CAB cannot substitute language CAB");
+string peLanguageInfo=peCabInfo.Replace("amd64~~","amd64~en-US~");
+Check(WinPeAdkPolicy.ValidateCab(peLanguageInfo,peMissing[1],peInternational.ImageVersion,new Version(10,0,26100,1))==new Version(10,0,26100,1),"matching language CAB version");
+Check(FirmwareRejected(()=>WinPeAdkPolicy.ValidateCab(peLanguageInfo,peMissing[1],peInternational.ImageVersion,new Version(10,0,26100,2))),"satellite and neutral must have identical package versions");
 if(OperatingSystem.IsWindows()){
     string dir=Path.Combine(Path.GetTempPath(),"LenovoBIOSManager-tests-"+Guid.NewGuid());
     try{

@@ -12,7 +12,7 @@ static int Help()
     iso-prepare <image.iso> <local-parent> [--backup-bcd]
     wim-download <wim-url> <wim-sha256> <sdi-url> <sdi-sha256> <local-parent> [--allow-http] [--backup-bcd]
     wim-inspect <boot.wim>
-    winpe-inject <boot.wim> <source-sha256> <WinPE.exe> <tool-sha256> <local-parent> --silent
+    winpe-inject <boot.wim> <source-sha256> <WinPE.exe> <tool-sha256> <local-parent> [--adk <auto|ADK-root>] --silent
     wim-preflight <prepared-folder>
     wim-status
     wim-cleanup-plan <operation-journal-folder>
@@ -88,9 +88,10 @@ try
         }
         finally{Console.CancelKeyPress-=handler;}
     }
-    if(args is ["winpe-inject",var sourceWim,var sourcePin,var peTool,var toolPin,var peParent,"--silent"])
+    if(args.Length is 7 or 9&&args[0]=="winpe-inject"&&args[^1]=="--silent"&&
+        (args.Length==7||args[6]=="--adk"))
     {
-        var result=WinPeInjection.Prepare(sourceWim,sourcePin,peTool,toolPin,peParent);
+        var result=WinPeInjection.Prepare(args[1],args[2],args[3],args[4],args[5],args.Length==9?args[7]:null);
         Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));
         return result.Status=="InjectedForReview"?0:result.Status=="Blocked"?2:3;
     }
