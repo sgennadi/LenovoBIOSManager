@@ -6,7 +6,7 @@ namespace LenovoBiosManager.Windows;
 
 // Deliberately not IBiosProvider. This remote path exposes only fixed
 // read queries, never any firmware method invocation or write capability.
-public static class RemoteBiosInventory
+public static partial class RemoteBiosInventory
 {
     private static ManagementScope Scope(string target,string ns)
     {

@@ -12,6 +12,8 @@ static int Help()
     ad-search <auto|DC-FQDN> <computer-prefix> [base-DN] --silent
     remote-scan <computer-FQDN> --silent
     remote-scan-batch <targets.json> [--parallel <1-8>] --silent
+    fleet-profile-plan <targets.json> <profile.json> <new-manifest.json> --silent
+    fleet-profile-apply <manifest.json> <approved-sha256> <local-journal-parent> --silent
     compliance-profile <batch.json> <profile.json> --silent
     compliance-snapshot <batch.json> <reference.json> --silent
     export <new-file.json>
@@ -108,6 +110,38 @@ try
             return result.ExitCode;
         }
         finally{Console.CancelKeyPress-=handler;}
+    }
+    if(args is ["fleet-profile-plan",var targetList,var fleetProfilePath,var fleetOutput,"--silent"])
+    {
+        string[] targets;
+        using(var stream=File.OpenRead(targetList))
+        {
+            if(stream.Length is <=0 or >131072)throw new InvalidDataException("Invalid target list size.");
+            targets=RemoteBatchInventory.Targets(JsonSerializer.Deserialize<string[]>(stream)??[]);
+        }
+        var profile=SmartProfiles.Load(fleetProfilePath);
+        using var cancellation=new CancellationTokenSource();
+        ConsoleCancelEventHandler handler=(_,e)=>{e.Cancel=true;cancellation.Cancel();};
+        Console.CancelKeyPress+=handler;
+        try
+        {
+            var manifest=await FleetProfileDeployment.PlanAsync(profile,targets,RemoteBiosInventory.PlanProfile,
+                cancellation:cancellation.Token);
+            using(var output=new FileStream(fleetOutput,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+            {JsonSerializer.Serialize(output,manifest,Codec.Json);output.Flush(true);}
+            using var input=File.OpenRead(fleetOutput);
+            Console.WriteLine(JsonSerializer.Serialize(new{Status="PreparedForReview",Path=Path.GetFullPath(fleetOutput),
+                Sha256=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(input)),
+                manifest.ReadyCount,manifest.AlreadyMatchedCount,manifest.BlockedCount},Codec.Json));
+            return manifest.Targets.Any(t=>t.Status=="NotStarted")?130:manifest.ExitCode;
+        }
+        finally{Console.CancelKeyPress-=handler;}
+    }
+    if(args is ["fleet-profile-apply",var fleetManifest,var fleetHash,var fleetJournal,"--silent"])
+    {
+        var result=FleetProfileLocalDeployment.Apply(fleetManifest,fleetHash,fleetJournal);
+        Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));
+        return result.ExitCode;
     }
     if(args.Length==4&&args[0] is ("compliance-profile" or "compliance-snapshot")&&args[3]=="--silent")
     {

@@ -643,6 +643,39 @@ var fleetLarge=valid with{Settings=Enumerable.Range(0,300).Select(i=>new Setting
 var fleetLargeChanged=fleetLarge with{Settings=fleetLarge.Settings.Select(s=>s with{Value="Disable",Raw=s.Name+",Disable"}).ToArray()};
 var fleetLimited=FleetCompliance.Compare(FleetBatch(FleetRow(1,fleetLargeChanged)),fleetLarge).Results.Single();
 Check(fleetLimited.Changed==300&&fleetLimited.Differences.Length==256&&fleetLimited.DifferencesTruncated,"bounded detailed differences retain exact counts");
+string deployHash=new string('A',64);
+string deployTarget="fleet1.example.invalid";
+var deployProfile=SmartProfiles.Capture(changed,"Deployment",["WakeOnLAN"]);
+var deployReady=FleetProfileDeployment.Prepare(deployTarget,deployHash,deployProfile,valid,_=>choices);
+Check(deployReady.Status=="Ready"&&deployReady.Plan?.Rows.Single().Status=="PilotCandidate","fleet plan uses firmware choices");
+Check(FleetProfileDeployment.Prepare(deployTarget,deployHash,deployProfile,valid,_=>["Disable"]).Status=="Blocked","unsupported fleet selection blocked");
+Check(FleetProfileDeployment.Prepare(deployTarget,deployHash,deployProfile,valid with{PasswordState=2},_=>choices).Status=="Blocked","protected BIOS excluded from deployment pilot");
+Check(FleetProfileDeployment.Prepare(deployTarget,deployHash,deployProfile,valid with{BiosVersion="Other"},_=>choices).Status=="Blocked","different firmware excluded");
+Check(FleetProfileDeployment.Prepare(deployTarget,deployHash,deployProfile,fleetDuplicate,_=>choices).Status=="Blocked","ambiguous aliases excluded");
+Check(FleetProfileDeployment.Prepare(deployTarget,deployHash,deployProfile,changed,_=>throw new Exception()).Status=="AlreadyMatched","matched target does not query choices");
+Check(FleetProfileDeployment.SameInventory(valid,valid with{CapturedAt=DateTimeOffset.UtcNow}),"scan timestamp not part of configuration equality");
+Check(!FleetProfileDeployment.SameInventory(valid,changed),"changed configuration detected");
+var deployManifest=new FleetProfileManifest(1,DateTimeOffset.UtcNow,deployProfile,[deployReady]);
+Check(FleetProfileDeployment.Select(deployManifest,deployTarget.ToUpperInvariant(),deployHash,DateTimeOffset.UtcNow)==deployReady,"exact local device plan selected");
+Check(FirmwareRejected(()=>FleetProfileDeployment.Select(deployManifest,deployTarget,new string('B',64),DateTimeOffset.UtcNow)),"wrong UUID fingerprint rejected");
+Check(FirmwareRejected(()=>FleetProfileDeployment.Select(deployManifest,"other.example.invalid",deployHash,DateTimeOffset.UtcNow)),"wrong computer rejected");
+Check(FirmwareRejected(()=>FleetProfileDeployment.Select(deployManifest,deployTarget,deployHash,DateTimeOffset.UtcNow.AddHours(25))),"expired deployment manifest rejected");
+using(var deployStream=new MemoryStream(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(deployManifest,Codec.Json)))
+{
+    string digest=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(deployStream.ToArray()));
+    Check(FleetProfileDeployment.LoadApproved(deployStream,digest).ReadyCount==1,"pinned manifest round trip");
+    Check(FirmwareRejected(()=>FleetProfileDeployment.LoadApproved(deployStream,new string('F',64))),"modified manifest pin rejected");
+}
+var deployDuplicates=await FleetProfileDeployment.PlanAsync(deployProfile,["fleet1.example.invalid","fleet2.example.invalid"],
+    (target,profile)=>FleetProfileDeployment.Prepare(target,deployHash,profile,valid,_=>choices));
+Check(deployDuplicates.ReadyCount==0&&deployDuplicates.BlockedCount==2,"duplicate device fingerprints blocked");
+using(var deployCancelled=new CancellationTokenSource())
+{
+    deployCancelled.Cancel();
+    var skipped=await FleetProfileDeployment.PlanAsync(deployProfile,[deployTarget],(_,_)=>throw new Exception(),
+        cancellation:deployCancelled.Token);
+    Check(skipped.Targets.Single().Status=="NotStarted","cancelled plan invokes no remote read");
+}
 if(OperatingSystem.IsWindows()){
     string dir=Path.Combine(Path.GetTempPath(),"LenovoBIOSManager-tests-"+Guid.NewGuid());
     try{
