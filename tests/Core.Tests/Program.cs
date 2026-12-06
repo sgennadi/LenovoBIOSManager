@@ -388,6 +388,21 @@ Check(FirmwareReadiness.Encryption(new(false,null,null,"fixture")).Status=="Bloc
 Check(FirmwareReadiness.Reboot(true,["CBS"]).Status=="Blocked","pending reboot indicator");
 Check(FirmwareReadiness.Reboot(false,[]).Status=="Blocked","unknown reboot diagnostic");
 Check(new FirmwareReadinessReport(DateTimeOffset.UtcNow,[new("Vendor","Review","fixture")]).Status=="ReviewRequired","diagnostics never authorize flash");
+var installDiagnostics=new FirmwareReadinessReport(DateTimeOffset.UtcNow,
+    new[]{"Hardware","Power","BitLocker","Pending restart","UEFI","Windows boot manager"}
+    .Select(n=>new FirmwareDiagnostic(n,"Observed","fixture")).Append(new("Vendor prerequisites","Review","fixture")).ToArray());
+Check(FirmwareDownloadPolicy.PackageName(firmwareFixture)=="test.exe","retain original Lenovo package filename");
+Check(FirmwareRejected(()=>FirmwareDownloadPolicy.PackageName(firmwareFixture with{InstallerUrl="https://download.lenovo.com/CON.exe"})),"reserved package filename blocked");
+Check(FirmwareRejected(()=>FirmwareDownloadPolicy.PackageName(firmwareFixture with{InstallerUrl="https://download.lenovo.com/a.b.exe"})),"ambiguous package filename blocked");
+Check(FirmwareInstallPolicy.BlockReason(firmwareReport,firmwareFixture,firmwareReport,installDiagnostics)==null,"preliminary installer policy satisfied");
+Check(FirmwareInstallPolicy.BlockReason(firmwareReport,firmwareFixture,firmwareReport with{InstalledBios="changed"},installDiagnostics)!=null,"changed local BIOS blocks installer");
+Check(FirmwareInstallPolicy.BlockReason(firmwareReport,firmwareFixture,firmwareReport,installDiagnostics with{Checks=installDiagnostics.Checks.Where(c=>c.Name!="Power").ToArray()})!=null,"missing required diagnostic blocks installer");
+Check(FirmwareInstallPolicy.BlockReason(firmwareReport,firmwareFixture,firmwareReport,installDiagnostics with{Checks=installDiagnostics.Checks.Select(c=>c.Name=="BitLocker"?c with{Status="Review"}:c).ToArray()})!=null,"active or suspended encryption blocks launch pilot");
+var lowerFixture=firmwareFixture with{Comparison="Lower revision (review)"};
+var lowerCatalog=firmwareReport with{Candidates=[lowerFixture]};
+Check(FirmwareInstallPolicy.BlockReason(lowerCatalog,lowerFixture,lowerCatalog,installDiagnostics)!=null,"downgrade blocked");
+Check(FirmwareInstallPolicy.PinsMatch(new string('A',64),new string('B',64),new string('a',64),new string('b',64)),"independent package and signer pins");
+Check(!FirmwareInstallPolicy.PinsMatch(new string('A',64),new string('B',64),new string('A',64),new string('C',64)),"signer mismatch blocks");
 if(OperatingSystem.IsWindows()){
     string dir=Path.Combine(Path.GetTempPath(),"LenovoBIOSManager-tests-"+Guid.NewGuid());
     try{

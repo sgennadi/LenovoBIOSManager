@@ -27,6 +27,7 @@ static int Help()
     password-status
     firmware-check
     firmware-preflight
+    firmware-install-plan <package-folder> <package-sha256> <signer-certificate-sha256>
     firmware-inspect <package.exe> [expected-sha256]
     firmware-download <catalog-package-id> <expected-sha256> <local-parent>
     firmware-catalog <machine-type> <10|11>
@@ -170,6 +171,12 @@ try
         var capability=AuthenticatedSettings.Inspect(provider.Scan());
         Console.WriteLine(JsonSerializer.Serialize(capability,Codec.Json));
         return capability.Eligible?0:2;
+    }
+    if(args is ["firmware-install-plan",var installFolder,var installHash,var signerHash])
+    {
+        var result=FirmwareInstaller.Inspect(installFolder,installHash,signerHash);
+        Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));
+        return result.Status=="ReviewBeforeLaunch"?0:2;
     }
     if(args is ["firmware-preflight"])
     {

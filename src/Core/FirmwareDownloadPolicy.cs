@@ -21,6 +21,19 @@ public static class FirmwareDownloadPolicy
     }
     public static bool SameCandidate(FirmwareCandidate approved,FirmwareCandidate fresh)=>
         approved==fresh;
+    public static string PackageName(FirmwareCandidate candidate)
+    {
+        if(!Uri.TryCreate(candidate.InstallerUrl,UriKind.Absolute,out var uri)||!FirmwareCatalog.OfficialFile(uri,".exe"))
+            throw new InvalidDataException("Official Lenovo HTTPS EXE required.");
+        string name=Path.GetFileName(uri.AbsolutePath);
+        string stem=Path.GetFileNameWithoutExtension(name);
+        if(name.Length is <5 or >128||stem.Length==0||stem.StartsWith('.')||
+            stem.Contains('.')||!stem.All(c=>char.IsAsciiLetterOrDigit(c)||c is '-' or '_')||
+            new[]{"CON","PRN","AUX","NUL","COM0","COM1","COM2","COM3","COM4","COM5","COM6","COM7","COM8","COM9",
+                "LPT0","LPT1","LPT2","LPT3","LPT4","LPT5","LPT6","LPT7","LPT8","LPT9"}.Contains(stem,StringComparer.OrdinalIgnoreCase))
+            throw new InvalidDataException("Unsupported official package filename.");
+        return name;
+    }
     public static DownloadSource Source(FirmwareCandidate candidate,string expectedSha256)
     {
         if(!Uri.TryCreate(candidate.InstallerUrl,UriKind.Absolute,out var uri)||

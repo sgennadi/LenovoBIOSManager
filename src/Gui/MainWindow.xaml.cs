@@ -70,7 +70,9 @@ public partial class MainWindow : Window
     private void FirmwareClick(object sender,RoutedEventArgs e)
     {
         if(busy)return;
-        new FirmwareUpdateWindow(){Owner=this}.ShowDialog();
+        var dialog=new FirmwareUpdateWindow(!writeAttempted){Owner=this};
+        dialog.ShowDialog();
+        if(dialog.LaunchAttempted){writeAttempted=true;Close();}
     }
     private async void PasswordClick(object sender,RoutedEventArgs e)
     {

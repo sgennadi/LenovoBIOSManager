@@ -43,7 +43,8 @@ public static class FirmwarePackageDownload
             if(Directory.Exists(folder)||File.Exists(folder))throw new IOException("Destination collision.");
             Directory.CreateDirectory(folder);createdFolder=true;
             partial=Path.Combine(folder,"bios-package.download");
-            exe=Path.Combine(folder,"bios-package.exe");
+            string packageName=FirmwareDownloadPolicy.PackageName(candidate);
+            exe=Path.Combine(folder,packageName);
             using(var client=MediaDownload.CreateClient())
             using(var output=new FileStream(partial,FileMode.CreateNew,FileAccess.Write,FileShare.None,1024*1024,FileOptions.Asynchronous))
             {
@@ -69,7 +70,7 @@ public static class FirmwarePackageDownload
             else
             {
                 using var manifest=new FileStream(Path.Combine(folder,"Review.json"),FileMode.CreateNew,FileAccess.Write,FileShare.None);
-                JsonSerializer.Serialize(manifest,new{Schema=1,CreatedUtc=DateTimeOffset.UtcNow,Catalog=current,
+                JsonSerializer.Serialize(manifest,new{Schema=2,PackageName=packageName,CreatedUtc=DateTimeOffset.UtcNow,Catalog=current,
                     Selected=candidate,Signature=signature,Note="Download for manual review only. Not an applicability or flash authorization."},Codec.Json);
                 manifest.Flush(true);
                 keep=true;
