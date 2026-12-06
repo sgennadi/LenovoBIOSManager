@@ -420,6 +420,13 @@ Check(FirmwareSilentPolicy.Family("ThinkPad","ThinkStation")==null,"ambiguous si
 Check(FirmwareSilentPolicy.Interpret(FirmwareSilentPolicy.Command("ThinkPad-WINUPTP"),1).ExitCode==3010,"documented WINUPTP silent success requires restart");
 Check(FirmwareSilentPolicy.Interpret(FirmwareSilentPolicy.Command("ThinkCentre-Flash-SCCM"),0).ExitCode==3,"unknown desktop return semantics not declared success");
 Check(FirmwareSilentPolicy.Interpret(FirmwareSilentPolicy.Command("ThinkPad-WINUPTP"),5).ExitCode==3,"unknown vendor exit not success");
+Check(FirmwareSilentPolicy.ExtractArguments(@"C:\BIOS Package\Payload").SequenceEqual(
+    new[]{"/VERYSILENT","/EXTRACT=YES","/NORESTART",@" /DIR=C:\BIOS Package\Payload".TrimStart()}),
+    "extract-only arguments preserve spaces and prevent requested reboot");
+Check(FirmwareRejected(()=>FirmwareSilentPolicy.ExtractArguments(@"\\server\share\Payload")),"no UNC extraction");
+Check(FirmwareRejected(()=>FirmwareSilentPolicy.ExtractArguments(@"C:\BIOS\Other")),"require dedicated payload directory");
+Check(FirmwareRejected(()=>FirmwareSilentPolicy.ExtractArguments(@"C:\BIOS%TEMP%\Payload")),"no variable expansion in extraction destination");
+Check(FirmwareRejected(()=>FirmwareSilentPolicy.ExtractArguments("C:\\BIOS\"\\Payload")),"reject quote in extraction destination");
 if(OperatingSystem.IsWindows()){
     string dir=Path.Combine(Path.GetTempPath(),"LenovoBIOSManager-tests-"+Guid.NewGuid());
     try{

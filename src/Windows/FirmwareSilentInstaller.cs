@@ -8,10 +8,15 @@ namespace LenovoBiosManager.Windows;
 public sealed record FirmwareSilentResult(string Status,string Message,int ExitCode,
     int? VendorExitCode=null,string? Journal=null);
 
+public sealed record FirmwareExtractionResult(string Status,string Message,int ExitCode,
+    int? VendorExitCode=null,string? PackageSha256=null,string? SignerSha256=null,string? ReviewSha256=null,
+    string? Adapter=null,SilentPayloadFile[]? Files=null,string? Journal=null);
+
 public static class FirmwareSilentInstaller
 {
     private const string ReviewName="Review.json",PlanName="Silent.json",PayloadName="Payload",
-        IntentName="InstallerIntent.json",ResultName="InstallerResult.json";
+        IntentName="InstallerIntent.json",ResultName="InstallerResult.json",
+        ExtractIntent="ExtractionIntent.json",ExtractResult="ExtractionResult.json";
 
     // A deployment administrator extracts the exact verified vendor package,
     // checks its release notes and supported silent switches, then approves
@@ -28,8 +33,104 @@ public static class FirmwareSilentInstaller
             review.Selected.Id,review.Selected.Version,reviewHash,review.Signature.Sha256!,
             review.Signature.CertificateSha256!,files);
         FirmwareSilentPolicy.Validate(plan);
+        ValidateExtractionEvidence(folder,plan);
         _=command;
         return plan;
+    }
+
+    public static FirmwareExtractionResult ExtractApproved(string folder,string packageHash,string signerHash,string adapter)
+    {
+        string? journal=null;bool attempted=false;
+        FirmwareExtractionResult Block(string message)=>new("Blocked",message,2,Journal:journal);
+        try
+        {
+            if(!WmiProvider.IsAdministrator())return Block("Already elevated administrator or SYSTEM required.");
+            if(!WimReadiness.IsSha256(packageHash)||!WimReadiness.IsSha256(signerHash))
+                return Block("Independent package and signer pins required.");
+            var command=FirmwareSilentPolicy.Command(adapter);
+            using var bios=new Mutex(false,@"Global\LenovoBiosManager_Preview_Write");
+            using var boot=new Mutex(false,@"Global\LenovoBiosManager_BootNext_Write");
+            bool b=false,u=false;
+            try
+            {
+                try{b=bios.WaitOne(0);}catch(AbandonedMutexException){b=true;return Block("Previous firmware operation interrupted.");}
+                if(!b)return Block("Another BIOS operation is active.");
+                try{u=boot.WaitOne(0);}catch(AbandonedMutexException){u=true;return Block("Previous boot operation interrupted.");}
+                if(!u)return Block("Another boot operation is active.");
+                folder=RequireFolder(folder);
+                var review=ReadReview(folder,out string reviewHash);
+                if(!FirmwareInstallPolicy.PinsMatch(packageHash,signerHash,review.Signature.Sha256,review.Signature.CertificateSha256))
+                    return Block("Review and supplied independent pins differ.");
+                string exe=Path.Combine(folder,review.PackageName),payload=Path.Combine(folder,PayloadName);
+                var arguments=FirmwareSilentPolicy.ExtractArguments(payload);
+                string[] entries=Directory.EnumerateFileSystemEntries(folder).Select(p=>Path.GetFileName(p)).ToArray()!;
+                if(entries.Length!=2||!entries.Contains(ReviewName,StringComparer.OrdinalIgnoreCase)||
+                    !entries.Contains(review.PackageName,StringComparer.OrdinalIgnoreCase))
+                    return Block("Extraction requires an unused package directory containing only the original EXE and Review.json.");
+                var drive=new DriveInfo(Path.GetPathRoot(folder)!);
+                if(drive.AvailableFreeSpace<5L*1024*1024*1024)return Block("At least 5 GiB free is required for this extraction pilot.");
+                using var wrapperLock=File.OpenRead(exe);
+                var signature=FirmwareSignature.Inspect(exe,packageHash);
+                if(signature.Status!="TrustedSignature"||signature.ExpectedHashMatches!=true||
+                    !FirmwareInstallPolicy.PinsMatch(packageHash,signerHash,signature.Sha256,signature.CertificateSha256))
+                    return Block("Fresh wrapper signature or pins do not match.");
+                journal=Path.Combine(folder,ExtractIntent);
+                using(var intent=new FileStream(journal,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+                {
+                    JsonSerializer.Serialize(intent,new{Schema=1,CreatedUtc=DateTimeOffset.UtcNow,Adapter=adapter,
+                        Package=review.PackageName,PackageSha256=packageHash,SignerSha256=signerHash,ReviewSha256=reviewHash,
+                        Arguments=arguments,Note="Approved extract-only wrapper invocation. No flash command authorized."},Codec.Json);
+                    intent.Flush(true);
+                }
+                Directory.CreateDirectory(payload);
+                BootPathTrust.RequireTrusted(payload);
+                var start=new ProcessStartInfo(exe){WorkingDirectory=payload,UseShellExecute=false,
+                    CreateNoWindow=true,RedirectStandardInput=true};
+                foreach(var argument in arguments)start.ArgumentList.Add(argument);
+                start.Environment["PATH"]=Environment.SystemDirectory+";"+Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+                attempted=true;
+                using var process=Process.Start(start)??throw new IOException("No extraction process handle.");
+                process.StandardInput.Close();
+                process.WaitForExit();
+                int code=process.ExitCode;
+                FirmwareExtractionResult result;
+                if(code!=0)
+                    result=new("ExtractionFailed","Vendor wrapper returned nonzero. Partial files retained; do not install or retry automatically.",3,code,Journal:journal);
+                else
+                {
+                    var files=InventoryPayload(payload);
+                    var plan=new FirmwareSilentPlan(1,adapter,review.Catalog.MachineType,review.Catalog.InstalledBios,
+                        review.Selected.Id,review.Selected.Version,reviewHash,packageHash,signerHash,files);
+                    FirmwareSilentPolicy.Validate(plan);
+                    result=new("ExtractedForReview","Wrapper reported extract-only success and expected entry point exists. Review extracted provenance and release notes before approving Silent.json.",0,code,
+                        packageHash.ToUpperInvariant(),signerHash.ToUpperInvariant(),reviewHash,adapter,files,journal);
+                }
+                using(var output=new FileStream(Path.Combine(folder,ExtractResult),FileMode.CreateNew,FileAccess.Write,FileShare.None))
+                {JsonSerializer.Serialize(output,result,Codec.Json);output.Flush(true);}
+                return result;
+            }
+            finally{if(u)boot.ReleaseMutex();if(b)bios.ReleaseMutex();}
+        }
+        catch(Exception ex){return new(attempted?"UnknownExtractionState":"Blocked",
+            $"{ex.GetType().Name}: {ex.Message}. Partial files retained; no automatic retry or flash invocation.",attempted?3:2,Journal:journal);}
+    }
+
+    private static bool ValidateExtractionEvidence(string folder,FirmwareSilentPlan plan)
+    {
+        bool intent=File.Exists(Path.Combine(folder,ExtractIntent)),result=File.Exists(Path.Combine(folder,ExtractResult));
+        if(!intent&&!result)return false; // existing manually reviewed payload workflow
+        if(!intent||!result)throw new InvalidDataException("Incomplete extraction journal; payload not approved.");
+        BootPathTrust.RequireTrusted(folder,ExtractIntent,ExtractResult);
+        using var input=File.OpenRead(Path.Combine(folder,ExtractResult));
+        if(input.Length is <=0 or >4194304)throw new InvalidDataException("Invalid extraction report size.");
+        var evidence=JsonSerializer.Deserialize<FirmwareExtractionResult>(input,Codec.Json);
+        if(evidence is null||evidence.Status!="ExtractedForReview"||evidence.ExitCode!=0||
+            evidence.VendorExitCode!=0||evidence.Adapter!=plan.Adapter||
+            !FirmwareInstallPolicy.PinsMatch(plan.PackageSha256,plan.SignerSha256,evidence.PackageSha256,evidence.SignerSha256)||
+            !string.Equals(evidence.ReviewSha256,plan.ReviewSha256,StringComparison.OrdinalIgnoreCase)||
+            evidence.Files is null||!FirmwareSilentPolicy.SameFiles(evidence.Files,plan.Files))
+            throw new InvalidDataException("Extraction result does not match the reviewed payload.");
+        return true;
     }
 
     public static FirmwareSilentResult Run(string folder,string expectedManifestHash)
@@ -67,7 +168,9 @@ public static class FirmwareSilentInstaller
                 string exe=Path.Combine(folder,review.PackageName),payload=Path.Combine(folder,PayloadName);
                 journal=Path.Combine(folder,IntentName);
                 var entries=Directory.EnumerateFileSystemEntries(folder).Select(p=>Path.GetFileName(p)).ToArray();
-                string[] expected=[ReviewName,PlanName,PayloadName,review.PackageName];
+                bool extracted=ValidateExtractionEvidence(folder,plan);
+                string[] expected=extracted?[ReviewName,PlanName,PayloadName,review.PackageName,ExtractIntent,ExtractResult]:
+                    [ReviewName,PlanName,PayloadName,review.PackageName];
                 if(entries.Length!=expected.Length||expected.Any(n=>!entries.Contains(n,StringComparer.OrdinalIgnoreCase)))
                     return Block("Unexpected root entries or previous installation journal; no retry.");
                 using var wrapperLock=File.OpenRead(exe);

@@ -19,6 +19,18 @@ public static class FirmwareSilentPolicy
         _=>throw new InvalidDataException("No supported, explicitly reviewed silent adapter. No interactive fallback.")
     };
 
+    // Only for a vendor wrapper whose exact release documentation has been
+    // independently reviewed as supporting extract-only mode.
+    public static string[] ExtractArguments(string payload)
+    {
+        if(string.IsNullOrWhiteSpace(payload)||payload.Length>240||payload.Any(char.IsControl)||
+            payload.Contains('"')||payload.Contains('%')||payload.Contains('!')||
+            payload.Length<4||!char.IsAsciiLetter(payload[0])||payload[1]!=':'||payload[2]!='\\'||
+            !payload.EndsWith(@"\Payload",StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("A local Payload directory is required.");
+        return ["/VERYSILENT","/EXTRACT=YES","/NORESTART","/DIR="+payload];
+    }
+
     public static string? Family(string? product,string? family)
     {
         string identity=$"{product} {family}";

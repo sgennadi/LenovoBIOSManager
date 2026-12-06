@@ -28,6 +28,7 @@ static int Help()
     firmware-check
     firmware-preflight
     firmware-install-plan <package-folder> <package-sha256> <signer-certificate-sha256>
+    firmware-extract <package-folder> <package-sha256> <signer-sha256> <adapter> --silent
     firmware-silent-manifest <package-folder> <adapter>
     firmware-install <package-folder> <approved-manifest-sha256> --silent
     firmware-inspect <package.exe> [expected-sha256]
@@ -173,6 +174,12 @@ try
         var capability=AuthenticatedSettings.Inspect(provider.Scan());
         Console.WriteLine(JsonSerializer.Serialize(capability,Codec.Json));
         return capability.Eligible?0:2;
+    }
+    if(args is ["firmware-extract",var extractFolder,var extractHash,var extractSigner,var extractAdapter,"--silent"])
+    {
+        var result=FirmwareSilentInstaller.ExtractApproved(extractFolder,extractHash,extractSigner,extractAdapter);
+        Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));
+        return result.ExitCode;
     }
     if(args is ["firmware-silent-manifest",var silentFolder,var adapter])
     {
