@@ -204,6 +204,18 @@ After mounting the private WIM copy, the tool reads English DISM image version, 
 
 Reference: https://learn.microsoft.com/windows-hardware/manufacture/desktop/winpe-add-packages--optional-components-reference
 
+## WinPE ISO Builder (experimental)
+
+    LenovoBIOSManager.Cli.exe winpe-iso C:\TrustedWorkspace\PE-GUID WIM_SHA256 C:\TrustedWorkspace auto --silent
+
+Use the successful injection output directory and an independently approved SHA-256 of its boot.wim. Already elevated AMD64 Windows, a trusted local fixed NTFS workspace, installed Windows ADK Deployment Tools and Windows PE add-on are required. The last argument selects the standard ADK installation or an explicit trusted local ADK root. Use an ADK compatible with the prepared WIM; the builder does not establish boot loader/WIM version compatibility. It copies the stock AMD64 ADK Media template and substitutes only sources\boot.wim in a fresh workspace. The entire media tree is bounded, hashed and checked for reparse points. It neither edits the source WIM nor injects credentials or startup commands. Use a clean independently reviewed ADK and WIM; hashing alone does not establish that the source contains no secrets.
+
+Oscdimg builds a UDF 1.02 ISO using the stock ADK etfsboot.com and efisys.bin BIOS and UEFI boot images. The builder checks the El Torito catalog checksum, boot entry platforms and image bounds, then temporarily attaches the ISO read-only and compares all visible files against the staged media inventory, including the pinned boot.wim, SDI and boot loaders. It verifies WIM boot metadata, records ISO SHA-256 and file inventory in ISO.json, and returns 0 for BuiltForReview, 2 for Blocked, or 3 for Incomplete. Failure retains the private workspace for diagnosis. The pilot caps media at 4 GiB. No UAC prompt, application UI, boot attempt or firmware change. No automatic FOG upload. The Windows UEFI CA 2023 /bootex media path is not implemented; stock ADK media is not guaranteed to boot on systems enforcing newer Secure Boot trust or revocation policy. Verify signing and boot compatibility separately. CI exercises synthetic catalog parsing, not real ADK media creation or boot testing.
+
+References:
+- https://learn.microsoft.com/windows-hardware/manufacture/desktop/oscdimg-command-line-options
+- https://learn.microsoft.com/windows-hardware/manufacture/desktop/winpe-create-usb-bootable-drive
+
 ## WinPE / WIM Boot Manager: offline preparation
 
 Run the GUI's WinPE / WIM section, or use:

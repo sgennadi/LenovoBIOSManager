@@ -8,6 +8,7 @@ static int Help()
     Lenovo BIOS Manager 0.1.0-preview.1 (unofficial)
     scan [--json]
     export <new-file.json>
+    winpe-iso <injection-folder> <wim-sha256> <local-parent> <auto|ADK-root> --silent
     iso-inspect <image.iso>
     iso-prepare <image.iso> <local-parent> [--backup-bcd]
     wim-download <wim-url> <wim-sha256> <sdi-url> <sdi-sha256> <local-parent> [--allow-http] [--backup-bcd]
@@ -94,6 +95,12 @@ try
         var result=WinPeInjection.Prepare(args[1],args[2],args[3],args[4],args[5],args.Length==9?args[7]:null);
         Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));
         return result.Status=="InjectedForReview"?0:result.Status=="Blocked"?2:3;
+    }
+    if(args is ["winpe-iso",var isoFolder,var isoWimHash,var isoParent,var isoAdk,"--silent"])
+    {
+        var result=WinPeIsoBuilder.Build(isoFolder,isoWimHash,isoParent,isoAdk);
+        Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));
+        return result.Status=="BuiltForReview"?0:result.Status=="Blocked"?2:3;
     }
     if(args is ["iso-inspect",var isoPath])
     {

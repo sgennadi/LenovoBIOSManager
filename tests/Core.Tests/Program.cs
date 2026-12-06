@@ -487,6 +487,38 @@ Check(FirmwareRejected(()=>WinPeAdkPolicy.ValidateCab(peCabInfo,peMissing[1],peI
 string peLanguageInfo=peCabInfo.Replace("amd64~~","amd64~en-US~");
 Check(WinPeAdkPolicy.ValidateCab(peLanguageInfo,peMissing[1],peInternational.ImageVersion,new Version(10,0,26100,1))==new Version(10,0,26100,1),"matching language CAB version");
 Check(FirmwareRejected(()=>WinPeAdkPolicy.ValidateCab(peLanguageInfo,peMissing[1],peInternational.ImageVersion,new Version(10,0,26100,2))),"satellite and neutral must have identical package versions");
+Check(WinPeIsoPolicy.ValidMediaPath("efi/boot/bootx64.efi"),"valid ISO media path");
+Check(!WinPeIsoPolicy.ValidMediaPath("../boot.wim"),"ISO path traversal rejected");
+Check(!WinPeIsoPolicy.ValidMediaPath("boot/file:stream"),"ISO stream path rejected");
+Check(WinPeIsoPolicy.Arguments().Contains("-bootdata:2#p0,e,betfsboot.com#pEF,e,befisys.bin"),"fixed BIOS and UEFI boot images");
+byte[] isoCatalogFixture=new byte[48*2048];
+int isoDescriptor=16*2048,isoTerminator=17*2048,isoCatalog=20*2048;
+"CD001"u8.CopyTo(isoCatalogFixture.AsSpan(isoDescriptor+1));
+"EL TORITO SPECIFICATION"u8.CopyTo(isoCatalogFixture.AsSpan(isoDescriptor+7));
+isoCatalogFixture[isoDescriptor+71]=20;
+isoCatalogFixture[isoTerminator]=255;
+"CD001"u8.CopyTo(isoCatalogFixture.AsSpan(isoTerminator+1));
+isoCatalogFixture[isoCatalog]=1;
+isoCatalogFixture[isoCatalog+30]=0x55;isoCatalogFixture[isoCatalog+31]=0xaa;
+ushort isoChecksum=unchecked((ushort)-(1+0xaa55));
+System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(isoCatalogFixture.AsSpan(isoCatalog+28,2),isoChecksum);
+void FixtureBootEntry(int offset,int lba)
+{
+    isoCatalogFixture[isoCatalog+offset]=0x88;
+    isoCatalogFixture[isoCatalog+offset+6]=4;
+    isoCatalogFixture[isoCatalog+offset+8]=(byte)lba;
+}
+FixtureBootEntry(32,24);
+isoCatalogFixture[isoCatalog+64]=0x91;isoCatalogFixture[isoCatalog+65]=0xef;
+isoCatalogFixture[isoCatalog+66]=1;FixtureBootEntry(96,32);
+Check(WinPeIsoPolicy.HasDualBootCatalog(new MemoryStream(isoCatalogFixture)),"valid structural dual-boot catalog");
+isoCatalogFixture[isoCatalog+65]=0;
+Check(!WinPeIsoPolicy.HasDualBootCatalog(new MemoryStream(isoCatalogFixture)),"missing UEFI boot entry rejected");
+isoCatalogFixture[isoCatalog+65]=0xef;isoCatalogFixture[isoCatalog+28]^=1;
+Check(!WinPeIsoPolicy.HasDualBootCatalog(new MemoryStream(isoCatalogFixture)),"invalid boot catalog checksum rejected");
+isoCatalogFixture[isoCatalog+28]^=1;isoCatalogFixture[isoCatalog+104]=255;
+Check(!WinPeIsoPolicy.HasDualBootCatalog(new MemoryStream(isoCatalogFixture)),"out-of-range boot image rejected");
+Check(!WinPeIsoPolicy.HasDualBootCatalog(new MemoryStream(new byte[100])),"truncated ISO rejected");
 if(OperatingSystem.IsWindows()){
     string dir=Path.Combine(Path.GetTempPath(),"LenovoBIOSManager-tests-"+Guid.NewGuid());
     try{
