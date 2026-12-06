@@ -116,6 +116,16 @@ Exit code 2: blocked before launch. 3: vendor exit or launch outcome requires re
 
 Reference: https://docs.lenovocdrt.com/ref/bios/bios_guide/
 
+## Post-restart BIOS verification (silent)
+
+    LenovoBIOSManager.Cli.exe firmware-verify C:\BIOS\Package APPROVED_MANIFEST_SHA256 --silent
+
+Run after a deployment-managed Windows restart, already elevated or as SYSTEM. No application UI, network lookup, firmware write, vendor process, automatic reboot or retry. Requires trusted Review.json, the independently pinned Silent.json and a schema 2 device-bound InstallerIntent.json created before silent launch. InstallerResult.json is checked if present; it may be absent if the vendor restarted before returning. Older schema 1 journals are not sufficient.
+
+The journal binds machine type, original BIOS version, Windows last boot time and the SHA-256 fingerprint of the SMBIOS UUID (no raw UUID saved). Verification requires the same device and a later boot after launch intent. Exact versions or matching unambiguous complete Lenovo image codes are accepted; no numerical version guesses. Target observation does not prove update causality or successful update of all firmware components. Privileged journal tampering, duplicated SMBIOS UUIDs and unreliable clocks remain limitations.
+
+Exit codes: 0 target version observed after reboot; 2 blocked or inconsistent evidence; 3 no later boot observed; 4 target version not confirmed after a later boot. Each evaluated report is written to a new Verification-*.json without overwriting earlier evidence. No scheduled task registration. Call from the existing deployment workflow. CI uses simulated boot observations, not hardware flash tests.
+
 ## Firmware preflight diagnostics (read only)
 
 Choose Preflight under BIOS Updates or use:

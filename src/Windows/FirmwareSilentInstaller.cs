@@ -195,10 +195,13 @@ public static class FirmwareSilentInstaller
                 var finalReadiness=FirmwarePreflight.Inspect();
                 reason=FirmwareSilentPolicy.BlockReason(plan,review.Catalog,review.Selected,current,finalReadiness,latest);
                 if(reason is not null)return Block(reason);
+                var before=FirmwareBootObservationReader.Read();
+                reason=FirmwareVerification.ValidateBefore(plan,before);
+                if(reason is not null)return Block(reason);
                 using(var intent=new FileStream(journal,FileMode.CreateNew,FileAccess.Write,FileShare.None))
                 {
-                    JsonSerializer.Serialize(intent,new{Schema=1,Mode="Silent",CreatedUtc=DateTimeOffset.UtcNow,
-                        PlanSha256=actualHash,Plan=plan,Command=command,Preflight=finalReadiness,
+                    JsonSerializer.Serialize(intent,new{Schema=2,Mode="Silent",CreatedUtc=DateTimeOffset.UtcNow,
+                        PlanSha256=actualHash,Plan=plan,Before=before,Command=command,Preflight=finalReadiness,
                         Note="Approved vendor command intent. Does not establish update completion."},Codec.Json);
                     intent.Flush(true);
                 }
@@ -236,6 +239,69 @@ public static class FirmwareSilentInstaller
         }
         catch(Exception ex){return new(attempted?"UnknownLaunchState":"Blocked",
             $"{ex.GetType().Name}: {ex.Message}. No interactive fallback or automatic retry.",attempted?3:2,Journal:journal);}
+    }
+
+    // Read only: never launches a package, requests a reboot, or deletes a journal.
+    // Does not require the vendor executable, payload or an online catalog.
+    public static FirmwareVerificationReport Verify(string folder,string expectedManifestHash)
+    {
+        FirmwareVerificationReport Block(string message)=>new("Blocked",message,2);
+        try
+        {
+            if(!WmiProvider.IsAdministrator())return Block("Already elevated administrator or SYSTEM required.");
+            if(!WimReadiness.IsSha256(expectedManifestHash))return Block("Approved manifest SHA-256 required.");
+            using var mutex=new Mutex(false,@"Global\LenovoBiosManager_Preview_Write");
+            bool owned=false;
+            try
+            {
+                try{owned=mutex.WaitOne(0);}
+                catch(AbandonedMutexException){owned=true;return Block("Previous firmware operation was interrupted; inspect before verification.");}
+                if(!owned)return Block("A firmware operation is active.");
+                folder=RequireFolder(folder);
+                BootPathTrust.RequireTrusted(folder,PlanName,IntentName);
+                using var input=File.OpenRead(Path.Combine(folder,PlanName));
+                if(input.Length is <=0 or >4194304)return Block("Invalid approved manifest size.");
+                string digest=Convert.ToHexString(SHA256.HashData(input));
+                if(!string.Equals(digest,expectedManifestHash,StringComparison.OrdinalIgnoreCase))
+                    return Block("Approved manifest hash mismatch.");
+                input.Position=0;
+                var plan=JsonSerializer.Deserialize<FirmwareSilentPlan>(input,Codec.Json)
+                    ??throw new InvalidDataException("Manifest unavailable.");
+                FirmwareSilentPolicy.Validate(plan);
+                using var launch=File.OpenRead(Path.Combine(folder,IntentName));
+                if(launch.Length is <=0 or >8388608)return Block("Invalid launch journal size.");
+                var intent=JsonSerializer.Deserialize<FirmwareVerificationIntent>(launch,Codec.Json);
+                if(intent is null||intent.Schema!=2||intent.Mode!="Silent"||intent.Before is null)
+                    return Block("No supported device-bound silent launch journal. Older journals cannot establish a post-launch reboot.");
+                int? vendorExit=null;
+                if(File.Exists(Path.Combine(folder,ResultName)))
+                {
+                    BootPathTrust.RequireTrusted(folder,ResultName);
+                    using var resultStream=File.OpenRead(Path.Combine(folder,ResultName));
+                    if(resultStream.Length is <=0 or >1048576)return Block("Invalid vendor result journal size.");
+                    var previous=JsonSerializer.Deserialize<FirmwareSilentResult>(resultStream,Codec.Json);
+                    if(previous is null||previous.Status is not ("VendorStaged" or "VendorExitReview")||
+                        previous.VendorExitCode is null)
+                        return Block("Invalid vendor result journal.");
+                    vendorExit=previous.VendorExitCode;
+                    var interpreted=FirmwareSilentPolicy.Interpret(FirmwareSilentPolicy.Command(plan.Adapter),vendorExit.Value);
+                    if(previous.Status!=interpreted.Status||previous.ExitCode!=interpreted.ExitCode)
+                        return Block("Vendor result journal inconsistent.");
+                }
+                var observation=FirmwareBootObservationReader.Read();
+                var report=FirmwareVerification.Evaluate(plan,digest,intent,observation,vendorExit);
+                string destination=Path.Combine(folder,$"Verification-{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}.json");
+                report=report with{ReportPath=destination};
+                using(var output=new FileStream(destination,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+                {
+                    JsonSerializer.Serialize(output,report,Codec.Json);
+                    output.Flush(true);
+                }
+                return report;
+            }
+            finally{if(owned)mutex.ReleaseMutex();}
+        }
+        catch(Exception ex){return Block($"{ex.GetType().Name}: {ex.Message}. No firmware operation performed.");}
     }
 
     private static string RequireFolder(string folder)

@@ -427,6 +427,33 @@ Check(FirmwareRejected(()=>FirmwareSilentPolicy.ExtractArguments(@"\\server\shar
 Check(FirmwareRejected(()=>FirmwareSilentPolicy.ExtractArguments(@"C:\BIOS\Other")),"require dedicated payload directory");
 Check(FirmwareRejected(()=>FirmwareSilentPolicy.ExtractArguments(@"C:\BIOS%TEMP%\Payload")),"no variable expansion in extraction destination");
 Check(FirmwareRejected(()=>FirmwareSilentPolicy.ExtractArguments("C:\\BIOS\"\\Payload")),"reject quote in extraction destination");
+var verifyTime=new DateTimeOffset(2026,1,1,10,0,0,TimeSpan.Zero);
+string verifyDevice=FirmwareVerification.DeviceFingerprint("cfc61e2c-7cf7-4eaf-9f84-a9b1f3bbd5f0")!;
+string verifyDigest=new string('F',64);
+var verifyBefore=new FirmwareBootObservation("12AB",silentPlan.InstalledBios,verifyDevice,verifyTime.AddHours(-1),verifyTime);
+var verifyIntent=new FirmwareVerificationIntent(2,"Silent",verifyTime.AddSeconds(1),verifyDigest,silentPlan,verifyBefore);
+var verifyAfter=verifyBefore with{LastBootUtc=verifyTime.AddMinutes(3),ObservedUtc=verifyTime.AddMinutes(4),BiosVersion=silentPlan.TargetVersion};
+Check(FirmwareVerification.DeviceFingerprint("CFC61E2C-7CF7-4EAF-9F84-A9B1F3BBD5F0")==verifyDevice,"canonical device fingerprint");
+Check(FirmwareVerification.DeviceFingerprint("00000000-0000-0000-0000-000000000000")==null,"reject zero UUID");
+Check(FirmwareVerification.DeviceFingerprint("ffffffff-ffff-ffff-ffff-ffffffffffff")==null,"reject unset UUID");
+Check(FirmwareVerification.DeviceFingerprint("not-uuid")==null,"reject malformed UUID");
+Check(FirmwareVerification.SameVersion("M3AKT20A","M3AKT20A (1.20)"),"matching full image identifier");
+Check(!FirmwareVerification.SameVersion("M3AKT20A","M4AKT20A"),"different BIOS family");
+Check(!FirmwareVerification.SameVersion("Unknown","Unknown"),"unknown BIOS rejected");
+Check(!FirmwareVerification.SameVersion("M3AKT20A M3AKT21A","M3AKT20A"),"ambiguous image identifiers");
+Check(FirmwareVerification.ValidateBefore(silentPlan,verifyBefore)==null,"valid before observation");
+Check(FirmwareVerification.ValidateBefore(silentPlan with{TargetVersion=silentPlan.InstalledBios},verifyBefore)!=null,"same target blocked");
+Check(FirmwareVerification.Evaluate(silentPlan,verifyDigest,verifyIntent,verifyAfter).ExitCode==0,"expected BIOS after later boot");
+Check(FirmwareVerification.Evaluate(silentPlan,verifyDigest,verifyIntent,verifyAfter with{LastBootUtc=verifyBefore.LastBootUtc}).ExitCode==3,"same boot awaits restart");
+Check(FirmwareVerification.Evaluate(silentPlan,verifyDigest,verifyIntent,verifyAfter with{BiosVersion=verifyBefore.BiosVersion}).Status=="SourceVersionStillPresent","source remains after restart");
+Check(FirmwareVerification.Evaluate(silentPlan,verifyDigest,verifyIntent,verifyAfter with{BiosVersion="M3AKT21A"}).ExitCode==4,"wrong target not accepted");
+Check(FirmwareVerification.Evaluate(silentPlan,verifyDigest,verifyIntent,verifyAfter with{DeviceHash=new string('A',64)}).ExitCode==2,"different device rejected");
+Check(FirmwareVerification.Evaluate(silentPlan,verifyDigest,verifyIntent,verifyAfter with{MachineType="12AC"}).ExitCode==2,"different machine type");
+Check(FirmwareVerification.Evaluate(silentPlan,verifyDigest,verifyIntent,verifyAfter with{LastBootUtc=verifyTime}).ExitCode==2,"boot before intent rejected");
+Check(FirmwareVerification.Evaluate(silentPlan,verifyDigest,verifyIntent with{Schema=1},verifyAfter).ExitCode==2,"legacy journal blocked");
+Check(FirmwareVerification.Evaluate(silentPlan,verifyDigest,verifyIntent with{PlanSha256=new string('B',64)},verifyAfter).ExitCode==2,"changed manifest pin");
+Check(FirmwareVerification.Evaluate(silentPlan,verifyDigest,verifyIntent with{Plan=silentPlan with{Files=[silentPlan.Files[0]]}},verifyAfter).ExitCode==2,"changed journal payload");
+Check(FirmwareVerification.Evaluate(silentPlan,verifyDigest,verifyIntent with{Plan=silentPlan with{Files=silentPlan.Files.Reverse().ToArray()}},verifyAfter,1).VendorExitCode==1,"equivalent payload and vendor exit retained");
 if(OperatingSystem.IsWindows()){
     string dir=Path.Combine(Path.GetTempPath(),"LenovoBIOSManager-tests-"+Guid.NewGuid());
     try{

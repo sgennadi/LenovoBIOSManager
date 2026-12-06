@@ -31,6 +31,7 @@ static int Help()
     firmware-extract <package-folder> <package-sha256> <signer-sha256> <adapter> --silent
     firmware-silent-manifest <package-folder> <adapter>
     firmware-install <package-folder> <approved-manifest-sha256> --silent
+    firmware-verify <package-folder> <approved-manifest-sha256> --silent
     firmware-inspect <package.exe> [expected-sha256]
     firmware-download <catalog-package-id> <expected-sha256> <local-parent>
     firmware-catalog <machine-type> <10|11>
@@ -194,6 +195,12 @@ try
             Message="Review package provenance, extraction, vendor silent switches and exact source/target versions before approving and distributing this hash."
         },Codec.Json));
         return 0;
+    }
+    if(args is ["firmware-verify",var verifyFolder,var verifyHash,"--silent"])
+    {
+        var report=FirmwareSilentInstaller.Verify(verifyFolder,verifyHash);
+        Console.WriteLine(JsonSerializer.Serialize(report,Codec.Json));
+        return report.ExitCode;
     }
     if(args is ["firmware-install",var silentPackage,var manifestHash,"--silent"])
     {
