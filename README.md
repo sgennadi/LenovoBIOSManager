@@ -350,6 +350,19 @@ Replace exact old/new values with those actually observed. Writes are limited to
 
 Before writing, the tool rescans and creates a JSON snapshot in %LOCALAPPDATA%\LenovoBIOSManager\Backups. This is an inventory, not a binary BIOS backup and not a guaranteed rollback. It stages one setting and calls save only on a literal successful stage result. It does not automatically discard changes, retry or reboot. A failed or interrupted write may leave pending changes. Inspect firmware and restart manually if appropriate; rescan after restart to verify. The application does not claim that a save is verified before reboot. The GUI allows at most one apply attempt per session. The mutex coordinates this application's concurrent processes only; other vendor tools are not controlled. Do not perform multiple writes without a restart and verification.
 
+## Active Directory and remote BIOS inventory (read-only pilot)
+
+Open **Remote / AD** on the main window, or use:
+
+    LenovoBIOSManager.Cli.exe ad-search dc.example.invalid PC- "OU=Clients,DC=example,DC=invalid" --silent
+    LenovoBIOSManager.Cli.exe remote-scan pc01.example.invalid --silent
+
+The directory lookup uses the current Windows credentials, explicit Kerberos on LDAP port 389 with signing and sealing, and no referrals or anonymous/NTLM fallback. Specify the actual DC FQDN and a nonempty literal computer-name prefix; optional base DN must be within the server's default naming context. Search is bounded to 200 objects; limited, duplicate or ambiguous results are flagged Partial. Disabled accounts, missing FQDNs and inconsistent names cannot be selected from the table for a remote query. Explicit target FQDN entry remains available. AD inventory is not a live hardware or availability test.
+
+Remote inventory connects to the requested computer with WMI/DCOM Packet Privacy and explicit Kerberos authority. It reads Windows identity first and requires a domain-joined host name matching the selected FQDN. Only identified Lenovo devices receive fixed read queries in root\wmi. The report contains model, product family, BIOS version, WMI classes, settings and password state; unavailable fields are marked partial. No remote method invocation, BIOS write, process launch, reboot, firewall or service changes; no local fallback. Requires existing authorized WMI/DCOM permissions, DNS/Kerberos and domain firewall configuration. WMI/DCOM timeouts are best effort, not a guaranteed whole-query deadline. No alternative credentials or password storage. Scan operates one target at a time and never automatically scans the discovered list. JSON output can be copied or exported without overwriting existing files. Directory and BIOS reports may contain internal infrastructure details.
+
+Exit codes: 0 complete, 2 unavailable/blocked or non-Lenovo, 3 partial. The CLI is noninteractive. CI tests input and identity policies, but an actual domain and remote Lenovo WMI connection are not yet validated. This is not remote BIOS mutation support.
+
 ## Roadmap
 
 - Validate actual ThinkCentre M700/M900 and current M-series generations; add model-specific capability adapter using observed firmware results. No guessed aliases.

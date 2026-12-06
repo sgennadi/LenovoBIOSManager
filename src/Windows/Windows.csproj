@@ -4,5 +4,6 @@
     <ProjectReference Include="../Core/Core.csproj" />
     <InternalsVisibleTo Include="LenovoBIOSManager.Windows.Integration" />
     <PackageReference Include="System.Management" Version="10.0.0" />
+    <PackageReference Include="System.DirectoryServices.Protocols" Version="10.0.0" />
   </ItemGroup>
 </Project>

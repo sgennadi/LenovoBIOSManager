@@ -7,6 +7,8 @@ static int Help()
     Console.WriteLine("""
     Lenovo BIOS Manager 0.1.0-preview.1 (unofficial)
     scan [--json]
+    ad-search <DC-FQDN> <computer-prefix> [base-DN] --silent
+    remote-scan <computer-FQDN> --silent
     export <new-file.json>
     winpe-iso <injection-folder> <wim-sha256> <local-parent> <auto|ADK-root> [--bootex] --silent
     iso-inspect <image.iso>
@@ -57,6 +59,18 @@ try
 {
     var provider = new WmiProvider();
     if (args.Length == 0 || args is ["--help"] or ["-h"]) return Help();
+    if(args.Length is 4 or 5&&args[0]=="ad-search"&&args[^1]=="--silent")
+    {
+        var result=ActiveDirectoryInventory.Search(args[1],args[2],args.Length==5?args[3]:null);
+        Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));
+        return result.Status=="Complete"?0:result.Status=="Partial"?3:2;
+    }
+    if(args is ["remote-scan",var remoteTarget,"--silent"])
+    {
+        var result=RemoteBiosInventory.Scan(remoteTarget);
+        Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));
+        return result.Status=="Complete"?0:result.Status=="Partial"?3:2;
+    }
     if (args is ["scan"] or ["scan", "--json"])
     {
         var scan = provider.Scan();

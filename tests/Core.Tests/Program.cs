@@ -528,6 +528,29 @@ Check(WinPeIsoPolicy.BootExCommand(@"C:\ADK\MakeWinPEMedia.cmd",@"C:\PE Work",@"
 Check(FirmwareRejected(()=>WinPeIsoPolicy.BootExCommand(@"C:\ADK\other.cmd",@"C:\PE",@"C:\PE\result.iso")),"only approved MakeWinPEMedia entry point");
 Check(FirmwareRejected(()=>WinPeIsoPolicy.BootExCommand(@"C:\ADK\MakeWinPEMedia.cmd",@"C:\PE",@"C:\PE\result&.iso")),"unsafe ISO output rejected");
 Check(WinPeIsoPolicy.IsBootExLoader("EFI/BOOT/BOOTX64.EFI")&&!WinPeIsoPolicy.IsBootExLoader("sources/boot.wim"),"only named EFI loaders may change");
+Check(DirectoryInventoryPolicy.ValidFqdn("pc01.example.invalid"),"remote domain FQDN accepted");
+Check(!DirectoryInventoryPolicy.ValidFqdn("192.0.2.1"),"remote IP blocked");
+Check(!DirectoryInventoryPolicy.ValidFqdn(@"\\pc01\root\wmi"),"arbitrary UNC namespace blocked");
+Check(!DirectoryInventoryPolicy.ValidFqdn("pc01"),"unqualified remote name blocked");
+Check(!DirectoryInventoryPolicy.ValidFqdn("test.localhost"),"localhost alias blocked");
+Check(!DirectoryInventoryPolicy.ValidFqdn("pc_.example.invalid"),"invalid DNS label blocked");
+Check(DirectoryInventoryPolicy.ComputerFilter("PC-01")=="(&(objectCategory=computer)(name=PC-01*))","fixed literal LDAP filter");
+Check(FirmwareRejected(()=>DirectoryInventoryPolicy.ComputerFilter("*)(objectClass=*)")),"LDAP filter injection blocked");
+Check(FirmwareRejected(()=>DirectoryInventoryPolicy.ComputerFilter("")),"unbounded LDAP search blocked");
+Check(DirectoryInventoryPolicy.DomainFromDn("DC=example,DC=invalid")=="example.invalid","domain naming context parsed");
+Check(DirectoryInventoryPolicy.DomainFromDn("OU=Test,DC=example,DC=invalid")==null,"non-domain naming context rejected");
+Check(DirectoryInventoryPolicy.ValidSearchBase("OU=Clients,DC=example,DC=invalid","DC=example,DC=invalid"),"OU inside domain");
+Check(!DirectoryInventoryPolicy.ValidSearchBase("DC=other,DC=invalid","DC=example,DC=invalid"),"foreign search base blocked");
+Check(DirectoryInventoryPolicy.InDomain("pc01.example.invalid","example.invalid"),"DNS domain boundary");
+Check(!DirectoryInventoryPolicy.InDomain("pc01.notexample.invalid","example.invalid"),"lookalike domain rejected");
+var adFixture=new DirectoryComputer("PC01","pc01.example.invalid","CN=PC01,DC=example,DC=invalid","Windows 11",true);
+Check(DirectoryInventoryPolicy.Eligible(adFixture,"example.invalid"),"enabled matching AD object");
+Check(!DirectoryInventoryPolicy.Eligible(adFixture with{Enabled=false},"example.invalid"),"disabled AD object not eligible");
+Check(!DirectoryInventoryPolicy.Eligible(adFixture with{DnsHostName="other.example.invalid"},"example.invalid"),"name mismatch not eligible");
+Check(DirectoryInventoryPolicy.IdentityMatches("pc01.example.invalid","PC01","example.invalid",true),"remote identity match");
+Check(!DirectoryInventoryPolicy.IdentityMatches("pc01.example.invalid","PC02","example.invalid",true),"remote name mismatch");
+Check(!DirectoryInventoryPolicy.IdentityMatches("pc01.example.invalid","PC01","example.invalid",false),"non-domain host blocked");
+Check(DirectoryInventoryPolicy.KerberosAuthority("PC01.example.invalid")=="Kerberos:HOST/pc01.example.invalid","fixed Kerberos authority");
 if(OperatingSystem.IsWindows()){
     string dir=Path.Combine(Path.GetTempPath(),"LenovoBIOSManager-tests-"+Guid.NewGuid());
     try{

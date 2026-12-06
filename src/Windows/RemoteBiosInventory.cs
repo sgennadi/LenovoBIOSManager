@@ -1,0 +1,107 @@
+using System.Globalization;
+using System.Management;
+using LenovoBiosManager.Core;
+
+namespace LenovoBiosManager.Windows;
+
+// Deliberately not IBiosProvider. This remote path exposes only fixed
+// read queries, never any firmware method invocation or write capability.
+public static class RemoteBiosInventory
+{
+    private static ManagementScope Scope(string target,string ns)
+    {
+        var options=new ConnectionOptions{
+            Authority=DirectoryInventoryPolicy.KerberosAuthority(target),
+            Authentication=AuthenticationLevel.PacketPrivacy,
+            Impersonation=ImpersonationLevel.Impersonate,
+            EnablePrivileges=false,Timeout=TimeSpan.FromSeconds(25)};
+        var scope=new ManagementScope(@"\\"+target+@"\"+ns,options);
+        scope.Connect();
+        return scope;
+    }
+    private static T[] Read<T>(ManagementScope scope,string query,int limit,Func<ManagementBaseObject,T> map)
+    {
+        using var search=new ManagementObjectSearcher(scope,new ObjectQuery(query),
+            new System.Management.EnumerationOptions{Timeout=TimeSpan.FromSeconds(25),ReturnImmediately=true,Rewindable=false});
+        using var rows=search.Get();
+        var result=new List<T>();
+        foreach(ManagementBaseObject row in rows)
+        {
+            using(row)
+            {
+                if(result.Count>=limit)throw new InvalidDataException("Remote query exceeded its row limit.");
+                result.Add(map(row));
+            }
+        }
+        return result.ToArray();
+    }
+    private static string Text(ManagementBaseObject row,string name)
+    {
+        object? value=row.Properties.Cast<PropertyData>().SingleOrDefault(p=>p.Name.Equals(name,StringComparison.OrdinalIgnoreCase))?.Value;
+        string text=Convert.ToString(value,CultureInfo.InvariantCulture)??"";
+        if(text.Length>16384)throw new InvalidDataException("Remote property exceeds size limit.");
+        return text;
+    }
+    public static RemoteInventoryReport Scan(string target)
+    {
+        if(!DirectoryInventoryPolicy.ValidFqdn(target))
+            return new("Blocked","A domain computer FQDN is required; no IP, UNC path or arbitrary WMI namespace.",target);
+        try
+        {
+            var cim=Scope(target,@"root\cimv2");
+            var identity=Read(cim,"SELECT Manufacturer,Model,DNSHostName,Domain,PartOfDomain,SystemFamily FROM Win32_ComputerSystem",1,
+                x=>(Manufacturer:Text(x,"Manufacturer"),Model:Text(x,"Model"),
+                    Host:Text(x,"DNSHostName"),Domain:Text(x,"Domain"),
+                    Joined:Text(x,"PartOfDomain").Equals("True",StringComparison.OrdinalIgnoreCase),
+                    Family:Text(x,"SystemFamily"))).Single();
+            if(!DirectoryInventoryPolicy.IdentityMatches(target,identity.Host,identity.Domain,identity.Joined))
+                return new("IdentityMismatch","Remote Windows identity did not match the selected domain computer. No vendor WMI query attempted.",target);
+            if(!identity.Manufacturer.Trim().Equals("LENOVO",StringComparison.OrdinalIgnoreCase))
+                return new("NotLenovo","Remote computer is not identified as Lenovo. Vendor WMI not accessed.",target,
+                    new Inventory(identity.Manufacturer,identity.Model,"Unknown",null,[],[],[],DateTimeOffset.UtcNow)
+                    {SystemFamily=identity.Family});
+            var warnings=new List<string>();
+            T Or<T>(Func<T> call,T fallback,string label)
+            {
+                try{return call();}
+                catch(Exception ex){warnings.Add(label+": "+ex.GetType().Name+": "+ex.Message);return fallback;}
+            }
+            string bios=Or(()=>Read(cim,"SELECT SMBIOSBIOSVersion FROM Win32_BIOS",1,x=>Text(x,"SMBIOSBIOSVersion")).Single(),"Unknown","BIOS version");
+            string product=Or(()=>Read(cim,"SELECT Version FROM Win32_ComputerSystemProduct",1,x=>Text(x,"Version")).Single(),"","Product");
+            string[] classes=[];Setting[] settings=[];uint? password=null;
+            try
+            {
+                var wmi=Scope(target,@"root\wmi");
+                classes=Or(()=>Read(wmi,"SELECT * FROM meta_class WHERE __CLASS LIKE 'Lenovo_%'",512,
+                    x=>x.ClassPath.ClassName).Where(x=>x.StartsWith("Lenovo_",StringComparison.OrdinalIgnoreCase))
+                    .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(x=>x,StringComparer.OrdinalIgnoreCase).ToArray(),[],"WMI classes");
+                settings=Or(()=>{
+                    var raw=Read(wmi,"SELECT CurrentSetting FROM Lenovo_BiosSetting",4096,x=>Text(x,"CurrentSetting"));
+                    var result=new List<Setting>();
+                    foreach(string value in raw)
+                    {
+                        if(string.IsNullOrWhiteSpace(value))continue;
+                        var setting=Codec.ParseSetting(value);
+                        if(setting is null){warnings.Add("Unrecognized BIOS setting row.");continue;}
+                        result.Add(setting);
+                    }
+                    return result.OrderBy(s=>s.Name,StringComparer.OrdinalIgnoreCase).ToArray();
+                },[],"BIOS settings");
+                password=Or<uint?>(()=>uint.TryParse(Read(wmi,"SELECT PasswordState FROM Lenovo_BiosPasswordSettings",1,
+                    x=>Text(x,"PasswordState")).Single(),NumberStyles.None,CultureInfo.InvariantCulture,out uint state)?state:null,
+                    null,"Password state");
+            }
+            catch(Exception ex){warnings.Add("Vendor namespace: "+ex.GetType().Name+": "+ex.Message);}
+            if(string.IsNullOrWhiteSpace(bios)||bios=="Unknown")warnings.Add("BIOS version unavailable.");
+            if(string.IsNullOrWhiteSpace(identity.Model))warnings.Add("Model unavailable.");
+            if(password is null)warnings.Add("Password state unknown.");
+            if(settings.Length==0)warnings.Add("No BIOS settings returned.");
+            if(classes.Length==0)warnings.Add("No Lenovo WMI classes discovered.");
+            var inventory=new Inventory(identity.Manufacturer,identity.Model,bios,password,classes,settings,
+                warnings.Distinct().ToArray(),DateTimeOffset.UtcNow){ProductName=product,SystemFamily=identity.Family};
+            return new(warnings.Count==0?"Complete":"Partial","Remote read-only inventory. No settings, passwords, services or firewall rules changed.",target,inventory);
+        }
+        catch(Exception ex){return new("Unavailable",
+            $"{ex.GetType().Name}: {ex.Message}. Verify DNS, Kerberos, WMI/DCOM access and firewall policy. No local fallback.",target);}
+    }
+}
