@@ -551,6 +551,20 @@ Check(DirectoryInventoryPolicy.IdentityMatches("pc01.example.invalid","PC01","ex
 Check(!DirectoryInventoryPolicy.IdentityMatches("pc01.example.invalid","PC02","example.invalid",true),"remote name mismatch");
 Check(!DirectoryInventoryPolicy.IdentityMatches("pc01.example.invalid","PC01","example.invalid",false),"non-domain host blocked");
 Check(DirectoryInventoryPolicy.KerberosAuthority("PC01.example.invalid")=="Kerberos:HOST/pc01.example.invalid","fixed Kerberos authority");
+Check(DirectoryNavigation.ParentDn(@"OU=Lab\, West,OU=Clients,DC=example,DC=invalid")=="OU=Clients,DC=example,DC=invalid","escaped comma OU parent");
+Check(DirectoryNavigation.ParentDn(@"OU=Lab\2C West,DC=example,DC=invalid")=="DC=example,DC=invalid","hex-escaped comma OU parent");
+Check(DirectoryNavigation.ParentDn(@"OU=Lab\\,DC=example,DC=invalid")=="DC=example,DC=invalid","escaped backslash OU parent");
+Check(DirectoryNavigation.ParentDn("OU=Broken\\")==null,"incomplete DN escape rejected");
+Check(DirectoryNavigation.IsChild("OU=Lab,OU=Clients,DC=example,DC=invalid","OU=Clients,DC=example,DC=invalid","DC=example,DC=invalid"),"immediate OU child");
+Check(!DirectoryNavigation.IsChild("OU=Sub,OU=Lab,OU=Clients,DC=example,DC=invalid","OU=Clients,DC=example,DC=invalid","DC=example,DC=invalid"),"grandchild rejected");
+Check(!DirectoryNavigation.IsChild("OU=Lab,DC=other,DC=invalid","DC=other,DC=invalid","DC=example,DC=invalid"),"foreign OU rejected");
+Check(DirectoryNavigation.ValidNode(new("Computers","CN=Computers,DC=example,DC=invalid","Container"),"DC=example,DC=invalid","DC=example,DC=invalid"),"default computer container accepted");
+Check(!DirectoryNavigation.ValidNode(new("Users","CN=Users,DC=example,DC=invalid","Unknown"),"DC=example,DC=invalid","DC=example,DC=invalid"),"unknown directory node rejected");
+Check(DirectoryNavigation.NormalizeController(@"\\DC01.example.invalid","example.invalid")=="dc01.example.invalid","DC Locator UNC normalization");
+Check(DirectoryNavigation.NormalizeController(@"\\192.0.2.1","example.invalid")==null,"DC Locator IP rejected");
+Check(DirectoryNavigation.NormalizeController(@"\\dc.other.invalid","example.invalid")==null,"wrong-domain locator candidate rejected");
+Check(DirectoryNavigation.ControllerChoices("dc01.example.invalid","example.invalid",["DC01.example.invalid","dc02.example.invalid","dc.other.invalid"])
+    .SequenceEqual(new[]{"dc01.example.invalid","dc02.example.invalid"}),"deduplicated same-domain DC candidates");
 if(OperatingSystem.IsWindows()){
     string dir=Path.Combine(Path.GetTempPath(),"LenovoBIOSManager-tests-"+Guid.NewGuid());
     try{

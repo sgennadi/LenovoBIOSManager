@@ -363,6 +363,19 @@ Remote inventory connects to the requested computer with WMI/DCOM Packet Privacy
 
 Exit codes: 0 complete, 2 unavailable/blocked or non-Lenovo, 3 partial. The CLI is noninteractive. CI tests input and identity policies, but an actual domain and remote Lenovo WMI connection are not yet validated. This is not remote BIOS mutation support.
 
+### Automatic domain discovery and OU browser
+
+    LenovoBIOSManager.Cli.exe ad-discover --silent
+    LenovoBIOSManager.Cli.exe ad-ou auto --silent
+    LenovoBIOSManager.Cli.exe ad-ou auto "OU=Clients,DC=example,DC=invalid" --silent
+    LenovoBIOSManager.Cli.exe ad-search auto PC- --silent
+
+In Remote / AD, Discover domain uses Windows DC Locator (DsGetDcNameW) and validates the selected DC with a signed/sealed Kerberos LDAP bind and RootDSE. It also reads a bounded list of enabled domain-controller computer records, including RODC records. Those names are candidates only, not verified reachable controllers. Selecting a different DC requires a fresh authenticated bind on the next query. Manual FQDN entry works without auto discovery. There is no automatic failover or credential fallback.
+
+Browse OU loads organizational units and ordinary containers one level at a time, including the default Computers container, and returns the selected DN to the search box. It supports escaped commas in DNs, validates immediate parent identity, limits each query to 500 children, and limits the GUI tree to 3,000 nodes and 32 nested levels. Partial results are reported; enter a known DN manually when necessary. No recursive automatic computer scan, directory write, firewall change, or remote firmware operation is performed. The existing literal prefix requirement and 200-computer search limit remain. All CLI commands are noninteractive with exit codes 0 complete, 2 blocked/unavailable, 3 partial. Tests simulate directory identity and DN navigation; actual DC discovery and GUI tree behavior require a live AD test environment.
+
+Reference: https://learn.microsoft.com/windows/win32/api/dsgetdc/nf-dsgetdc-dsgetdcnamew
+
 ## Roadmap
 
 - Validate actual ThinkCentre M700/M900 and current M-series generations; add model-specific capability adapter using observed firmware results. No guessed aliases.

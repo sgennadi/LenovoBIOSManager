@@ -4,35 +4,20 @@ using LenovoBiosManager.Core;
 
 namespace LenovoBiosManager.Windows;
 
-public static class ActiveDirectoryInventory
+public static partial class ActiveDirectoryInventory
 {
     public static DirectoryInventoryReport Search(string controller,string prefix,string? baseDn=null)
     {
         string? domain=null,scope=null;
         try
         {
-            if(!DirectoryInventoryPolicy.ValidFqdn(controller))
+            if(!controller.Equals("auto",StringComparison.OrdinalIgnoreCase)&&!DirectoryInventoryPolicy.ValidFqdn(controller))
                 return new("Blocked","Enter the domain controller's actual DNS FQDN, not an IP address or alias.");
             string filter=DirectoryInventoryPolicy.ComputerFilter(prefix);
-            // Use Windows logon identity only, with explicit Kerberos, signing
-            // and sealing; never retry anonymously or with a weaker bind.
-            using var ldap=new LdapConnection(new LdapDirectoryIdentifier(controller,389,true,false))
-                {AuthType=AuthType.Kerberos,AutoBind=false,Timeout=TimeSpan.FromSeconds(25)};
-            ldap.SessionOptions.ProtocolVersion=3;
-            ldap.SessionOptions.ReferralChasing=ReferralChasingOptions.None;
-            ldap.SessionOptions.Signing=true;
-            ldap.SessionOptions.Sealing=true;
-            ldap.Bind();
-            var root=(SearchResponse)ldap.SendRequest(new SearchRequest("","(objectClass=*)",
-                SearchScope.Base,"defaultNamingContext","dnsHostName"));
-            if(root.Entries.Count!=1||root.References.Count!=0)
-                throw new InvalidDataException("Ambiguous directory RootDSE.");
-            string nc=Value(root.Entries[0],"defaultNamingContext");
-            string actualDc=Value(root.Entries[0],"dnsHostName");
-            domain=DirectoryInventoryPolicy.DomainFromDn(nc);
-            if(domain is null||!actualDc.Equals(controller,StringComparison.OrdinalIgnoreCase)||
-                !DirectoryInventoryPolicy.InDomain(actualDc,domain))
-                throw new InvalidDataException("Directory identity does not match the requested DC.");
+            if(controller.Equals("auto",StringComparison.OrdinalIgnoreCase))
+                controller=LocateController(null,false).Controller;
+            using var ldap=Connect(controller,out string nc,out string actualDomain);
+            domain=actualDomain;
             scope=string.IsNullOrWhiteSpace(baseDn)?nc:baseDn;
             if(!DirectoryInventoryPolicy.ValidSearchBase(scope,nc))
                 throw new ArgumentException("Search base must be inside the DC's default domain naming context.");

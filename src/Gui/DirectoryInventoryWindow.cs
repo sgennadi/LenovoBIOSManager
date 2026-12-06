@@ -11,14 +11,15 @@ namespace LenovoBiosManager.Gui;
 
 internal sealed class DirectoryInventoryWindow:Window
 {
-    private readonly TextBox controller=new(),prefix=new(),baseDn=new(),host=new();
+    private readonly TextBox controller=new(){Text="auto"},prefix=new(),baseDn=new(),host=new();
     private readonly TextBlock status=new(){TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,6,0,6)};
     private readonly DataGrid computers=new(){AutoGenerateColumns=false,IsReadOnly=true,CanUserAddRows=false,
         SelectionMode=DataGridSelectionMode.Single,EnableRowVirtualization=true,MinHeight=100};
     private readonly TextBox report=new(){IsReadOnly=true,TextWrapping=TextWrapping.Wrap,
         VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
     private readonly Button search=MakeButton("Search AD"),scan=MakeButton("Read BIOS"),
-        copy=MakeButton("Copy JSON"),export=MakeButton("Export JSON..."),close=MakeButton("Close");
+        copy=MakeButton("Copy JSON"),export=MakeButton("Export JSON..."),close=MakeButton("Close"),
+        discover=MakeButton("Discover domain"),browse=MakeButton("Browse OU...");
     private readonly ProgressBar progress=new(){Height=6};
     private readonly StackPanel fields=new();
     private bool busy;
@@ -37,11 +38,11 @@ internal sealed class DirectoryInventoryWindow:Window
         heading.Children.Add(new TextBlock{Text="Remote BIOS inventory",FontSize=22,FontWeight=FontWeights.SemiBold});
         heading.Children.Add(new TextBlock{Text="Uses the current Windows credentials. LDAP Kerberos signing/sealing and WMI packet privacy. Read-only; no remote changes.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,3,0,8)});
         root.Children.Add(heading);
-        AddField("Domain controller FQDN",controller);
+        AddField("Domain controller (auto or FQDN)",controller);
         AddField("Computer name prefix",prefix);
         AddField("Search base DN (optional; default domain)",baseDn);
         var searchRow=new WrapPanel();
-        searchRow.Children.Add(search);
+        searchRow.Children.Add(discover);searchRow.Children.Add(browse);searchRow.Children.Add(search);
         fields.Children.Add(searchRow);
         var scroll=new ScrollViewer{Content=fields,MaxHeight=200,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
         Grid.SetRow(scroll,1);root.Children.Add(scroll);
@@ -69,13 +70,15 @@ internal sealed class DirectoryInventoryWindow:Window
             else host.Clear();
             Update();
         };
+        discover.Click+=async(_,_)=>await DiscoverAsync();
+        browse.Click+=async(_,_)=>await BrowseAsync();
         search.Click+=async(_,_)=>await SearchAsync();
         scan.Click+=async(_,_)=>await ScanAsync();
         copy.Click+=(_,_)=>{try{if(report.Text.Length>0)Clipboard.SetText(report.Text);}catch(Exception ex){status.Text=ex.Message;}};
         export.Click+=(_,_)=>Export();
         close.Click+=(_,_)=>Close();
         Closing+=(_,e)=>{if(busy){e.Cancel=true;status.Text="A network query is still running."; }};
-        status.Text="Enter the domain controller FQDN and a computer name prefix, or an exact target FQDN.";
+        status.Text="Discover the current domain, browse an OU, or enter a target FQDN. No automatic host scans.";
         Update();
     }
 
@@ -93,14 +96,53 @@ internal sealed class DirectoryInventoryWindow:Window
     private void Update()
     {
         fields.IsEnabled=computers.IsEnabled=host.IsEnabled=!busy;
-        search.IsEnabled=!busy&&DirectoryInventoryPolicy.ValidFqdn(controller.Text.Trim())&&
-            DirectoryInventoryPolicy.ValidPrefix(prefix.Text.Trim());
+        bool validController=controller.Text.Trim().Equals("auto",StringComparison.OrdinalIgnoreCase)||
+            DirectoryInventoryPolicy.ValidFqdn(controller.Text.Trim());
+        discover.IsEnabled=browse.IsEnabled=!busy&&validController;
+        search.IsEnabled=!busy&&validController&&DirectoryInventoryPolicy.ValidPrefix(prefix.Text.Trim());
         scan.IsEnabled=!busy&&DirectoryInventoryPolicy.ValidFqdn(host.Text.Trim());
         copy.IsEnabled=export.IsEnabled=!busy&&report.Text.Length>0;
         close.IsEnabled=!busy;progress.IsIndeterminate=busy;
     }
     private void Begin(string message){busy=true;report.Clear();status.Text=message;Update();}
     private void ShowReport(object value)=>report.Text=JsonSerializer.Serialize(value,Codec.Json);
+    private async Task<DirectoryContextReport?> DiscoverContext()
+    {
+        if(busy)return null;
+        string dc=controller.Text.Trim();
+        Begin("Discovering and authenticating a domain controller...");
+        try
+        {
+            var result=await Task.Run(()=>ActiveDirectoryInventory.Discover(dc));
+            ShowReport(result);status.Text=result.Status+": "+result.Message;
+            return result.Status is "Complete" or "Partial"?result:null;
+        }
+        catch(Exception ex){status.Text=ex.GetType().Name+": "+ex.Message;return null;}
+        finally{busy=false;Update();}
+    }
+    private async Task DiscoverAsync()
+    {
+        var context=await DiscoverContext();
+        if(context?.Controller is not string dc)return;
+        var dialog=new DirectoryControllerWindow(context){Owner=this};
+        if(dialog.ShowDialog()==true&&dialog.SelectedController is string selected)
+        {
+            controller.Text=selected;
+            baseDn.Text=context.NamingContext??"";
+            status.Text="Controller selected: "+selected+". The next LDAP query authenticates it independently.";
+        }
+    }
+    private async Task BrowseAsync()
+    {
+        var context=await DiscoverContext();
+        if(context?.Controller is not string dc||context.NamingContext is not string nc)return;
+        var dialog=new DirectoryOuWindow(dc,nc){Owner=this};
+        if(dialog.ShowDialog()==true&&dialog.SelectedDn is string dn)
+        {
+            controller.Text=dc;baseDn.Text=dn;
+            status.Text="Selected directory scope: "+dn;
+        }
+    }
     private async Task SearchAsync()
     {
         if(!search.IsEnabled)return;
