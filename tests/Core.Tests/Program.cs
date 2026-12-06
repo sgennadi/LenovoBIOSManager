@@ -565,6 +565,46 @@ Check(DirectoryNavigation.NormalizeController(@"\\192.0.2.1","example.invalid")=
 Check(DirectoryNavigation.NormalizeController(@"\\dc.other.invalid","example.invalid")==null,"wrong-domain locator candidate rejected");
 Check(DirectoryNavigation.ControllerChoices("dc01.example.invalid","example.invalid",["DC01.example.invalid","dc02.example.invalid","dc.other.invalid"])
     .SequenceEqual(new[]{"dc01.example.invalid","dc02.example.invalid"}),"deduplicated same-domain DC candidates");
+var remoteTargets=new[]{"PC01.example.invalid","pc02.example.invalid","pc03.example.invalid"};
+Check(RemoteBatchInventory.Targets([remoteTargets[0],remoteTargets[0].ToLowerInvariant(),remoteTargets[1]]).SequenceEqual(new[]{"pc01.example.invalid","pc02.example.invalid"}),"batch deduplicates explicit FQDNs");
+Check(FirmwareRejected(()=>RemoteBatchInventory.Targets(["*.example.invalid"])),"batch wildcard rejected");
+Check(FirmwareRejected(()=>RemoteBatchInventory.Targets([])),"empty batch rejected");
+Check(FirmwareRejected(()=>RemoteBatchInventory.Targets(Enumerable.Range(0,201).Select(i=>$"pc{i}.example.invalid"))),"batch target limit");
+int remoteActive=0,remotePeak=0;var remoteGate=new object();
+var remoteBatchTest=await RemoteBatchInventory.RunAsync(remoteTargets,2,target=>{
+    lock(remoteGate){remoteActive++;remotePeak=Math.Max(remotePeak,remoteActive);}
+    try
+    {
+        Thread.Sleep(20);
+        return new RemoteInventoryReport(target.StartsWith("pc02")?"NotLenovo":"Complete","fixture",target);
+    }
+    finally{lock(remoteGate)remoteActive--;}
+});
+Check(remotePeak>=1&&remotePeak<=2,"bounded batch concurrency");
+Check(remoteBatchTest.Status=="Complete"&&remoteBatchTest.CompleteCount==2&&remoteBatchTest.NonLenovoCount==1&&remoteBatchTest.ExitCode==0,"batch counts non-Lenovo as not applicable");
+Check(remoteBatchTest.Results.Select(r=>r.Target).SequenceEqual(remoteTargets.Select(t=>t.ToLowerInvariant())),"batch result order stable");
+var remoteFaultTest=await RemoteBatchInventory.RunAsync(remoteTargets,1,target=>{
+    if(target.StartsWith("pc01"))throw new IOException("fixture");
+    if(target.StartsWith("pc02"))return new RemoteInventoryReport("Complete","wrong target","other.example.invalid");
+    return new RemoteInventoryReport("Partial","fixture",target);
+});
+Check(remoteFaultTest.Status=="Partial"&&remoteFaultTest.IncompleteCount==3&&remoteFaultTest.ExitCode==3,"batch isolates failed and mismatched scans");
+using(var remoteCancel=new CancellationTokenSource())
+{
+    int remoteCalls=0;
+    var remoteCancelTest=await RemoteBatchInventory.RunAsync(remoteTargets,1,target=>{
+        remoteCalls++;remoteCancel.Cancel();
+        return new RemoteInventoryReport("Complete","fixture",target);
+    },cancellationToken:remoteCancel.Token);
+    Check(remoteCalls==1&&remoteCancelTest.CompleteCount==1&&remoteCancelTest.NotStartedCount==2&&remoteCancelTest.ExitCode==130,"cancel preserves active result and stops queue");
+}
+using(var remotePreCancel=new CancellationTokenSource())
+{
+    remotePreCancel.Cancel();
+    var remotePreCancelled=await RemoteBatchInventory.RunAsync(remoteTargets,4,_=>throw new InvalidOperationException(),
+        cancellationToken:remotePreCancel.Token);
+    Check(remotePreCancelled.NotStartedCount==3&&remotePreCancelled.ExitCode==130,"pre-cancelled batch invokes no provider");
+}
 if(OperatingSystem.IsWindows()){
     string dir=Path.Combine(Path.GetTempPath(),"LenovoBIOSManager-tests-"+Guid.NewGuid());
     try{

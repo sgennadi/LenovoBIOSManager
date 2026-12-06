@@ -376,6 +376,14 @@ Browse OU loads organizational units and ordinary containers one level at a time
 
 Reference: https://learn.microsoft.com/windows/win32/api/dsgetdc/nf-dsgetdc-dsgetdcnamew
 
+### Mass BIOS Inventory (read-only)
+
+Select multiple eligible computers in the AD results with Ctrl/Shift and choose Read selected. Review the target list and select 1, 2, 4 or 8 parallel queries (default 4). Start inventory explicitly. Each target uses the existing identity-checked Kerberos WMI reader; a non-Lenovo computer is classified as not applicable, not as a successful BIOS read. The results table shows status, model, BIOS, password state and settings count; select a row for its JSON details. Export JSON writes a new report containing all selected results and counts.
+
+    LenovoBIOSManager.Cli.exe remote-scan-batch C:\Admin\targets.json --parallel 4 --silent
+
+The UTF-8 JSON input is an array of explicit FQDN strings, for example ["pc01.example.invalid","pc02.example.invalid"]. No subnet, wildcard expansion, ping sweep, implicit enumeration or credential fallback. At most 200 targets, deduplicated case-insensitively; max 8 concurrent queries per process. Output is JSON on stdout. Exit 0 all targets evaluated (including non-Lenovo), 2 invalid input, 3 incomplete, 130 queued targets cancelled. Ctrl+C or Cancel queue stops claiming new targets; active synchronous WMI calls finish or return errors under existing best-effort timeouts. There is no guaranteed total time limit and no forced termination. Cancelled targets are retained as NotStarted. Each host's raw settings are bounded to 262,144 characters. No BIOS change, remote process launch, reboot, firewall change, retry or automatic scan of the entire directory. Parallelism and cancellation are simulated in CI; real domain/DCOM access and GUI behavior need validation. Start small before using larger batches.
+
 ## Roadmap
 
 - Validate actual ThinkCentre M700/M900 and current M-series generations; add model-specific capability adapter using observed firmware results. No guessed aliases.

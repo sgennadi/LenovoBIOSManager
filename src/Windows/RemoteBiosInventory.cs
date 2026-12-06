@@ -76,7 +76,13 @@ public static class RemoteBiosInventory
                     x=>x.ClassPath.ClassName).Where(x=>x.StartsWith("Lenovo_",StringComparison.OrdinalIgnoreCase))
                     .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(x=>x,StringComparer.OrdinalIgnoreCase).ToArray(),[],"WMI classes");
                 settings=Or(()=>{
-                    var raw=Read(wmi,"SELECT CurrentSetting FROM Lenovo_BiosSetting",4096,x=>Text(x,"CurrentSetting"));
+                    int totalChars=0;
+                    var raw=Read(wmi,"SELECT CurrentSetting FROM Lenovo_BiosSetting",4096,x=>{
+                        string value=Text(x,"CurrentSetting");
+                        totalChars=checked(totalChars+value.Length);
+                        if(totalChars>262144)throw new InvalidDataException("Remote BIOS settings exceed inventory size limit.");
+                        return value;
+                    });
                     var result=new List<Setting>();
                     foreach(string value in raw)
                     {

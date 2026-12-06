@@ -14,12 +14,12 @@ internal sealed class DirectoryInventoryWindow:Window
     private readonly TextBox controller=new(){Text="auto"},prefix=new(),baseDn=new(),host=new();
     private readonly TextBlock status=new(){TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,6,0,6)};
     private readonly DataGrid computers=new(){AutoGenerateColumns=false,IsReadOnly=true,CanUserAddRows=false,
-        SelectionMode=DataGridSelectionMode.Single,EnableRowVirtualization=true,MinHeight=100};
+        SelectionMode=DataGridSelectionMode.Extended,EnableRowVirtualization=true,MinHeight=100};
     private readonly TextBox report=new(){IsReadOnly=true,TextWrapping=TextWrapping.Wrap,
         VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
     private readonly Button search=MakeButton("Search AD"),scan=MakeButton("Read BIOS"),
         copy=MakeButton("Copy JSON"),export=MakeButton("Export JSON..."),close=MakeButton("Close"),
-        discover=MakeButton("Discover domain"),browse=MakeButton("Browse OU...");
+        discover=MakeButton("Discover domain"),browse=MakeButton("Browse OU..."),batch=MakeButton("Read selected...");
     private readonly ProgressBar progress=new(){Height=6};
     private readonly StackPanel fields=new();
     private bool busy;
@@ -54,7 +54,7 @@ internal sealed class DirectoryInventoryWindow:Window
         var scanArea=new StackPanel{Margin=new Thickness(0,8,0,6)};
         scanArea.Children.Add(new TextBlock{Text="Selected or explicit domain computer FQDN",Margin=new Thickness(0,0,0,3)});
         var scanRow=new DockPanel();
-        DockPanel.SetDock(scan,Dock.Right);scanRow.Children.Add(scan);scanRow.Children.Add(host);
+        DockPanel.SetDock(scan,Dock.Right);scanRow.Children.Add(scan);DockPanel.SetDock(batch,Dock.Right);scanRow.Children.Add(batch);scanRow.Children.Add(host);
         scanArea.Children.Add(scanRow);scanArea.Children.Add(status);scanArea.Children.Add(progress);
         Grid.SetRow(scanArea,3);root.Children.Add(scanArea);
         Grid.SetRow(report,4);root.Children.Add(report);
@@ -65,7 +65,7 @@ internal sealed class DirectoryInventoryWindow:Window
             input.TextChanged+=(_,_)=>{directory=null;computers.ItemsSource=null;host.Clear();Update();};
         host.TextChanged+=(_,_)=>Update();
         computers.SelectionChanged+=(_,_)=>{
-            if(computers.SelectedItem is DirectoryComputer item&&directory?.Domain is string domain&&
+            if(computers.SelectedItems.Count==1&&computers.SelectedItem is DirectoryComputer item&&directory?.Domain is string domain&&
                 DirectoryInventoryPolicy.Eligible(item,domain))host.Text=item.DnsHostName;
             else host.Clear();
             Update();
@@ -74,6 +74,7 @@ internal sealed class DirectoryInventoryWindow:Window
         browse.Click+=async(_,_)=>await BrowseAsync();
         search.Click+=async(_,_)=>await SearchAsync();
         scan.Click+=async(_,_)=>await ScanAsync();
+        batch.Click+=(_,_)=>OpenBatch();
         copy.Click+=(_,_)=>{try{if(report.Text.Length>0)Clipboard.SetText(report.Text);}catch(Exception ex){status.Text=ex.Message;}};
         export.Click+=(_,_)=>Export();
         close.Click+=(_,_)=>Close();
@@ -101,8 +102,24 @@ internal sealed class DirectoryInventoryWindow:Window
         discover.IsEnabled=browse.IsEnabled=!busy&&validController;
         search.IsEnabled=!busy&&validController&&DirectoryInventoryPolicy.ValidPrefix(prefix.Text.Trim());
         scan.IsEnabled=!busy&&DirectoryInventoryPolicy.ValidFqdn(host.Text.Trim());
+        batch.IsEnabled=!busy&&SelectedTargets().Length>0;
         copy.IsEnabled=export.IsEnabled=!busy&&report.Text.Length>0;
         close.IsEnabled=!busy;progress.IsIndeterminate=busy;
+    }
+    private string[] SelectedTargets()
+    {
+        if(directory?.Domain is not string domain||computers.SelectedItems.Count==0)return [];
+        var rows=computers.SelectedItems.OfType<DirectoryComputer>().ToArray();
+        if(rows.Length!=computers.SelectedItems.Count||rows.Any(r=>!DirectoryInventoryPolicy.Eligible(r,domain)))
+            return [];
+        return RemoteBatchInventory.Targets(rows.Select(r=>r.DnsHostName));
+    }
+    private void OpenBatch()
+    {
+        if(busy)return;
+        var targets=SelectedTargets();
+        if(targets.Length==0)return;
+        new RemoteBatchWindow(targets){Owner=this}.ShowDialog();
     }
     private void Begin(string message){busy=true;report.Clear();status.Text=message;Update();}
     private void ShowReport(object value)=>report.Text=JsonSerializer.Serialize(value,Codec.Json);

@@ -11,6 +11,7 @@ static int Help()
     ad-ou <auto|DC-FQDN> [base-DN] --silent
     ad-search <auto|DC-FQDN> <computer-prefix> [base-DN] --silent
     remote-scan <computer-FQDN> --silent
+    remote-scan-batch <targets.json> [--parallel <1-8>] --silent
     export <new-file.json>
     winpe-iso <injection-folder> <wim-sha256> <local-parent> <auto|ADK-root> [--bootex] --silent
     iso-inspect <image.iso>
@@ -78,6 +79,33 @@ try
         var result=ActiveDirectoryInventory.Search(args[1],args[2],args.Length==5?args[3]:null);
         Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));
         return result.Status=="Complete"?0:result.Status=="Partial"?3:2;
+    }
+    if(args.Length is 3 or 5&&args[0]=="remote-scan-batch"&&args[^1]=="--silent")
+    {
+        int degree=RemoteBatchInventory.DefaultParallelism;
+        if(args.Length==5&&(args[2]!="--parallel"||
+            !int.TryParse(args[3],System.Globalization.NumberStyles.None,System.Globalization.CultureInfo.InvariantCulture,out degree)||
+            degree<1||degree>RemoteBatchInventory.MaxParallelism))
+        {Console.Error.WriteLine("Parallelism must be 1-8.");return 2;}
+        string[] targets;
+        try
+        {
+            using var file=File.OpenRead(args[1]);
+            if(file.Length is <=0 or >131072)throw new InvalidDataException("Target JSON exceeds size limit.");
+            targets=RemoteBatchInventory.Targets(JsonSerializer.Deserialize<string[]>(file)??[]);
+        }
+        catch(Exception ex){Console.Error.WriteLine("Invalid target list: "+ex.Message);return 2;}
+        using var cancellation=new CancellationTokenSource();
+        ConsoleCancelEventHandler handler=(_,e)=>{e.Cancel=true;cancellation.Cancel();};
+        Console.CancelKeyPress+=handler;
+        try
+        {
+            var result=await RemoteBatchInventory.RunAsync(targets,degree,RemoteBiosInventory.Scan,null,cancellation.Token);
+            using var output=Console.OpenStandardOutput();
+            JsonSerializer.Serialize(output,result,Codec.Json);output.Flush();
+            return result.ExitCode;
+        }
+        finally{Console.CancelKeyPress-=handler;}
     }
     if(args is ["remote-scan",var remoteTarget,"--silent"])
     {
