@@ -14,15 +14,17 @@ public static class FirmwarePreflight
             try{checks.Add(read());}
             catch(Exception ex){checks.Add(new(name,"Blocked","Diagnostic unavailable ("+ex.GetType().Name+")."));}
         }
+        bool thinkPad=false;
         Observe("Hardware",()=>{
             var i=new WmiProvider().Scan();
             if(!i.IsLenovo||FirmwareCatalog.MachineType(i.Model) is null||string.IsNullOrWhiteSpace(i.BiosVersion)||i.BiosVersion=="Unknown")
                 return new("Hardware","Blocked","Lenovo model and installed BIOS not reliably detected.");
+            thinkPad=FirmwareReadiness.IsThinkPad(i.ProductName,i.SystemFamily);
             return new("Hardware",i.Warnings.Length==0?"Observed":"Review",$"{i.Model} | BIOS {i.BiosVersion}; inventory warnings: {i.Warnings.Length}. No package applicability established.");
         });
         Observe("Power",()=>{
             bool ok=GetSystemPowerStatus(out var status);
-            return FirmwareReadiness.Power(ok,status.Ac,status.Battery,status.Percentage);
+            return FirmwareReadiness.Power(ok,status.Ac,status.Battery,status.Percentage,thinkPad);
         });
         Observe("BitLocker",()=>{
             string drive=Path.GetPathRoot(Environment.SystemDirectory)?.TrimEnd('\\')??"";

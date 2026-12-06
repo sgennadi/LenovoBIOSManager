@@ -9,16 +9,31 @@ public sealed record FirmwareReadinessReport(DateTimeOffset CapturedAt,FirmwareD
 }
 public static class FirmwareReadiness
 {
-    public static FirmwareDiagnostic Power(bool known,byte ac,byte batteryFlag,byte percentage)
+    // Lenovo CDRT BIOS/UEFI Deployment Guide documents the WINUPTP
+    // low-battery warning below 25%; package-specific requirements still apply.
+    public const byte ThinkPadWarningThreshold=25;
+    public static bool IsThinkPad(string? productName,string? systemFamily)
+    {
+        string identity=$"{productName} {systemFamily}";
+        return identity.Contains("ThinkPad",StringComparison.OrdinalIgnoreCase)&&
+            !identity.Contains("ThinkCentre",StringComparison.OrdinalIgnoreCase)&&
+            !identity.Contains("ThinkStation",StringComparison.OrdinalIgnoreCase)&&
+            !identity.Contains("IdeaPad",StringComparison.OrdinalIgnoreCase);
+    }
+    public static FirmwareDiagnostic Power(bool known,byte ac,byte batteryFlag,byte percentage,bool thinkPad=false)
     {
         if(!known||ac!=1)return new("Power","Blocked",ac==0&&known?
             "AC power disconnected.":"AC power status unavailable.");
         if(batteryFlag==128)return new("Power","Observed","AC online; Windows reports no system battery. Confirm stable power.");
         if(batteryFlag==255||(batteryFlag&~15)!=0||percentage>100)
             return new("Power","Blocked","Battery status unavailable or inconsistent.");
-        if((batteryFlag&6)!=0||percentage<50)
-            return new("Power","Blocked",$"AC online; battery {percentage}%. Below conservative preview threshold or low/critical flag.");
-        return new("Power","Observed",$"AC online; battery {percentage}%. Verify the exact Lenovo package's power requirements.");
+        if((batteryFlag&6)!=0)
+            return new("Power","Blocked",$"AC online; battery {percentage}%. Windows reports a low or critical battery.");
+        if(!thinkPad)
+            return new("Power","Review",$"AC online; battery {percentage}%. Verify the exact Lenovo package battery requirement; no universal threshold assumed.");
+        if(percentage<ThinkPadWarningThreshold)
+            return new("Power","Blocked",$"AC online; battery {percentage}%. Below Lenovo WINUPTP's documented 25% warning threshold.");
+        return new("Power","Observed",$"AC online; battery {percentage}%. Meets WINUPTP's warning threshold; stricter package requirements still apply.");
     }
     public static FirmwareDiagnostic Encryption(EncryptionReadiness volume)
     {

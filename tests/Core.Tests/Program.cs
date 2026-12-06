@@ -370,8 +370,15 @@ Check(FirmwareReadiness.Power(true,1,128,255).Status=="Observed","desktop AC obs
 Check(FirmwareReadiness.Power(true,0,1,100).Status=="Blocked","AC disconnected");
 Check(FirmwareReadiness.Power(true,255,128,255).Status=="Blocked","unknown AC");
 Check(FirmwareReadiness.Power(true,1,255,100).Status=="Blocked","unknown battery");
-Check(FirmwareReadiness.Power(true,1,8,49).Status=="Blocked","battery below preview threshold");
-Check(FirmwareReadiness.Power(true,1,8,75).Status=="Observed","charging battery adequate for preview");
+Check(FirmwareReadiness.IsThinkPad("ThinkPad T14","ThinkPad"),"ThinkPad identity");
+Check(FirmwareReadiness.IsThinkPad("ThinkPad X1 Yoga","ThinkPad"),"ThinkPad Yoga identity");
+Check(!FirmwareReadiness.IsThinkPad("ThinkCentre M90q","ThinkCentre"),"desktop identity");
+Check(!FirmwareReadiness.IsThinkPad("ThinkPad","ThinkCentre"),"ambiguous family");
+Check(FirmwareReadiness.Power(true,1,8,24,true).Status=="Blocked","ThinkPad below 25 percent");
+Check(FirmwareReadiness.Power(true,1,8,25,true).Status=="Observed","ThinkPad 25 percent boundary");
+Check(FirmwareReadiness.Power(true,1,8,49,true).Status=="Observed","previous 50 percent heuristic removed");
+Check(FirmwareReadiness.Power(true,1,8,75).Status=="Review","unknown battery model requires package review");
+Check(FirmwareReadiness.Power(true,0,1,100,true).Status=="Blocked","ThinkPad AC required");
 Check(FirmwareReadiness.Power(true,1,4,99).Status=="Blocked","critical flag overrides percent");
 Check(FirmwareReadiness.Encryption(new(true,0,0,"fixture")).Status=="Observed","conversion zero protection off");
 Check(FirmwareReadiness.Encryption(new(true,1,1,"fixture")).Status=="Review","active BitLocker needs review");
