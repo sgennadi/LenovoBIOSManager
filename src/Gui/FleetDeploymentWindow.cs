@@ -20,6 +20,8 @@ internal sealed class FleetDeploymentWindow:Window
     private readonly string[] targets;
     private readonly DataGrid grid=Table(),settings=Table();
     private readonly ComboBox parallelism=new(){ItemsSource=new[]{1,2,4,8},SelectedItem=4,Width=65};
+    private readonly ComboBox authorization=new(){ItemsSource=new[]{"Password-free","Existing SVP"},SelectedIndex=0,MinWidth=130,
+        Margin=new Thickness(8,0,0,0)};
     private readonly TextBox source=new(){IsReadOnly=true},digest=new(){IsReadOnly=true,TextWrapping=TextWrapping.Wrap};
     private readonly TextBlock profileInfo=new(){TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,3,0,6)},
         status=new(){TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,6,0,6)},
@@ -53,7 +55,7 @@ internal sealed class FleetDeploymentWindow:Window
         head.Children.Add(pathRow);head.Children.Add(profileInfo);
         var controls=new WrapPanel();
         controls.Children.Add(new TextBlock{Text="Parallel queries",VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,8,0)});
-        controls.Children.Add(parallelism);controls.Children.Add(plan);controls.Children.Add(cancel);
+        controls.Children.Add(parallelism);controls.Children.Add(authorization);controls.Children.Add(plan);controls.Children.Add(cancel);
         head.Children.Add(controls);head.Children.Add(status);head.Children.Add(progress);
         root.Children.Add(head);
 
@@ -80,6 +82,13 @@ internal sealed class FleetDeploymentWindow:Window
             status.Text="Cancelling queued plans; active WMI queries must return.";
         };
         grid.SelectionChanged+=(_,_)=>ShowDetail();
+        authorization.SelectionChanged+=(_,_)=>{
+            if(operation is not null||saving)return;
+            manifest=null;digest.Clear();
+            grid.ItemsSource=targets.Select(TargetRow.Pending).ToArray();
+            status.Text="Authorization mode changed. Prepare a new read-only plan.";
+            ShowDetail();Update();
+        };
         export.Click+=async(_,_)=>await ExportAsync();
         copy.Click+=(_,_)=>{try{if(digest.Text.Length>0)Clipboard.SetText(digest.Text);}
             catch(Exception ex){status.Text=ex.Message;}};
@@ -100,7 +109,7 @@ internal sealed class FleetDeploymentWindow:Window
     private void Update()
     {
         bool idle=operation is null&&!saving;
-        browse.IsEnabled=parallelism.IsEnabled=close.IsEnabled=idle;
+        browse.IsEnabled=parallelism.IsEnabled=authorization.IsEnabled=close.IsEnabled=idle;
         plan.IsEnabled=idle&&profile is not null;
         cancel.IsEnabled=operation is not null&&!operation.IsCancellationRequested;
         export.IsEnabled=idle&&manifest is not null;
@@ -131,7 +140,8 @@ internal sealed class FleetDeploymentWindow:Window
     {
         if(grid.SelectedItem is TargetRow row&&row.Result is not null)
         {
-            detail.Text=row.Target+": "+row.Message;
+            detail.Text=row.Target+": "+row.Message+
+                (row.Result.SvpInterface is string mode?" Existing SVP / "+mode+".":"");
             settings.ItemsSource=row.Result.Plan?.Rows;
         }
         else{detail.Text="Select a prepared target to inspect its individual plan.";settings.ItemsSource=null;}
@@ -141,13 +151,14 @@ internal sealed class FleetDeploymentWindow:Window
     {
         if(operation is not null||saving||profile is null||parallelism.SelectedItem is not int degree)return;
         var selectedProfile=profile;
+        bool withSvp=authorization.SelectedIndex==1;
         using var cts=new CancellationTokenSource();
         operation=cts;manifest=null;digest.Clear();
         grid.ItemsSource=targets.Select(TargetRow.Pending).ToArray();ShowDetail();
         status.Text="Reading remote identity, firmware settings and supported choices...";Update();
         try
         {
-            manifest=await FleetProfileDeployment.PlanAsync(selectedProfile,targets,RemoteBiosInventory.PlanProfile,
+            manifest=await FleetProfileDeployment.PlanAsync(selectedProfile,targets,(target,p)=>RemoteBiosInventory.PlanProfile(target,p,withSvp),
                 degree,cts.Token);
             grid.ItemsSource=manifest.Targets.Select(TargetRow.From).ToArray();
             status.Text=manifest.ReadyCount+" ready, "+manifest.AlreadyMatchedCount+" already matched, "+

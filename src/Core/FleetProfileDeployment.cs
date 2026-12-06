@@ -5,7 +5,7 @@ namespace LenovoBiosManager.Core;
 
 public sealed record FleetManifestExport(string Path,string Sha256,int ReadyCount,int AlreadyMatchedCount,int BlockedCount);
 public sealed record FleetProfileTarget(string Target,string Status,string Message,string? DeviceHash=null,
-    SmartProfilePlan? Plan=null);
+    SmartProfilePlan? Plan=null,string? SvpInterface=null,uint? SvpState=null);
 public sealed record FleetProfileManifest(int Schema,DateTimeOffset CreatedUtc,SmartProfile Profile,FleetProfileTarget[] Targets)
 {
     public int ReadyCount=>Targets.Count(t=>t.Status=="Ready");
@@ -16,12 +16,14 @@ public sealed record FleetProfileManifest(int Schema,DateTimeOffset CreatedUtc,S
 public static class FleetProfileDeployment
 {
     public static FleetProfileTarget Prepare(string target,string deviceHash,SmartProfile profile,
-        Inventory inventory,Func<string,string[]> selections)
+        Inventory inventory,Func<string,string[]> selections,bool withSvp=false)
     {
         if(!DirectoryInventoryPolicy.ValidFqdn(target)||!WimReadiness.IsSha256(deviceHash))
             return new(target,"Blocked","Target identity unavailable.");
         SmartProfiles.Validate(profile);
-        if(!inventory.IsLenovo||inventory.Warnings.Length!=0||inventory.PasswordState!=0||
+        var capability=withSvp?AuthenticatedSettings.Inspect(inventory):null;
+        if(!inventory.IsLenovo||inventory.Warnings.Length!=0||
+            (withSvp?capability?.Eligible!=true:inventory.PasswordState!=0)||
             inventory.Settings.Length==0||
             !string.Equals(profile.SourceModel,inventory.Model,StringComparison.OrdinalIgnoreCase)||
             !string.Equals(profile.SourceBios,inventory.BiosVersion,StringComparison.OrdinalIgnoreCase)||
@@ -29,11 +31,12 @@ public static class FleetProfileDeployment
             profile.SourceBios.Equals("Unknown",StringComparison.OrdinalIgnoreCase)||
             profile.Settings.Any(s=>inventory.Settings.Count(x=>x.Name.Equals(s.Name,StringComparison.OrdinalIgnoreCase))!=1))
             return new(target,"Blocked","Incomplete, protected, ambiguous or incompatible Lenovo inventory.");
-        var plan=SmartProfiles.Plan(profile,inventory,selections);
+        var plan=SmartProfiles.Plan(profile,inventory,selections,withSvp);
         var reason=ProfileApplyPolicy.BlockReason(profile,plan);
         return reason is not null?new(target,"Blocked",reason,deviceHash,plan):
             new(target,plan.AllMatched?"AlreadyMatched":"Ready",
-                "Read-only plan; no write attempted. A fresh local validation is required.",deviceHash,plan);
+                "Read-only plan; no write attempted. A fresh local validation is required.",deviceHash,plan,
+                capability?.Mode,withSvp?inventory.PasswordState:null);
     }
 
     public static bool SameInventory(Inventory a,Inventory b)=>
@@ -77,14 +80,14 @@ public static class FleetProfileDeployment
             .Where(g=>g.Count()>1).Select(g=>g.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
         rows=rows.Select(r=>r.DeviceHash is not null&&duplicate.Contains(r.DeviceHash)?
             new FleetProfileTarget(r.Target,"Blocked","Duplicate device fingerprint in selected fleet."):r).ToArray();
-        var manifest=new FleetProfileManifest(1,DateTimeOffset.UtcNow,profile,rows);
+        var manifest=new FleetProfileManifest(rows.Any(r=>r.SvpInterface is not null)?2:1,DateTimeOffset.UtcNow,profile,rows);
         Validate(manifest);
         return manifest;
     }
 
     public static void Validate(FleetProfileManifest manifest)
     {
-        if(manifest.Schema!=1||manifest.CreatedUtc==default||manifest.Profile is null||manifest.Targets is null||
+        if(manifest.Schema is not (1 or 2)||manifest.CreatedUtc==default||manifest.Profile is null||manifest.Targets is null||
             manifest.Targets.Length is <1 or >RemoteBatchInventory.MaxTargets||
             manifest.Targets.Any(r=>r is null||!DirectoryInventoryPolicy.ValidFqdn(r.Target)||
                 r.Status is not ("Ready" or "AlreadyMatched" or "Blocked" or "NotStarted"))||
@@ -93,11 +96,59 @@ public static class FleetProfileDeployment
         SmartProfiles.Validate(manifest.Profile);
         var eligible=manifest.Targets.Where(r=>r.Status is "Ready" or "AlreadyMatched").ToArray();
         if(eligible.Any(r=>!WimReadiness.IsSha256(r.DeviceHash)||r.Plan is null||
-                r.Plan.AuthorizationMode!="PasswordFree"||r.Plan.Rows is null||r.Plan.Rows.Any(x=>x is null)||
+                !ValidAuthorization(manifest.Schema,r)||r.Plan.Rows is null||r.Plan.Rows.Any(x=>x is null)||
                 ProfileApplyPolicy.BlockReason(manifest.Profile,r.Plan) is not null||
                 r.Plan.AllMatched!=(r.Status=="AlreadyMatched"))||
             eligible.Select(r=>r.DeviceHash).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=eligible.Length)
             throw new InvalidDataException("Invalid eligible target plan or duplicate device fingerprint.");
+    }
+
+    private static bool ValidAuthorization(int schema,FleetProfileTarget row)
+    {
+        if(row.Plan?.AuthorizationMode=="PasswordFree")
+            return row.SvpInterface is null&&row.SvpState is null;
+        return schema==2&&row.Plan?.AuthorizationMode=="ExistingSVP"&&
+            row.SvpInterface is ("Opcode" or "Legacy")&&row.SvpState is uint mask&&
+            (mask&2u)!=0&&(mask&~67u)==0;
+    }
+
+    public static bool SameAuthorization(FleetProfileTarget approved,FleetProfileTarget current)=>
+        approved.Plan?.AuthorizationMode==current.Plan?.AuthorizationMode&&
+        approved.SvpInterface==current.SvpInterface&&approved.SvpState==current.SvpState;
+
+    // Bounded, single ASCII password from an explicit trusted local producer.
+    // A newline must be followed by EOF. No trimming, echo or diagnostics
+    // containing the supplied input. The returned managed string is transient.
+    public static string ReadSvp(TextReader input,AuthenticatedSettingCapability capability)
+    {
+        char[] buffer=new char[64];int count=0;
+        try
+        {
+            while(true)
+            {
+                int value=input.Read();
+                if(value==-1)break;
+                if(value=='\r')
+                {
+                    if(input.Read()!='\n'||input.Read()!=-1)
+                        throw new InvalidDataException("Expected one SVP line and EOF.");
+                    break;
+                }
+                if(value=='\n')
+                {
+                    if(input.Read()!=-1)throw new InvalidDataException("Expected one SVP line and EOF.");
+                    break;
+                }
+                if(count==buffer.Length||value<33||value>126)
+                    throw new InvalidDataException("Unsupported SVP input format.");
+                buffer[count++]=(char)value;
+            }
+            string password=new(buffer,0,count);
+            if(!AuthenticatedSettings.SafePassword(capability,password))
+                throw new InvalidDataException("Unsupported SVP input format.");
+            return password;
+        }
+        finally{Array.Clear(buffer);}
     }
 
     // One export implementation for both UI and CLI. Serialize once and
@@ -119,10 +170,11 @@ public static class FleetProfileDeployment
         if(!WimReadiness.IsSha256(hash)||!input.CanSeek||input.Length is <=0 or >33554432)
             throw new InvalidDataException("Approved manifest SHA-256 and bounded seekable input required.");
         input.Position=0;
-        if(!Convert.ToHexString(SHA256.HashData(input)).Equals(hash,StringComparison.OrdinalIgnoreCase))
+        byte[] bytes=new byte[checked((int)input.Length)];
+        input.ReadExactly(bytes);
+        if(input.ReadByte()!=-1||!Convert.ToHexString(SHA256.HashData(bytes)).Equals(hash,StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Approved fleet manifest SHA-256 mismatch.");
-        input.Position=0;
-        var manifest=JsonSerializer.Deserialize<FleetProfileManifest>(input,Codec.Json)
+        var manifest=JsonSerializer.Deserialize<FleetProfileManifest>(bytes,Codec.Json)
             ??throw new InvalidDataException("Missing fleet profile manifest.");
         Validate(manifest);
         return manifest;

@@ -11,11 +11,11 @@ public static class AuthenticatedSettingManager
         return new AuthenticatedSettingService(new WmiProvider(),mode=>new Session(mode))
             .Apply(approved,change,password,WmiProvider.BackupDirectory);
     }
-    public static ProfileApplyResult ApplyProfile(SmartProfile profile,SmartProfilePlan approved,Inventory inventory,string password)
+    public static ProfileApplyResult ApplyProfile(SmartProfile profile,SmartProfilePlan approved,Inventory inventory,string password,string? backupDirectory=null)
     {
         if(!WmiProvider.IsAdministrator())return new("Blocked","Administrator rights required.",0,false);
         return new ProfileApplyService(new WmiProvider()).ApplyAuthenticated(profile,approved,inventory,password,
-            WmiProvider.BackupDirectory,mode=>new Session(mode));
+            backupDirectory??WmiProvider.BackupDirectory,mode=>new Session(mode));
     }
     private sealed class Session:IAuthenticatedSettingSession
     {

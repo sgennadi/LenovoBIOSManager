@@ -24,7 +24,9 @@ public static partial class RemoteBiosInventory
         return(target.ToLowerInvariant(),hash);
     }
 
-    public static FleetProfileTarget PlanProfile(string target,SmartProfile profile)
+    public static FleetProfileTarget PlanProfile(string target,SmartProfile profile)=>PlanProfile(target,profile,false);
+
+    public static FleetProfileTarget PlanProfile(string target,SmartProfile profile,bool withSvp)
     {
         if(!DirectoryInventoryPolicy.ValidFqdn(target))return new(target,"Blocked","Explicit target FQDN required.");
         try
@@ -62,7 +64,7 @@ public static partial class RemoteBiosInventory
                         .Distinct(StringComparer.Ordinal).ToArray();
                 }).Single();
             }
-            var plan=FleetProfileDeployment.Prepare(target,identity.DeviceHash,profile,initial.Inventory,Selections);
+            var plan=FleetProfileDeployment.Prepare(target,identity.DeviceHash,profile,initial.Inventory,Selections,withSvp);
             if(plan.Status=="Blocked")return plan;
             var fresh=Scan(target);
             if(fresh.Status!="Complete"||fresh.Inventory is null||
@@ -80,7 +82,7 @@ public sealed record FleetLocalApplyReport(string Status,string Message,int Exit
 
 public static class FleetProfileLocalDeployment
 {
-    public static FleetLocalApplyReport Apply(string manifestPath,string approvedHash,string journalParent)
+    public static FleetLocalApplyReport Apply(string manifestPath,string approvedHash,string journalParent,TextReader? secretInput=null)
     {
         string? target=null,journal=null;bool intent=false;
         FleetLocalApplyReport Block(string message)=>new("Blocked",message,2,target,journal);
@@ -92,10 +94,14 @@ public static class FleetProfileLocalDeployment
             var local=RemoteBiosInventory.DeploymentIdentity(new ManagementScope(@"root\cimv2"));
             target=local.Target;
             var row=FleetProfileDeployment.Select(manifest,target,local.DeviceHash,DateTimeOffset.UtcNow);
+            bool protectedPlan=row.Plan?.AuthorizationMode=="ExistingSVP";
+            if(protectedPlan!=(secretInput is not null))
+                return Block("Explicit --stdin is required only for an ExistingSVP plan.");
             var provider=new WmiProvider();
             var current=provider.Scan();
-            var check=FleetProfileDeployment.Prepare(target,local.DeviceHash,manifest.Profile,current,provider.Selections);
-            if(check.Plan is null||check.Status!=row.Status||!ProfileApplyPolicy.SamePlan(row.Plan!,check.Plan))
+            var check=FleetProfileDeployment.Prepare(target,local.DeviceHash,manifest.Profile,current,provider.Selections,protectedPlan);
+            if(check.Plan is null||check.Status!=row.Status||!FleetProfileDeployment.SameAuthorization(row,check)||
+                !ProfileApplyPolicy.SamePlan(row.Plan!,check.Plan))
                 return Block("Local plan differs from the approved plan; prepare a new manifest.");
             if(row.Status=="AlreadyMatched")return new("AlreadyMatched","All selected values already match. No write attempted.",0,target);
             string parent=Path.GetFullPath(journalParent);
@@ -112,6 +118,16 @@ public static class FleetProfileLocalDeployment
             journal=Path.Combine(attempt,"Attempt.json");
             if(RemoteBiosInventory.DeploymentIdentity(new ManagementScope(@"root\cimv2"))!=local)
                 return Block("Local identity changed before application.");
+            string? secret=null;
+            if(protectedPlan)
+            {
+                try{secret=FleetProfileDeployment.ReadSvp(secretInput!,AuthenticatedSettings.Inspect(current));}
+                catch(Exception){return Block("Invalid or unavailable SVP input. No firmware operation started.");}
+            }
+            // No password is included in the intent, plan or outcome.
+            if(RemoteBiosInventory.DeploymentIdentity(new ManagementScope(@"root\cimv2"))!=local||
+                manifest.CreatedUtc<DateTimeOffset.UtcNow.AddHours(-24))
+                return Block("Identity changed or manifest expired before application.");
             using(var stream=new FileStream(journal,FileMode.CreateNew,FileAccess.Write,FileShare.None))
             {
                 JsonSerializer.Serialize(stream,new{Schema=1,CreatedUtc=DateTimeOffset.UtcNow,Target=target,
@@ -122,7 +138,14 @@ public static class FleetProfileLocalDeployment
             intent=true;
             // Existing guarded local service performs a new scan, exact plan
             // comparison, backup, final validation, stage and single Save.
-            var result=new ProfileApplyService(provider).Apply(manifest.Profile,row.Plan!,attempt);
+            ProfileApplyResult result;
+            try
+            {
+                result=protectedPlan?
+                    AuthenticatedSettingManager.ApplyProfile(manifest.Profile,row.Plan!,current,secret!,attempt):
+                    new ProfileApplyService(provider).Apply(manifest.Profile,row.Plan!,attempt);
+            }
+            finally{secret=null;}
             int code=result.Status=="AlreadyMatched"?0:result.Status=="SavedPendingReboot"?3010:result.Status=="Blocked"?2:3;
             var report=new FleetLocalApplyReport(result.Status,result.Message,code,target,journal,result);
             using(var output=new FileStream(Path.Combine(attempt,"Outcome.json"),FileMode.CreateNew,FileAccess.Write,FileShare.None))

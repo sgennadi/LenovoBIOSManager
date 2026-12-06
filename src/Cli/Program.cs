@@ -12,8 +12,8 @@ static int Help()
     ad-search <auto|DC-FQDN> <computer-prefix> [base-DN] --silent
     remote-scan <computer-FQDN> --silent
     remote-scan-batch <targets.json> [--parallel <1-8>] --silent
-    fleet-profile-plan <targets.json> <profile.json> <new-manifest.json> --silent
-    fleet-profile-apply <manifest.json> <approved-sha256> <local-journal-parent> --silent
+    fleet-profile-plan <targets.json> <profile.json> <new-manifest.json> [--existing-svp] --silent
+    fleet-profile-apply <manifest.json> <approved-sha256> <local-journal-parent> [--stdin] --silent
     compliance-profile <batch.json> <profile.json> --silent
     compliance-snapshot <batch.json> <reference.json> --silent
     export <new-file.json>
@@ -111,8 +111,11 @@ try
         }
         finally{Console.CancelKeyPress-=handler;}
     }
-    if(args is ["fleet-profile-plan",var targetList,var fleetProfilePath,var fleetOutput,"--silent"])
+    if(args.Length is 5 or 6&&args[0]=="fleet-profile-plan"&&args[^1]=="--silent"&&
+        (args.Length==5||args[4]=="--existing-svp"))
     {
+        string targetList=args[1],fleetProfilePath=args[2],fleetOutput=args[3];
+        bool withSvp=args.Length==6;
         string[] targets;
         using(var stream=File.OpenRead(targetList))
         {
@@ -125,7 +128,7 @@ try
         Console.CancelKeyPress+=handler;
         try
         {
-            var manifest=await FleetProfileDeployment.PlanAsync(profile,targets,RemoteBiosInventory.PlanProfile,
+            var manifest=await FleetProfileDeployment.PlanAsync(profile,targets,(target,p)=>RemoteBiosInventory.PlanProfile(target,p,withSvp),
                 cancellation:cancellation.Token);
             var exported=FleetProfileDeployment.Export(fleetOutput,manifest);
             Console.WriteLine(JsonSerializer.Serialize(new{Status="PreparedForReview",exported.Path,
@@ -134,9 +137,13 @@ try
         }
         finally{Console.CancelKeyPress-=handler;}
     }
-    if(args is ["fleet-profile-apply",var fleetManifest,var fleetHash,var fleetJournal,"--silent"])
+    if(args.Length is 5 or 6&&args[0]=="fleet-profile-apply"&&args[^1]=="--silent"&&
+        (args.Length==5||args[4]=="--stdin"))
     {
-        var result=FleetProfileLocalDeployment.Apply(fleetManifest,fleetHash,fleetJournal);
+        bool withSvp=args.Length==6;
+        if(withSvp&&!Console.IsInputRedirected)
+        {Console.Error.WriteLine("Existing SVP requires redirected stdin from a trusted local producer.");return 2;}
+        var result=FleetProfileLocalDeployment.Apply(args[1],args[2],args[3],withSvp?Console.In:null);
         Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));
         return result.ExitCode;
     }

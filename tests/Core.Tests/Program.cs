@@ -693,6 +693,29 @@ try
         Check(FleetProfileDeployment.LoadApproved(deployFile,deployExport.Sha256).ReadyCount==1,"existing export preserved");
 }
 finally{Directory.Delete(deployExportDir,true);}
+var fleetSvpReady=FleetProfileDeployment.Prepare(deployTarget,deployHash,deployProfile,authSettingInventory,_=>choices,true);
+Check(fleetSvpReady.Status=="Ready"&&fleetSvpReady.Plan?.AuthorizationMode=="ExistingSVP"&&
+    fleetSvpReady.SvpInterface=="Opcode"&&fleetSvpReady.SvpState==2,"fleet existing SVP opcode plan");
+var fleetLegacyInventory=authSettingInventory with{Classes=[..valid.Classes,"Lenovo_SetBiosPassword"]};
+var fleetLegacyReady=FleetProfileDeployment.Prepare(deployTarget,deployHash,deployProfile,fleetLegacyInventory,_=>choices,true);
+Check(fleetLegacyReady.Status=="Ready"&&fleetLegacyReady.SvpInterface=="Legacy","fleet legacy SVP plan");
+Check(!FleetProfileDeployment.SameAuthorization(fleetSvpReady,fleetLegacyReady),"fleet changed SVP interface rejected");
+Check(!FleetProfileDeployment.SameAuthorization(fleetSvpReady,fleetSvpReady with{SvpState=3}),"fleet changed password mask rejected");
+Check(FleetProfileDeployment.Prepare(deployTarget,deployHash,deployProfile,valid,_=>choices,true).Status=="Blocked","explicit existing SVP requires SVP");
+Check(FleetProfileDeployment.Prepare(deployTarget,deployHash,deployProfile,authSettingInventory with{PasswordState=130},_=>choices,true).Status=="Blocked","fleet certificate protection excluded");
+var fleetProtectedManifest=await FleetProfileDeployment.PlanAsync(deployProfile,[deployTarget],
+    (target,profile)=>FleetProfileDeployment.Prepare(target,deployHash,profile,authSettingInventory,_=>choices,true));
+Check(fleetProtectedManifest.Schema==2&&fleetProtectedManifest.ReadyCount==1,"protected fleet manifest schema");
+Check(FirmwareRejected(()=>FleetProfileDeployment.Validate(fleetProtectedManifest with{Schema=1})),"schema 1 cannot authorize protected plan");
+Check(FirmwareRejected(()=>FleetProfileDeployment.Validate(fleetProtectedManifest with{Targets=[fleetSvpReady with{SvpInterface=null}]})),"missing protected mode blocked");
+Check(FirmwareRejected(()=>FleetProfileDeployment.Validate(fleetProtectedManifest with{Targets=[fleetSvpReady with{SvpState=130}]})),"invalid protected mask blocked");
+Check(FleetProfileDeployment.ReadSvp(new StringReader("TestOnly1\r\n"),authSettingCapability)=="TestOnly1","bounded stdin CRLF");
+Check(FleetProfileDeployment.ReadSvp(new StringReader("TestOnly1"),authSettingCapability)=="TestOnly1","stdin EOF without newline");
+Check(FirmwareRejected(()=>FleetProfileDeployment.ReadSvp(new StringReader("TestOnly1\nExtra"),authSettingCapability)),"multiple password lines rejected");
+Check(FirmwareRejected(()=>FleetProfileDeployment.ReadSvp(new StringReader(new string('A',65)),authSettingCapability)),"oversized SVP rejected");
+Check(FirmwareRejected(()=>FleetProfileDeployment.ReadSvp(new StringReader("Test;1"),authSettingCapability)),"opcode delimiter rejected");
+Check(FirmwareRejected(()=>FleetProfileDeployment.ReadSvp(new StringReader(""),authSettingCapability)),"empty SVP rejected");
+Check(FirmwareRejected(()=>FleetProfileDeployment.ReadSvp(new StringReader("Test!1"),authLegacy)),"legacy punctuation rejected");
 if(OperatingSystem.IsWindows()){
     string dir=Path.Combine(Path.GetTempPath(),"LenovoBIOSManager-tests-"+Guid.NewGuid());
     try{

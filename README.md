@@ -406,6 +406,17 @@ Review the manifest and distribute its approved SHA-256 independently through a 
 
 In Remote / AD, select the intended eligible computers and choose Plan deployment. Load an existing Smart Profile, inspect its reference model, BIOS and setting count, and prepare plans with 1, 2, 4 or 8 parallel read queries. Cancel queue stops new requests and preserves returned plans. The table displays Ready, AlreadyMatched, Blocked or NotStarted and the exact per-device plan rows. Export manifest saves the same format as the CLI and displays its SHA-256 for independent review; existing files are never overwritten. The hash identifies the exported bytes, not an approval or a signature. A failed export may leave a partial file; do not distribute it. The GUI does not execute remote or local BIOS writes, publish GPOs, handle passwords or reboot computers. Use the existing fleet-profile-apply command only in a separately authorized local deployment workflow. CI does not verify live AD/WMI or WPF scaling.
 
+### Fleet deployment with an existing Supervisor Password
+
+    LenovoBIOSManager.Cli.exe fleet-profile-plan targets.json profile.json new-manifest.json --existing-svp --silent
+    LenovoBIOSManager.Cli.exe fleet-profile-apply approved-manifest.json APPROVED_SHA256 C:\TrustedJournals --stdin --silent
+
+Existing SVP is an explicit alternative to the default password-free pilot. The GUI offers the same planning choice. It accepts only supported Lenovo families with a known existing SVP and the previously implemented Opcode or Legacy authentication API. Disk, certificate or unknown protection is blocked. A schema-2 protected manifest binds each eligible plan to its observed interface and password-state flags as well as its FQDN and SMBIOS UUID fingerprint. The local apply command requires explicit --stdin for a protected plan; it will not silently fall back to another mode. The original schema-1 password-free path remains supported without --stdin.
+
+Only a trusted local secret producer should supply one supported ASCII password via redirected standard input, followed by EOF (optional LF or CRLF). No credential is accepted as a command-line argument, stored in the manifest, or explicitly written to logs. Do not use plaintext files, shared scripts, GPO parameters, environment variables, or an untrusted producer as a password source. The producer must close its stream; stdin reading can block if it does not. This is an input interface, not an encrypted secret broker. An approved AlreadyMatched target does not consume a password. Passwords remain transient cleartext strings in managed memory and local WMI buffers; memory erasure cannot be guaranteed. The supported password subset follows the existing guarded local authentication policy.
+
+The local operation repeats identity, auth capability, plan, firmware selection, backup and pre-write validation, uses the existing protected batch stage/authenticate/save implementation, and records an attempt before mutation. Failed authentication or uncertain results stop; there is no retry, password discovery, alternate authentication, reboot or remote credential transmission. This only applies the narrow existing pilot setting allow-list and does not change the SVP itself. Hardware and real domain validation are required before rollout.
+
 ## Roadmap
 
 - Validate actual ThinkCentre M700/M900 and current M-series generations; add model-specific capability adapter using observed firmware results. No guessed aliases.
