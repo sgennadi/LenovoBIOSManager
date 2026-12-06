@@ -45,6 +45,12 @@ internal sealed class WimPreparationWindow : Window
         inspectIso.IsEnabled=prepareIso.IsEnabled=WmiProvider.IsAdministrator();
         var network=new Button{Content="Download from FOG / HTTP(S)...",Padding=new Thickness(10,4,10,4),Margin=new Thickness(0,0,8,6),IsEnabled=WmiProvider.IsAdministrator()};
         isoButtons.Children.Add(network);
+        var builder=new Button{Content="WinPE ISO Builder...",Padding=new Thickness(10,4,10,4),Margin=new Thickness(0,0,8,6)};
+        isoButtons.Children.Add(builder);
+        builder.Click+=(_,_)=>{
+            if(busy)return;
+            new WinPeIsoBuilderWindow(wim.Text.Trim(),destination.Text.Trim()){Owner=this}.ShowDialog();
+        };
         network.Click+=(_,_)=>{
             if(busy)return;
             var dialog=new NetworkWimWindow(destination.Text.Trim(),backup.IsChecked==true){Owner=this};

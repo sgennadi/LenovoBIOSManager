@@ -216,6 +216,12 @@ References:
 - https://learn.microsoft.com/windows-hardware/manufacture/desktop/oscdimg-command-line-options
 - https://learn.microsoft.com/windows-hardware/manufacture/desktop/winpe-create-usb-bootable-drive
 
+### Graphical WinPE ISO Builder
+
+Open WinPE / WIM, then WinPE ISO Builder. Select the trusted local output parent, installed ADK root (auto by default) and optional Windows UEFI CA 2023 profile. Prepare WIM accepts the source WIM, the separate WinPE CLI (automatically located in the standard release layout if present), and independently approved SHA-256 values for both. Use standard ADK boot.wim selects the standard en-us AMD64 ADK source when present; other languages/images can be browsed explicitly.
+
+Prepare WIM installs missing matching components using the selected ADK and fills the Create ISO tab only from a successfully verified injection result. Prepare WIM + ISO runs both stages in sequence; a failed injection never invokes ISO creation. Create ISO can also use an independently reviewed existing injection folder and approved WIM digest. Original source and tool changes clear their expected digest fields. Changing the prepared folder clears the approved WIM digest. The GUI runs the existing backends on a worker thread, displays an indeterminate stage indicator and JSON report, and prevents normal window closure during servicing. No automatic elevation, reboot or firmware write. Use a trusted administrator-controlled NTFS parent; ordinary user-owned directories can be rejected by existing ACL policy. The CLI interfaces and silent behavior are unchanged. Compilation checks the WPF wiring; real GUI scaling, ADK servicing and physical boot still require validation.
+
 ## Windows UEFI CA 2023 WinPE ISO (experimental)
 
     LenovoBIOSManager.Cli.exe winpe-iso C:\TrustedWorkspace\PE-GUID WIM_SHA256 C:\TrustedWorkspace auto --bootex --silent
