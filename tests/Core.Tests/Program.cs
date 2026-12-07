@@ -933,6 +933,23 @@ Check(FirmwareRejected(()=>FirmwareReportingInfrastructurePolicy.Validate(infraP
 Check(FirmwareRejected(()=>FirmwareReportingInfrastructurePolicy.Destination(@"D:\Protected\..",infraPlan)),"invalid parent path rejected");
 var clientSetup=FirmwareClientSetupPolicy.Rebuild(infraPlan,infraPlan.CreatedUtc);
 Check(clientSetup.TaskName==infraPlan.TaskName&&clientSetup.TaskXml==infraPlan.TaskXml,"client setup reconstructs exact fixed task");
+Check(DeploymentHealthPolicy.TaskDifference(clientSetup,clientSetup.TaskXml)==null,"health task matches template");
+Check(DeploymentHealthPolicy.TaskDifference(clientSetup,clientSetup.TaskXml.Replace("firmware-publish-result","firmware-run-approved-wave"))!=null,"changed reporting action rejected");
+Check(DeploymentHealthPolicy.TaskDifference(clientSetup,clientSetup.TaskXml.Replace("IgnoreNew","Parallel"))!=null,"parallel task policy rejected");
+Check(DeploymentHealthPolicy.TaskDifference(clientSetup,clientSetup.TaskXml.Replace("PT2H","PT1H"))!=null,"changed interval rejected");
+Check(DeploymentHealthPolicy.TaskDifference(clientSetup,clientSetup.TaskXml.Replace("PT15M","PT1H"))!=null,"changed task limit rejected");
+Check(DeploymentHealthPolicy.TaskDifference(clientSetup,clientSetup.TaskXml.Replace("HighestAvailable","LeastPrivilege"))!=null,"changed run level rejected");
+Check(DeploymentHealthPolicy.TaskDifference(clientSetup,"<!DOCTYPE Task [<!ENTITY e SYSTEM 'file:///ignored'>]><Task>&e;</Task>")!=null,"DTD rejected");
+Check(DeploymentHealthPolicy.TaskDifference(clientSetup,clientSetup.TaskXml.Replace("PT2M","PT120S"))==null,"equivalent delay accepted");
+var healthFixture=new DeploymentHealthReport(jobNow,jobNow,"qa.example.invalid","LocalSystem",[new("DNS","Pass","fixture","fixture")],true);
+Check(healthFixture.Status=="ChecksPassed"&&healthFixture.ExitCode==0,"health passing observations");
+Check((healthFixture with{Completed=false}).ExitCode==2,"incomplete health blocked");
+Check((healthFixture with{Checks=[]}).ExitCode==3,"empty health not passing");
+Check((healthFixture with{Checks=[new("SMB","Review","fixture","fixture")]}).ExitCode==3,"uncertain health needs review");
+Check((healthFixture with{Checks=[new("AD","Error","fixture","fixture")]}).ExitCode==2,"failed health blocked");
+Check((healthFixture with{Cancelled=true}).ExitCode==130,"cancelled health");
+Check((healthFixture with{Completed=false,NotTargeted=true}).Status=="NotTargeted","non-target health");
+
 Check(clientSetup.JobPath==@"C:\ProgramData\LenovoBIOSManager\Job.json"&&clientSetup.Spool==@"C:\ProgramData\LenovoBIOSManager\ReportSpool","client setup extracts literal protected paths");
 Check(FirmwareRejected(()=>FirmwareClientSetupPolicy.Rebuild(infraPlan with{TaskXml="<Task/>"},infraPlan.CreatedUtc)),"arbitrary task XML blocked");
 Check(FirmwareRejected(()=>FirmwareClientSetupPolicy.Rebuild(infraPlan with{ClientArguments=infraPlan.ClientArguments.Replace("firmware-publish-result","firmware-run-approved-wave")},infraPlan.CreatedUtc)),"firmware execution not a reporting task");

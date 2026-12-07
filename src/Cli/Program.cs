@@ -60,6 +60,7 @@ static int Help()
     fleet-reporting-plan <job.json> <reviewed-job-sha256> <Silent.json> <approved-manifest-sha256> <auto|DC-FQDN> <report-share-root> <client-cli-path> <client-job-path> <client-spool-path> <empty-export-directory> --silent
     reporting-infrastructure <ReportingPlan.json> <reviewed-plan-sha256> <existing-local-parent> <check|apply> --silent
     reporting-client-setup <ReportingPlan.json> <reviewed-plan-sha256> <approved-cli-sha256> <check|apply> --silent
+    deployment-health <ReportingPlan.json> <reviewed-plan-sha256> <approved-cli-sha256> --silent
     firmware-dashboard <report-folder> --silent
     firmware-dashboard <report-folder> <job.json> <reviewed-job-sha256> --silent
     auth-setting-status
@@ -428,6 +429,18 @@ try
         var dashboard=FirmwareDashboard.Import(args[1],now,job,args.Length==5?args[3]:null);
         Console.WriteLine(JsonSerializer.Serialize(dashboard,Codec.Json));
         return dashboard.Truncated||dashboard.Issues.Length>0?3:0;
+    }
+    if(args is ["deployment-health",var healthPlan,var healthHash,var healthCli,"--silent"])
+    {
+        using var cancellation=new CancellationTokenSource();
+        ConsoleCancelEventHandler handler=(_,e)=>{e.Cancel=true;cancellation.Cancel();};
+        Console.CancelKeyPress+=handler;
+        try
+        {
+            var report=await DeploymentHealth.InspectAsync(healthPlan,healthHash,healthCli,token:cancellation.Token);
+            Console.WriteLine(JsonSerializer.Serialize(report,Codec.Json));return report.ExitCode;
+        }
+        finally{Console.CancelKeyPress-=handler;}
     }
     if(args is ["reporting-client-setup",var clientSetupPlan,var clientSetupPin,var clientSetupExePin,var clientSetupMode,"--silent"]&&clientSetupMode is ("check" or "apply"))
     {

@@ -29,6 +29,7 @@ public partial class MainWindow : Window
         DirectoryButton.IsEnabled = !busy;
         DashboardButton.IsEnabled = !busy;
         ClientSetupButton.IsEnabled = !busy;
+        HealthButton.IsEnabled = !busy;
         ThemePicker.IsEnabled = !busy;
         PasswordButton.IsEnabled = !busy && !writeAttempted;
         ExportButton.IsEnabled = !busy && inventory?.Settings.Length > 0;
@@ -91,6 +92,10 @@ public partial class MainWindow : Window
         var dialog=new SmartProfileWindow(inventory,!writeAttempted){Owner=this};
         dialog.ShowDialog();
         if(dialog.WriteAttempted){writeAttempted=true;await ScanAsync();Status.Text="Profile operation attempted. Verify firmware before further writes.";}
+    }
+    private void HealthClick(object sender,RoutedEventArgs e)
+    {
+        if(!busy)new DeploymentHealthWindow(){Owner=this}.ShowDialog();
     }
     private void ClientSetupClick(object sender,RoutedEventArgs e)
     {

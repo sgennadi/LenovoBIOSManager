@@ -106,12 +106,12 @@ public static class FirmwareClientSetup
         if(drive.DriveType!=DriveType.Fixed||!drive.DriveFormat.Equals("NTFS",StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Fixed local NTFS required.");
     }
-    private static void RequireLocalFile(string path)
+    internal static void RequireLocalFile(string path)
     {
         FixedNtfs(path);
         BootPathTrust.RequireTrusted(Path.GetDirectoryName(path)!,Path.GetFileName(path));
     }
-    private static bool NeedsDirectory(string path)
+    internal static bool NeedsDirectory(string path)
     {
         FixedNtfs(path);
         string parent=Path.GetDirectoryName(path)??throw new InvalidDataException("Dedicated child directory required.");

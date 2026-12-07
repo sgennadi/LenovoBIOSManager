@@ -553,6 +553,14 @@ Use the unexpired reviewed reporting plan, independently approved hash of the in
 
 The command reconstructs the fixed reporting-only task XML, rejects arbitrary commands or XML, verifies the local job roster and hardware identity and re-resolves the exact AD computer SID. Non-target clients skip changes. Check uses the local Task Scheduler COM validation-only flag. Apply repeats prerequisites and creates a new task as SYSTEM with a protected task ACL and create-only registration; no overwrite or explicit Run. The reporting schedule may run when due, possibly immediately. The GUI enables Apply after a successful check on the same inputs for five minutes and requests explicit confirmation; CLI apply remains silent. Task lifetime is the original plan's 72-hour window, not extended by setup. Failure after creation begins may leave partial resources; inspect them instead of automatically replacing or rolling back. The CLI is not copied or installed, and no firmware execution, stage job, reboot, GPO change or service installation is part of setup. Native Task Scheduler validation, actual SYSTEM report publication, directory ACLs and visual DPI testing must be tested on Windows before production.
 
+### Deployment Health Check
+
+Open **Advanced → Deployment Health** or run elevated on the intended Windows client:
+
+    LenovoBIOSManager.Cli.exe deployment-health REPORTING_PLAN_JSON REVIEWED_PLAN_SHA256 APPROVED_CLI_SHA256 --silent
+
+Checks the unexpired pinned reporting plan and original job, device identity, DNS for DC and report server, signed/sealed Kerberos LDAP and computer SID, installed CLI digest, protected NTFS spool and pending report integrity, protected attempt journal, own SMB directory read access, registered reporting task action, actual SYSTEM service-account principal and selected task settings/triggers, last scheduler result and current Lenovo catalog package metadata. After validated targeting, independent checks continue after failures. Initial invalid plan, job or device identity prevents further checks. GUI provides recommendations, cancellation and new JSON export. Exit 0 = ChecksPassed or NotTargeted, 2 = Blocked, 3 = ReviewRequired, 130 = Cancelled. Native calls may delay cancellation. This is not a full task ACL audit, task execution, package signature check or proof of SMB encryption, write rights or isolation. Interactive SMB access requires review because it does not prove access as SYSTEM. No firmware execution, repair, test writes, configuration changes or automatic retry. Real domain, Windows task normalization, native APIs and hardware testing are still required.
+
 ## Roadmap
 
 - Validate actual ThinkCentre M700/M900 and current M-series generations; add model-specific capability adapter using observed firmware results. No guessed aliases.
