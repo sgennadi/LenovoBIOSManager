@@ -4,7 +4,7 @@ using LenovoBiosManager.Core;
 namespace LenovoBiosManager.Windows;
 
 public sealed record FirmwareCacheResult(string Status,string Message,string? PackagePath=null,
-    FirmwareCacheEntry? Entry=null,FirmwareSignatureReport? Signature=null);
+    FirmwareCacheEntry? Entry=null,FirmwareSignatureReport? Signature=null,string? InstalledBios=null,string? Comparison=null);
 
 // Dedicated administrator-controlled local NTFS cache. Never executes a package.
 public static class FirmwarePackageCache
@@ -16,9 +16,14 @@ public static class FirmwarePackageCache
         IProgress<TransferProgress>? progress=null,CancellationToken token=default)=>
         PrepareAsync(machineType,windowsVersion,packageId,sha256,certificateSha256,cacheDirectory,
             progress,token,shareRoot:shareRoot);
+    public static Task<FirmwareCacheResult> InspectLocalAsync(string machineType,string windowsVersion,
+        string packageId,string sha256,string certificateSha256,string cacheDirectory,CancellationToken token=default)=>
+        PrepareAsync(machineType,windowsVersion,packageId,sha256,certificateSha256,cacheDirectory,
+            token:token,verifyOnly:true);
+
     public static async Task<FirmwareCacheResult> PrepareAsync(string machineType,string windowsVersion,
         string packageId,string sha256,string certificateSha256,string cacheDirectory,
-        IProgress<TransferProgress>? progress=null,CancellationToken token=default,FirmwareCandidate? preview=null,string? shareRoot=null)
+        IProgress<TransferProgress>? progress=null,CancellationToken token=default,FirmwareCandidate? preview=null,string? shareRoot=null,bool verifyOnly=false)
     {
         string? stage=null,partial=null,stagedExe=null,manifest=null;
         bool createdStage=false;
@@ -30,6 +35,7 @@ public static class FirmwarePackageCache
             if(machineType.Length!=4||FirmwareCatalog.MachineType(machineType)!=machineType)
                 throw new ArgumentException("Canonical four-character Lenovo machine type required.");
             _=FirmwareCatalog.CatalogUri(machineType,windowsVersion);
+            if(verifyOnly&&shareRoot is not null)throw new ArgumentException("Local inspection cannot use a share.");
             if(shareRoot is not null)shareRoot=FirmwareSharePolicy.ShareRoot(shareRoot);
             cacheDirectory=Path.GetFullPath(cacheDirectory);
             string root=Path.GetPathRoot(cacheDirectory)??throw new InvalidDataException("Missing cache drive.");
@@ -42,12 +48,16 @@ public static class FirmwarePackageCache
                 throw new InvalidDataException("Use a dedicated cache directory, not the drive root.");
             CheckDirectory(cacheDirectory);
             token.ThrowIfCancellationRequested();
-            progress?.Report(new(shareRoot is null?"Refreshing target Lenovo catalog":"Verifying local Lenovo identity and catalog",0,0));
-            var catalog=shareRoot is null?
+            bool localIdentity=verifyOnly||shareRoot is not null;
+            progress?.Report(new(localIdentity?"Verifying local Lenovo identity and catalog":"Refreshing target Lenovo catalog",0,0));
+            var catalog=!localIdentity?
                 await FirmwareUpdates.CheckAsync(machineType,windowsVersion,"Unknown",token).ConfigureAwait(false):
                 await FirmwareUpdates.CheckLocalAsync(token).ConfigureAwait(false);
             if(catalog.MachineType!=machineType||catalog.WindowsVersion!=windowsVersion)
                 throw new InvalidDataException("Unexpected target catalog.");
+            if(localIdentity&&(string.IsNullOrWhiteSpace(catalog.InstalledBios)||
+                catalog.InstalledBios.Equals("Unknown",StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidDataException("Installed BIOS revision unavailable.");
             var entry=FirmwareCachePolicy.Create(catalog,packageId,sha256,certificateSha256);
             if(preview is not null&&!FirmwareCachePolicy.SamePackage(preview,entry.Candidate))
                 throw new InvalidDataException("The catalog package changed since the preview. Check catalogs again.");
@@ -56,8 +66,14 @@ public static class FirmwarePackageCache
             string lockPath=Path.Combine(cacheDirectory,entry.Sha256+".lock");
 
             // Persistent lock file. Do not unlink while other processes may open it.
-            if(File.Exists(lockPath))CheckFile(lockPath);
-            using var cacheLock=new FileStream(lockPath,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);
+            if(verifyOnly&&!Directory.Exists(folder)&&!File.Exists(folder))
+                return new("Missing","Local cache entry not found; inspection does not download packages.",
+                    Entry:entry,InstalledBios:catalog.InstalledBios,
+                    Comparison:FirmwareCatalog.Compare(catalog.InstalledBios,entry.Candidate.Version));
+            if(verifyOnly||File.Exists(lockPath))CheckFile(lockPath);
+            using var cacheLock=verifyOnly?
+                new FileStream(lockPath,FileMode.Open,FileAccess.Read,FileShare.None):
+                new FileStream(lockPath,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);
             CheckFile(lockPath);
             token.ThrowIfCancellationRequested();
             if(Directory.Exists(folder)||File.Exists(folder))
@@ -80,8 +96,15 @@ public static class FirmwarePackageCache
                 token.ThrowIfCancellationRequested();
                 if(!Verified(entry,signature))
                     return new("Rejected","Cached package failed current hash, trust or pinned signer verification. Existing entry preserved.",null,entry,signature);
-                return new("ReusedForReview","Fresh catalog, package hash, Windows trust and pinned signer verified. No installer launched.",savedExe,entry,signature);
+                return new(verifyOnly?"VerifiedForReview":"ReusedForReview",
+                    "Fresh catalog, package hash, Windows trust and pinned signer verified. No installer launched.",
+                    savedExe,entry,signature,localIdentity?catalog.InstalledBios:null,
+                    localIdentity?FirmwareCatalog.Compare(catalog.InstalledBios,entry.Candidate.Version):null);
             }
+            if(verifyOnly)
+                return new("Missing","Local cache entry no longer exists; inspection does not download packages.",
+                    Entry:entry,InstalledBios:catalog.InstalledBios,
+                    Comparison:FirmwareCatalog.Compare(catalog.InstalledBios,entry.Candidate.Version));
             stage=Path.Combine(cacheDirectory,".staging-"+Guid.NewGuid().ToString("N"));
             if(Directory.Exists(stage)||File.Exists(stage))throw new IOException("Staging collision.");
             Directory.CreateDirectory(stage);createdStage=true;

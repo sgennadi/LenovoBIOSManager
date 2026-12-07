@@ -392,6 +392,27 @@ var installDiagnostics=new FirmwareReadinessReport(DateTimeOffset.UtcNow,
     new[]{"Hardware","Power","BitLocker","Pending restart","UEFI","Windows boot manager"}
     .Select(n=>new FirmwareDiagnostic(n,"Observed","fixture")).Append(new("Vendor prerequisites","Review","fixture")).ToArray());
 Check(FirmwareDownloadPolicy.PackageName(firmwareFixture)=="test.exe","retain original Lenovo package filename");
+Check(FirmwareClientReadiness.Evaluate("VerifiedForReview","Higher revision (review)",installDiagnostics).Status=="CandidateForReview","verified client preliminary readiness");
+Check(FirmwareClientReadiness.Evaluate("VerifiedForReview","Higher revision (review)",installDiagnostics).ExitCode==0,"candidate for review exit code");
+Check(FirmwareClientReadiness.Evaluate("Missing","Higher revision (review)",installDiagnostics).ExitCode==2,"missing local package blocks readiness");
+Check(FirmwareClientReadiness.Evaluate("ReusedForReview","Higher revision (review)",installDiagnostics).ExitCode==2,"requires explicit current local inspection");
+Check(FirmwareClientReadiness.Evaluate("Rejected","Higher revision (review)",installDiagnostics).Status=="Blocked","rejected package blocks readiness");
+Check(FirmwareClientReadiness.Evaluate("Cancelled",null,null).ExitCode==130,"cancelled inspection");
+Check(FirmwareClientReadiness.Evaluate("VerifiedForReview","Higher revision (review)",null).ExitCode==2,"missing diagnostics blocked");
+Check(FirmwareClientReadiness.Evaluate("VerifiedForReview","Higher revision (review)",installDiagnostics with{
+    Checks=installDiagnostics.Checks.Where(c=>c.Name!="Power").ToArray()}).Status=="Blocked","missing required check blocked");
+Check(FirmwareClientReadiness.Evaluate("VerifiedForReview","Higher revision (review)",installDiagnostics with{
+    Checks=installDiagnostics.Checks.Select(c=>c.Name=="Power"?c with{Name="Hardware"}:c).ToArray()}).Status=="Blocked","duplicate diagnostic blocked");
+Check(FirmwareClientReadiness.Evaluate("VerifiedForReview","Higher revision (review)",installDiagnostics with{
+    Checks=installDiagnostics.Checks.Select(c=>c.Name=="Power"?c with{Status="Blocked"}:c).ToArray()}).Status=="Blocked","power failure blocked");
+Check(FirmwareClientReadiness.Evaluate("VerifiedForReview","Higher revision (review)",installDiagnostics with{
+    Checks=installDiagnostics.Checks.Select(c=>c.Name=="BitLocker"?c with{Status="Review"}:c).ToArray()}).Status=="ManualReview","encryption review is not ready");
+Check(FirmwareClientReadiness.Evaluate("VerifiedForReview","Higher revision (review)",installDiagnostics with{
+    Checks=installDiagnostics.Checks.Select(c=>c.Name=="Pending restart"?c with{Status="Unexpected"}:c).ToArray()}).Status=="Blocked","unknown check status blocked");
+foreach(string noHigher in new[]{"Same image code","Lower revision (review)","Different image family"})
+    Check(FirmwareClientReadiness.Evaluate("VerifiedForReview",noHigher,installDiagnostics).Status=="NotCandidate","not candidate: "+noHigher);
+Check(FirmwareClientReadiness.Evaluate("VerifiedForReview","Review version",installDiagnostics).Status=="ManualReview","unknown version ordering needs manual review");
+
 var cachePackagePin=new string('A',64);
 var cacheSignerPin=new string('B',64);
 var cacheEntry=FirmwareCachePolicy.Create(firmwareReport,"test-bios",cachePackagePin,cacheSignerPin);

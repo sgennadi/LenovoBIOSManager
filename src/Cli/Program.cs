@@ -48,6 +48,7 @@ static int Help()
     firmware-catalog <machine-type> <10|11>
     firmware-cache <machine-type> <10|11> <package-id> <package-sha256> <signer-cert-sha256> <cache-directory> --silent
     firmware-stage <machine-type> <10|11> <package-id> <package-sha256> <signer-cert-sha256> <share-root> <local-cache-directory> --silent
+    firmware-client-readiness <machine-type> <10|11> <package-id> <package-sha256> <signer-cert-sha256> <local-cache-directory> --silent
     fleet-firmware-review <targets.json> --silent
     auth-setting-status
     inspect-setting <exact-setting-name>
@@ -364,6 +365,20 @@ try
         var report=FirmwarePreflight.Inspect();
         Console.WriteLine(JsonSerializer.Serialize(report,Codec.Json));
         return report.Status=="Blocked"?2:0;
+    }
+    if(args is ["firmware-client-readiness",var readyMachine,var readyOs,var readyPackage,var readyHash,var readySigner,var readyPath,"--silent"])
+    {
+        using var cancellation=new CancellationTokenSource();
+        ConsoleCancelEventHandler handler=(_,e)=>{e.Cancel=true;cancellation.Cancel();};
+        Console.CancelKeyPress+=handler;
+        try
+        {
+            var result=await FirmwareClientInspection.InspectAsync(readyMachine,readyOs,readyPackage,readyHash,readySigner,
+                readyPath,cancellation.Token);
+            Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));
+            return result.ExitCode;
+        }
+        finally{Console.CancelKeyPress-=handler;}
     }
     if(args is ["firmware-stage",var stageMachine,var stageOs,var stagePackage,var stageHash,var stageSigner,var stageShare,var stagePath,"--silent"])
     {

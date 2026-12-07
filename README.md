@@ -449,6 +449,14 @@ Use independently reviewed pins distributed separately from the share. The clien
 
 Exit 0 = staged/reused for review, 2 = incomplete/rejected, 130 = cancelled. Output is JSON. No installer extraction, execution, flash, remote process, scheduling, reboot or BitLocker change. This cache format is not the reviewed installer manifest; a separately reviewed local installation workflow is still required. CI tests path policy and simulated copy integrity; actual SMB, AD, vendor signature and hardware tests are required before deployment.
 
+### Smart BIOS Update: local client readiness report
+
+    LenovoBIOSManager.Cli.exe firmware-client-readiness <machine-type> <10|11> <package-id> <package-sha256> <signer-cert-sha256> <local-cache-directory> --silent
+
+After staging, run this separate command locally on the intended computer using the same independently approved pins. It refreshes the official local catalog, verifies the local Lenovo machine type and Windows version, opens the existing cache lock without creating a file, and checks the existing package metadata, SHA-256, Windows Authenticode trust and pinned certificate again. A missing cache entry is reported, never downloaded. The command uses the existing local diagnostic provider for power and battery, BitLocker, pending restart, UEFI BootNext/Secure Boot and BCD BootSequence. Vendor prerequisites remain a mandatory review item. No installer is extracted or executed, no BIOS or Windows configuration is changed, and no password or recovery key is read. Catalog and Windows trust network access may still be needed.
+
+The output is JSON with computer name (local observation, not an authenticated fleet identity), target fields, diagnostic details, cache verification and installed BIOS comparison. Exit 0 = CandidateForReview, a recognized higher revision hint with all required preliminary observations; exit 3 = ManualReview or NotCandidate; exit 2 = Blocked, including missing, invalid or unverified cache and diagnostics; exit 130 = Cancelled. Unknown ordering, including ThinkPad formats not supported by the conservative desktop comparison, requires manual review. Active or suspended encryption is never a candidate under this pilot. The existing Lenovo WINUPTP warning threshold is 25%; exact release-specific requirements may be stricter. Native queries and Windows trust calls can delay cancellation. Observations are sequential snapshots, not a readiness guarantee. This command does not schedule or authorize firmware installation, and all checks must be repeated before any approved local execution. The existing firmware-preflight command is unchanged. Core decision tests are simulated; real local signed package and hardware validation is required.
+
 ## Roadmap
 
 - Validate actual ThinkCentre M700/M900 and current M-series generations; add model-specific capability adapter using observed firmware results. No guessed aliases.
