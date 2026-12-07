@@ -28,12 +28,13 @@ internal sealed class NetworkWimWindow : Window
         Title="Network / FOG WinPE download";Width=790;Height=680;MinWidth=540;MinHeight=470;
         WindowStartupLocation=WindowStartupLocation.CenterOwner;
         var root=new DockPanel{Margin=new Thickness(16)};
+        fields.Children.Add(new TextBlock{Text="Network / FOG WinPE",FontSize=22,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,0,0,6)});
         fields.Children.Add(new TextBlock{Text="Enter direct static file URLs and hashes from a trusted independent source. HTTPS certificate validation is not bypassed. No credentials, redirects or automatic reboot.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,10)});
         Add("Boot WIM URL",wimUrl);Add("Expected WIM SHA-256",wimHash);
         Add("Boot SDI URL",sdiUrl);Add("Expected SDI SHA-256",sdiHash);
         fields.Children.Add(allowHttp);
         fields.Children.Add(new TextBlock{Text="Staging parent: "+parent,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,8)});
-        var scroll=new ScrollViewer{Content=fields,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,MaxHeight=350};
+        var scroll=DialogLayout.TopForm(this,fields);
         DockPanel.SetDock(scroll,Dock.Top);root.Children.Add(scroll);
         var footer=new StackPanel();
         footer.Children.Add(stage);footer.Children.Add(bar);

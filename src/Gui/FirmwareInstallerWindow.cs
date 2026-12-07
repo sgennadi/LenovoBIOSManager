@@ -28,6 +28,7 @@ internal sealed class FirmwareInstallerWindow:Window
         Width=810;Height=680;MinWidth=520;MinHeight=450;
         WindowStartupLocation=WindowStartupLocation.CenterOwner;
         var root=new DockPanel{Margin=new Thickness(16)};
+        fields.Children.Add(new TextBlock{Text="BIOS installer review",FontSize=22,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,0,0,6)});
         fields.Children.Add(new TextBlock{Text="Test hardware only. Use a newly downloaded package in an administrator-controlled directory. Both SHA-256 pins must be independently verified, not copied blindly from the local package report. Lenovo's installer may flash or restart the computer.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,8)});
         fields.Children.Add(new TextBlock{Text="Downloaded package folder"});
         var row=new DockPanel{Margin=new Thickness(0,4,0,8)};
@@ -37,7 +38,7 @@ internal sealed class FirmwareInstallerWindow:Window
         Add("Independently trusted package SHA-256",fileHash);
         Add("Independently trusted Lenovo signer certificate SHA-256",signerHash);
         fields.Children.Add(reviewed);fields.Children.Add(status);
-        var scroll=new ScrollViewer{Content=fields,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,MaxHeight=350};
+        var scroll=DialogLayout.TopForm(this,fields);
         DockPanel.SetDock(scroll,Dock.Top);root.Children.Add(scroll);
         var buttons=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,8,0,0)};
         foreach(var b in new[]{check,launch,close})buttons.Children.Add(b);
