@@ -1,4 +1,6 @@
+using System.ComponentModel;
 using System.Management;
+using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using LenovoBiosManager.Core;
@@ -73,7 +75,7 @@ public static class FirmwareReportingInfrastructure
             mutationStarted=true;
             var rootDir=new DirectoryInfo(root);
             var initial=BaseAcl();
-            rootDir.Create(initial);
+            CreateNewDirectory(rootDir,initial);
             VerifyAcl(rootDir,initial);
             foreach(var folder in plan.Folders)
             {
@@ -87,7 +89,7 @@ public static class FirmwareReportingInfrastructure
                 // cannot be deleted or used to create arbitrary subfolders.
                 acl.AddAccessRule(new FileSystemAccessRule(sid,FileSystemRights.Modify,
                     InheritanceFlags.ObjectInherit,PropagationFlags.InheritOnly,AccessControlType.Allow));
-                child.Create(acl);VerifyAcl(child,acl);created++;
+                CreateNewDirectory(child,acl);VerifyAcl(child,acl);created++;
             }
             var rootAcl=BaseAcl();
             foreach(var sid in sids)rootAcl.AddAccessRule(new FileSystemAccessRule(sid,TraverseRights,AccessControlType.Allow));
@@ -121,6 +123,32 @@ public static class FirmwareReportingInfrastructure
         catch(DirectoryNotFoundException){return;}
         throw new IOException("Destination already exists: "+path);
     }
+
+    // DirectoryInfo.Create can succeed for a directory another process just
+    // created. CreateDirectoryW instead requires an exclusive new directory.
+    private static void CreateNewDirectory(DirectoryInfo directory,DirectorySecurity acl)
+    {
+        byte[] descriptor=acl.GetSecurityDescriptorBinaryForm();
+        var handle=GCHandle.Alloc(descriptor,GCHandleType.Pinned);
+        try
+        {
+            var attributes=new SecurityAttributes{Length=Marshal.SizeOf<SecurityAttributes>(),
+                SecurityDescriptor=handle.AddrOfPinnedObject(),InheritHandle=0};
+            if(!CreateDirectory(directory.FullName,ref attributes))
+                throw new Win32Exception(Marshal.GetLastWin32Error(),"Cannot exclusively create directory: "+directory.FullName);
+        }
+        finally{handle.Free();}
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SecurityAttributes
+    {
+        public int Length;
+        public IntPtr SecurityDescriptor;
+        public int InheritHandle;
+    }
+    [DllImport("kernel32.dll",EntryPoint="CreateDirectoryW",CharSet=CharSet.Unicode,ExactSpelling=true,SetLastError=true)]
+    [return:MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CreateDirectory(string path,ref SecurityAttributes attributes);
 
     private static DirectorySecurity BaseAcl()
     {

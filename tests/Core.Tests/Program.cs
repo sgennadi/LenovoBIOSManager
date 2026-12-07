@@ -931,6 +931,19 @@ Check(FirmwareRejected(()=>FirmwareReportingInfrastructurePolicy.Validate(infraP
 Check(FirmwareRejected(()=>FirmwareReportingInfrastructurePolicy.Validate(reportPlan,reportPlan.CreatedUtc)),"foreign reporting server rejected");
 Check(FirmwareRejected(()=>FirmwareReportingInfrastructurePolicy.Validate(infraPlan with{Folders=[infraPlan.Folders[0] with{FolderName="other"}]},infraPlan.CreatedUtc)),"changed folder name rejected");
 Check(FirmwareRejected(()=>FirmwareReportingInfrastructurePolicy.Destination(@"D:\Protected\..",infraPlan)),"invalid parent path rejected");
+string infraFixturePath=Path.Combine(Path.GetTempPath(),"LBM-infra-"+Guid.NewGuid().ToString("N")+".json");
+try
+{
+    byte[] infraBytes=System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(infraPlan,Codec.Json);
+    File.WriteAllBytes(infraFixturePath,infraBytes);
+    string infraDigest=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(infraBytes));
+    var loadedInfrastructure=FirmwareReportingInfrastructurePolicy.Load(infraFixturePath,infraDigest,infraPlan.CreatedUtc);
+    Check(loadedInfrastructure.Folders.SequenceEqual(infraPlan.Folders)&&loadedInfrastructure.ReportShare==infraPlan.ReportShare,"pinned infrastructure plan round trip");
+    Check(FirmwareRejected(()=>FirmwareReportingInfrastructurePolicy.Load(infraFixturePath,new string('D',64),infraPlan.CreatedUtc)),"wrong infrastructure plan digest blocked");
+    Check(FirmwareRejected(()=>FirmwareReportingInfrastructurePolicy.Load(infraFixturePath,infraDigest,infraPlan.TaskEndUtc)),"historical infrastructure plan not applicable");
+}
+finally{if(File.Exists(infraFixturePath))File.Delete(infraFixturePath);}
+
 
 Check(reportPlan.Folders[0].UncPath==@"\\server.example.org\Reports\"+queueNames[0],"plan uses isolated computer report folder");
 Check(reportPlan.TaskEndUtc-reportPlan.CreatedUtc==TimeSpan.FromHours(72),"bounded reporting lifetime");

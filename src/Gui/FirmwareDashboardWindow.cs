@@ -21,7 +21,7 @@ internal sealed class FirmwareDashboardWindow:Window
         scope=new(){TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,4,0,4)},
         status=new(){TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,4,0,4)};
     private readonly Button browse=Btn("Browse..."),refresh=Btn("Refresh reports"),cancel=Btn("Cancel"),
-        loadJob=Btn("Load job..."),clearJob=Btn("All jobs"),export=Btn("Export JSON..."),close=Btn("Close");
+        loadJob=Btn("Load job..."),clearJob=Btn("All jobs"),export=Btn("Export JSON..."),setup=Btn("Infrastructure setup..."),close=Btn("Close");
     private readonly DataGrid devices=GridFor(),history=GridFor(),issues=GridFor();
     private readonly TextBox detail=new(){IsReadOnly=true,TextWrapping=TextWrapping.Wrap,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
     private readonly ProgressBar progress=new(){Height=5};
@@ -58,7 +58,7 @@ internal sealed class FirmwareDashboardWindow:Window
         tabs.Items.Add(new TabItem{Header="Computers",Content=computerView});tabs.Items.Add(new TabItem{Header="History",Content=history});
         tabs.Items.Add(new TabItem{Header="Import diagnostics",Content=issues});Grid.SetRow(tabs,2);root.Children.Add(tabs);
         var footer=new StackPanel();footer.Children.Add(status);footer.Children.Add(progress);
-        var actions=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right};actions.Children.Add(export);actions.Children.Add(close);
+        var actions=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right};actions.Children.Add(setup);actions.Children.Add(export);actions.Children.Add(close);
         footer.Children.Add(actions);Grid.SetRow(footer,3);root.Children.Add(footer);Content=root;
         browse.Click+=(_,_)=>{var picker=new OpenFolderDialog{Title="Choose central firmware JSON report folder"};if(picker.ShowDialog(this)==true)folder.Text=picker.FolderName;};
         folder.TextChanged+=(_,_)=>{Invalidate();Update();};pin.TextChanged+=(_,_)=>Update();
@@ -68,7 +68,14 @@ internal sealed class FirmwareDashboardWindow:Window
         autoRefresh.Unchecked+=(_,_)=>refreshTimer.Stop();
         refreshTimer.Tick+=async(_,_)=>{if(!busy&&!string.IsNullOrWhiteSpace(folder.Text))await RefreshAsync();};
         cancel.Click+=(_,_)=>{autoRefresh.IsChecked=false;operation?.Cancel();status.Text="Cancelling import...";Update();};
-        export.Click+=async(_,_)=>await ExportAsync();close.Click+=(_,_)=>Close();
+        export.Click+=async(_,_)=>await ExportAsync();
+        setup.Click+=(_,_)=>{
+            if(busy)return;
+            refreshTimer.Stop();
+            try{new FirmwareInfrastructureWindow(){Owner=this}.ShowDialog();}
+            finally{if(autoRefresh.IsChecked==true)refreshTimer.Start();}
+        };
+        close.Click+=(_,_)=>Close();
         search.TextChanged+=(_,_)=>ApplyFilter();filter.SelectionChanged+=(_,_)=>ApplyFilter();
         devices.SelectionChanged+=(_,_)=>ShowDevice();history.SelectionChanged+=(_,_)=>{
             if(history.SelectedItem is FirmwareDashboardEvent e)status.Text=e.Report.Status+": "+e.Report.Message;
@@ -98,7 +105,7 @@ internal sealed class FirmwareDashboardWindow:Window
     private void Update()
     {
         bool idle=!busy;
-        browse.IsEnabled=folder.IsEnabled=pin.IsEnabled=clearJob.IsEnabled=close.IsEnabled=idle;
+        browse.IsEnabled=folder.IsEnabled=pin.IsEnabled=clearJob.IsEnabled=close.IsEnabled=setup.IsEnabled=idle;
         loadJob.IsEnabled=idle&&WimReadiness.IsSha256(pin.Text.Trim());
         refresh.IsEnabled=idle&&!string.IsNullOrWhiteSpace(folder.Text);
         export.IsEnabled=idle&&snapshot is not null;cancel.IsEnabled=operation is not null&&!operation.IsCancellationRequested;
