@@ -3,13 +3,6 @@ using LenovoBiosManager.Core;
 
 namespace LenovoBiosManager.Windows;
 
-public sealed record FirmwareWaveResultReport(string Status,string Message,int ExitCode,DateTimeOffset CapturedUtc,
-    string? Target=null,int? Wave=null,string? JobSha256=null,string? PackageSha256=null,string? ManifestSha256=null,
-    FirmwareVerificationReport? Verification=null)
-{
-    public string Scope=>"Read-only local wave result; an observed BIOS version does not prove package causality.";
-}
-
 public static class FirmwareWaveResultClient
 {
     public static FirmwareWaveResultReport Read(string jobHash,string packageHash,string manifestHash)

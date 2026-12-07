@@ -27,6 +27,8 @@ public partial class MainWindow : Window
         FirmwareButton.IsEnabled = !busy;
         WimButton.IsEnabled = !busy;
         DirectoryButton.IsEnabled = !busy;
+        DashboardButton.IsEnabled = !busy;
+        ThemePicker.IsEnabled = !busy;
         PasswordButton.IsEnabled = !busy && !writeAttempted;
         ExportButton.IsEnabled = !busy && inventory?.Settings.Length > 0;
         CompareButton.IsEnabled = !busy && inventory?.Settings.Length > 0;
@@ -88,6 +90,20 @@ public partial class MainWindow : Window
         var dialog=new SmartProfileWindow(inventory,!writeAttempted){Owner=this};
         dialog.ShowDialog();
         if(dialog.WriteAttempted){writeAttempted=true;await ScanAsync();Status.Text="Profile operation attempted. Verify firmware before further writes.";}
+    }
+    private void DashboardClick(object sender,RoutedEventArgs e)
+    {
+        if(!busy)new FirmwareDashboardWindow(){Owner=this}.ShowDialog();
+    }
+    private void ThemeChanged(object sender,SelectionChangedEventArgs e)
+    {
+        if(!IsLoaded||ThemePicker.SelectedItem is not ComboBoxItem item)return;
+#pragma warning disable WPF0001 // Framework Fluent theme API is experimental in .NET 10.
+        Application.Current.ThemeMode=(item.Tag as string) switch
+        {
+            "Light"=>ThemeMode.Light,"Dark"=>ThemeMode.Dark,_=>ThemeMode.System
+        };
+#pragma warning restore WPF0001
     }
     private void DirectoryClick(object sender,RoutedEventArgs e)
     {

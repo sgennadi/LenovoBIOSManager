@@ -932,6 +932,36 @@ Check(FirmwareWaveResultPolicy.LaunchBlockReason(reservedWave,approvedWavePlan,l
 Check(FirmwareWaveResultPolicy.LaunchBlockReason(reservedWave,approvedWavePlan,launchedWave with{Before=launchedWave.Before with{LastBootUtc=jobNow.AddSeconds(1)}},resultBoot)!=null,"different original boot blocked");
 Check(FirmwareWaveResultPolicy.LaunchBlockReason(reservedWave,approvedWavePlan,launchedWave with{CreatedUtc=jobNow.AddMinutes(6)},resultBoot)!=null,"unrelated delayed launch blocked");
 Check(FirmwareVerification.Evaluate(approvedWavePlan,verifyDigest,launchedWave,resultBoot).Status=="TargetVersionObserved","matching observed target version after restart");
+var dashVerification=FirmwareVerification.Evaluate(approvedWavePlan,verifyDigest,launchedWave,resultBoot);
+var dashReport=new FirmwareWaveResultReport("TargetVersionObserved","fixture",0,resultTime,queueNames[0],1,
+    verifyDigest,cachePackagePin,verifyDigest,dashVerification);
+Check(FirmwareDashboard.InvalidReason(dashReport,resultTime)==null,"valid dashboard observation");
+Check(FirmwareDashboard.InvalidReason(dashReport with{ExitCode=4},resultTime)!=null,"contradictory exit code blocked");
+Check(FirmwareDashboard.InvalidReason(dashReport with{Verification=dashVerification with{CurrentBios=approvedWavePlan.InstalledBios}},resultTime)!=null,"contradictory target version blocked");
+Check(FirmwareDashboard.InvalidReason(dashReport with{Verification=null},resultTime)!=null,"missing success evidence blocked");
+Check(FirmwareDashboard.InvalidReason(dashReport with{Target="localhost"},resultTime)!=null,"invalid report target blocked");
+Check(FirmwareDashboard.InvalidReason(dashReport with{CapturedUtc=resultTime.AddHours(1)},resultTime)!=null,"future report blocked");
+var dashEvent=new FirmwareDashboardEvent(cachePackagePin,"one.json",dashReport);
+var dashSnap=FirmwareDashboard.Summarize([dashEvent],[],0,false,resultTime);
+Check(dashSnap.Observed==1&&dashSnap.Devices.Length==1,"dashboard observed computer count");
+var dashConflict=FirmwareDashboard.Summarize([dashEvent,new(cacheSignerPin,"two.json",dashReport with{Status="ReviewRequired",ExitCode=3,Verification=null})],[],0,false,resultTime);
+Check(dashConflict.Review==1&&dashConflict.Observed==0,"conflicting latest reports need review");
+var dashMissing=FirmwareDashboard.Summarize([],[],0,false,resultTime,waveJob,verifyDigest);
+Check(dashMissing.Missing==1&&dashMissing.Devices.Single().Target==queueNames[0],"pinned roster reports missing computer");
+var dashFolder=Path.Combine(Path.GetTempPath(),"LBM-dash-"+Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(dashFolder);
+try
+{
+    var bytes=System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(dashReport,Codec.Json);
+    File.WriteAllBytes(Path.Combine(dashFolder,"one.json"),bytes);
+    File.WriteAllBytes(Path.Combine(dashFolder,"duplicate.json"),bytes);
+    File.WriteAllText(Path.Combine(dashFolder,"bad.json"),"{}");
+    var imported=FirmwareDashboard.Import(dashFolder,resultTime,waveJob,verifyDigest);
+    Check(imported.Observed==1&&imported.Duplicates==1&&imported.Issues.Length==1&&imported.History.Length==1,"folder import deduplicates and isolates invalid files");
+    Check(FirmwareDashboard.Summarize([dashEvent],[],0,false,resultTime.AddDays(2)).Devices.Single().Stale,"stale observation marked");
+}
+finally{Directory.Delete(dashFolder,true);}
+
 
 
 Check(FirmwareWaveJobs.Select(waveJob,QueueCurrent(queueNames[0]),jobNow).Status=="SelectedForStaging","correct local pilot selected");

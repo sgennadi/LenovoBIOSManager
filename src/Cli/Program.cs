@@ -56,6 +56,8 @@ static int Help()
     firmware-run-stage-job <job.json> <reviewed-job-sha256> <local-cache-directory> --silent
     firmware-run-approved-wave <job.json> <reviewed-job-sha256> <local-package-folder> <approved-manifest-sha256> --silent
     firmware-wave-result <reviewed-job-sha256> <package-sha256> <approved-manifest-sha256> --silent
+    firmware-dashboard <report-folder> --silent
+    firmware-dashboard <report-folder> <job.json> <reviewed-job-sha256> --silent
     auth-setting-status
     inspect-setting <exact-setting-name>
     selections <exact-setting-name>
@@ -414,6 +416,14 @@ try
         var report=FirmwareSilentInstaller.Verify(verifyFolder,verifyHash);
         Console.WriteLine(JsonSerializer.Serialize(report,Codec.Json));
         return report.ExitCode;
+    }
+    if(args is ["firmware-dashboard",_,"--silent"] or ["firmware-dashboard",_,_,_,"--silent"])
+    {
+        var now=DateTimeOffset.UtcNow;
+        var job=args.Length==5?FirmwareWaveJobs.LoadForReporting(args[2],args[3],now):null;
+        var dashboard=FirmwareDashboard.Import(args[1],now,job,args.Length==5?args[3]:null);
+        Console.WriteLine(JsonSerializer.Serialize(dashboard,Codec.Json));
+        return dashboard.Truncated||dashboard.Issues.Length>0?3:0;
     }
     if(args is ["firmware-wave-result",var resultJobHash,var resultPackageHash,var resultManifestHash,"--silent"])
     {

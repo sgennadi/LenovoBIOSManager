@@ -67,7 +67,15 @@ public static class FirmwareWaveJobs
         return Convert.ToHexString(SHA256.HashData(bytes));
     }
 
-    public static FirmwareWaveJob Load(string path,string approvedSha256,DateTimeOffset now)
+    public static FirmwareWaveJob Load(string path,string approvedSha256,DateTimeOffset now)=>
+        LoadCore(path,approvedSha256,now,false);
+
+    // Reporting only: validate the job as it stood at creation. Never call
+    // this historical loader from staging or execution.
+    public static FirmwareWaveJob LoadForReporting(string path,string approvedSha256,DateTimeOffset now)=>
+        LoadCore(path,approvedSha256,now,true);
+
+    private static FirmwareWaveJob LoadCore(string path,string approvedSha256,DateTimeOffset now,bool historical)
     {
         if(!WimReadiness.IsSha256(approvedSha256))throw new ArgumentException("Independently reviewed job SHA-256 required.");
         using var input=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
@@ -76,7 +84,8 @@ public static class FirmwareWaveJobs
         if(input.ReadByte()!=-1||!Convert.ToHexString(SHA256.HashData(bytes)).Equals(approvedSha256,StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Staging job bytes differ from the reviewed digest.");
         var job=JsonSerializer.Deserialize<FirmwareWaveJob>(bytes,Codec.Json)??throw new InvalidDataException("Empty staging job.");
-        Validate(job,now);return job;
+        if(historical&&job.CreatedUtc>now)throw new InvalidDataException("Reporting job is in the future.");
+        Validate(job,historical?job.CreatedUtc:now);return job;
     }
 
     public static FirmwareWaveSelection Select(FirmwareWaveJob job,FleetFirmwareDevice local,DateTimeOffset now)
