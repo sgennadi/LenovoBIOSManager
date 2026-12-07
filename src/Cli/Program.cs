@@ -56,6 +56,7 @@ static int Help()
     firmware-run-stage-job <job.json> <reviewed-job-sha256> <local-cache-directory> --silent
     firmware-run-approved-wave <job.json> <reviewed-job-sha256> <local-package-folder> <approved-manifest-sha256> --silent
     firmware-wave-result <reviewed-job-sha256> <package-sha256> <approved-manifest-sha256> --silent
+    firmware-publish-result <job.json> <reviewed-job-sha256> <approved-manifest-sha256> <report-share-root> <local-spool-directory> --silent
     firmware-dashboard <report-folder> --silent
     firmware-dashboard <report-folder> <job.json> <reviewed-job-sha256> --silent
     auth-setting-status
@@ -424,6 +425,11 @@ try
         var dashboard=FirmwareDashboard.Import(args[1],now,job,args.Length==5?args[3]:null);
         Console.WriteLine(JsonSerializer.Serialize(dashboard,Codec.Json));
         return dashboard.Truncated||dashboard.Issues.Length>0?3:0;
+    }
+    if(args is ["firmware-publish-result",var publishJob,var publishHash,var publishManifest,var publishShare,var publishSpool,"--silent"])
+    {
+        var result=FirmwareReportPublisher.Publish(publishJob,publishHash,publishManifest,publishShare,publishSpool);
+        Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));return result.ExitCode;
     }
     if(args is ["firmware-wave-result",var resultJobHash,var resultPackageHash,var resultManifestHash,"--silent"])
     {

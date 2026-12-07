@@ -959,6 +959,33 @@ try
     var imported=FirmwareDashboard.Import(dashFolder,resultTime,waveJob,verifyDigest);
     Check(imported.Observed==1&&imported.Duplicates==1&&imported.Issues.Length==1&&imported.History.Length==1,"folder import deduplicates and isolates invalid files");
     Check(FirmwareDashboard.Summarize([dashEvent],[],0,false,resultTime.AddDays(2)).Devices.Single().Stale,"stale observation marked");
+    Check(FirmwareReportDelivery.DeviceFolder(@"\\server.example.org\Reports",queueNames[0])==
+        @"\\server.example.org\Reports\"+queueNames[0],"per-device report folder");
+    Check(FirmwareRejected(()=>FirmwareReportDelivery.DeviceFolder(@"\\server.example.org\Reports","..\other")),"unsafe target blocked");
+    Check(FirmwareReportDelivery.MatchesJob(dashReport,waveJob,verifyDigest),"historical report matches reviewed job");
+    Check(!FirmwareReportDelivery.MatchesJob(dashReport with{Target=queueNames[1]},waveJob,verifyDigest),"other wave rejected");
+    Check(!FirmwareReportDelivery.MatchesJob(dashReport with{PackageSha256=cacheSignerPin},waveJob,verifyDigest),"wrong package rejected");
+    string deviceDir=Path.Combine(dashFolder,queueNames[0]);Directory.CreateDirectory(deviceDir);
+    byte[] published=FirmwareReportDelivery.Encode(dashReport,resultTime);
+    string publishedName=FirmwareReportDelivery.FileName(FirmwareReportDelivery.Digest(published));
+    string savedReport=FirmwareReportDelivery.PublishBytes(deviceDir,published);
+    Check(Path.GetFileName(savedReport)==publishedName&&File.ReadAllBytes(savedReport).SequenceEqual(published),"atomic report publication");
+    Check(FirmwareReportDelivery.PublishBytes(deviceDir,published)==savedReport&&Directory.GetFiles(deviceDir).Length==1,"exact repeat publication idempotent");
+    Check(FirmwareReportDelivery.Decode(FirmwareReportDelivery.ReadBytes(savedReport),resultTime)==dashReport,"report round trip");
+    File.WriteAllText(Path.Combine(deviceDir,".pending-test.tmp"),"{}");
+    var delivered=FirmwareDashboard.Import(dashFolder,resultTime,waveJob,verifyDigest);
+    Check(delivered.Observed==1&&delivered.Duplicates==2&&delivered.Issues.Length==1,"published reports deduplicated and temporary files ignored");
+    string wrongDevice=Path.Combine(dashFolder,queueNames[1]);Directory.CreateDirectory(wrongDevice);
+    File.WriteAllBytes(Path.Combine(wrongDevice,publishedName),published);
+    File.WriteAllBytes(Path.Combine(deviceDir,FirmwareReportDelivery.FileName(cacheSignerPin)),published);
+    delivered=FirmwareDashboard.Import(dashFolder,resultTime,waveJob,verifyDigest);
+    Check(delivered.Observed==1&&delivered.Issues.Length==3,"wrong device folder and digest rejected even for duplicate bytes");
+    string spoolFixture=Path.Combine(dashFolder,"spool");Directory.CreateDirectory(spoolFixture);
+    string pendingFile=FirmwareReportDelivery.PublishBytes(spoolFixture,published,true);
+    Check(Path.GetFileName(pendingFile)==FirmwareReportDelivery.FileName(FirmwareReportDelivery.Digest(published),true),"durable pending name");
+    File.WriteAllText(pendingFile,"conflict");
+    Check(FirmwareRejected(()=>FirmwareReportDelivery.PublishBytes(spoolFixture,published,true))&&File.ReadAllText(pendingFile)=="conflict","conflicting existing pending file preserved");
+
 }
 finally{Directory.Delete(dashFolder,true);}
 

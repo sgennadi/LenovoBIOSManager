@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
+using System.Windows.Threading;
 using Microsoft.Win32;
 using LenovoBiosManager.Core;
 
@@ -24,6 +25,8 @@ internal sealed class FirmwareDashboardWindow:Window
     private readonly DataGrid devices=GridFor(),history=GridFor(),issues=GridFor();
     private readonly TextBox detail=new(){IsReadOnly=true,TextWrapping=TextWrapping.Wrap,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
     private readonly ProgressBar progress=new(){Height=5};
+    private readonly CheckBox autoRefresh=new(){Content="Auto refresh (60 s)",VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,8,4)};
+    private readonly DispatcherTimer refreshTimer=new(){Interval=TimeSpan.FromSeconds(60)};
     public FirmwareDashboardWindow()
     {
         Title="Firmware Dashboard";Width=1120;Height=760;MinWidth=640;MinHeight=500;
@@ -39,7 +42,7 @@ internal sealed class FirmwareDashboardWindow:Window
         var jobRow=new WrapPanel();jobRow.Children.Add(LabelFor("Reviewed job SHA-256",pin));jobRow.Children.Add(loadJob);jobRow.Children.Add(clearJob);
         var advanced=new Expander{Header="Job scope / expected computers",Content=jobRow,Margin=new Thickness(0,4,0,0)};
         head.Children.Add(advanced);head.Children.Add(scope);head.Children.Add(summary);root.Children.Add(head);
-        var controls=new WrapPanel();controls.Children.Add(refresh);controls.Children.Add(cancel);
+        var controls=new WrapPanel();controls.Children.Add(refresh);controls.Children.Add(cancel);controls.Children.Add(autoRefresh);
         controls.Children.Add(LabelFor("Computer",search));controls.Children.Add(LabelFor("Status",filter));Grid.SetRow(controls,1);root.Children.Add(controls);
         Col(devices,"Computer","Target",2);Col(devices,"Wave","Wave",.6);Col(devices,"Status","Status",1.8);
         Col(devices,"Observed BIOS","CurrentBios",1);Col(devices,"Target BIOS","TargetBios",1);
@@ -60,13 +63,18 @@ internal sealed class FirmwareDashboardWindow:Window
         browse.Click+=(_,_)=>{var picker=new OpenFolderDialog{Title="Choose central firmware JSON report folder"};if(picker.ShowDialog(this)==true)folder.Text=picker.FolderName;};
         folder.TextChanged+=(_,_)=>{Invalidate();Update();};pin.TextChanged+=(_,_)=>Update();
         loadJob.Click+=async(_,_)=>await LoadJobAsync();clearJob.Click+=(_,_)=>{job=null;jobHash=null;pin.Clear();Invalidate();Update();};
-        refresh.Click+=async(_,_)=>await RefreshAsync();cancel.Click+=(_,_)=>{operation?.Cancel();status.Text="Cancelling import...";Update();};
+        refresh.Click+=async(_,_)=>await RefreshAsync();
+        autoRefresh.Checked+=(_,_)=>refreshTimer.Start();
+        autoRefresh.Unchecked+=(_,_)=>refreshTimer.Stop();
+        refreshTimer.Tick+=async(_,_)=>{if(!busy&&!string.IsNullOrWhiteSpace(folder.Text))await RefreshAsync();};
+        cancel.Click+=(_,_)=>{autoRefresh.IsChecked=false;operation?.Cancel();status.Text="Cancelling import...";Update();};
         export.Click+=async(_,_)=>await ExportAsync();close.Click+=(_,_)=>Close();
         search.TextChanged+=(_,_)=>ApplyFilter();filter.SelectionChanged+=(_,_)=>ApplyFilter();
         devices.SelectionChanged+=(_,_)=>ShowDevice();history.SelectionChanged+=(_,_)=>{
             if(history.SelectedItem is FirmwareDashboardEvent e)status.Text=e.Report.Status+": "+e.Report.Message;
         };
         Closing+=(_,e)=>{if(busy)e.Cancel=true;};
+        Closed+=(_,_)=>refreshTimer.Stop();
         Invalidate();Update();
     }
     private static Button Btn(string value)=>new(){Content=value,Padding=new Thickness(10,5,10,5),Margin=new Thickness(0,0,6,4)};
@@ -99,8 +107,11 @@ internal sealed class FirmwareDashboardWindow:Window
     private void ApplyFilter()
     {
         string term=search.Text.Trim(),category=filter.SelectedItem as string??"All";
+        string? selected=(devices.SelectedItem as FirmwareDashboardDevice)?.Target;
         devices.ItemsSource=snapshot?.Devices.Where(d=>(category=="All"||d.Category==category)&&
             (term.Length==0||d.Target.Contains(term,StringComparison.OrdinalIgnoreCase))).ToArray();
+        if(selected is not null&&devices.ItemsSource is FirmwareDashboardDevice[] rows)
+            devices.SelectedItem=rows.FirstOrDefault(r=>r.Target==selected);
         ShowDevice();
     }
     private void ShowDevice()
@@ -132,18 +143,18 @@ internal sealed class FirmwareDashboardWindow:Window
     {
         if(busy)return;
         string path=folder.Text.Trim();var selectedJob=job;var hash=jobHash;
-        using var cts=new CancellationTokenSource();operation=cts;busy=true;Invalidate();Update();status.Text="Importing JSON reports...";
+        using var cts=new CancellationTokenSource();operation=cts;busy=true;Update();status.Text="Importing JSON reports...";
         try
         {
             snapshot=await Task.Run(()=>FirmwareDashboard.Import(path,DateTimeOffset.UtcNow,selectedJob,hash,cts.Token));
-            summary.Text=$"{snapshot.Devices.Length} computers | {snapshot.Observed} observed | {snapshot.Waiting} waiting | "+
+            summary.Text=$"Imported {snapshot.ImportedUtc.ToLocalTime():HH:mm:ss} | {snapshot.Devices.Length} computers | {snapshot.Observed} observed | {snapshot.Waiting} waiting | "+
                 $"{snapshot.Review} review | {snapshot.Errors} errors | {snapshot.Missing} missing";
             issues.ItemsSource=snapshot.Issues;ApplyFilter();
             status.Text=$"{snapshot.History.Length} reports, {snapshot.Duplicates} duplicate files, {snapshot.Issues.Length} import issues."+
                 (snapshot.Truncated?" File limit reached: results are incomplete.":"");
         }
-        catch(OperationCanceledException){status.Text="Import cancelled; no partial snapshot displayed.";}
-        catch(Exception ex){status.Text="Import unavailable: "+ex.Message;}
+        catch(OperationCanceledException){status.Text="Import cancelled; previous snapshot retained if available.";}
+        catch(Exception ex){status.Text="Import unavailable; previous snapshot retained if available: "+ex.Message;}
         finally{operation=null;busy=false;Update();}
     }
     private async Task ExportAsync()

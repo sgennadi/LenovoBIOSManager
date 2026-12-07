@@ -26,7 +26,7 @@ public sealed record FirmwareDashboardSnapshot(DateTimeOffset ImportedUtc,string
 
 public static class FirmwareDashboard
 {
-    public const int MaxFiles=5000,MaxBytes=256*1024;
+    public const int MaxFiles=5000,MaxBytes=256*1024,MaxDeviceFolders=5000;
     private static bool SafeText(string? s,int max)=>s is {Length:>0}&&s.Length<=max&&!string.IsNullOrWhiteSpace(s)&&
         !s.Any(char.IsControl);
     private static bool Version(string? s)=>SafeText(s,512)&&!s!.Equals("Unknown",StringComparison.OrdinalIgnoreCase);
@@ -85,12 +85,34 @@ public static class FirmwareDashboard
             throw new InvalidDataException("Existing non-reparse report directory required.");
         var history=new List<FirmwareDashboardEvent>();var issues=new List<FirmwareDashboardIssue>();
         var seen=new HashSet<string>(StringComparer.Ordinal);
-        var roster=job?.Queue.Targets.Where(t=>t.Wave==job.Wave).ToDictionary(t=>t.Target,StringComparer.OrdinalIgnoreCase);
         int duplicate=0,count=0;bool truncated=false;
-        foreach(var file in folder.EnumerateFiles("*.json",SearchOption.TopDirectoryOnly))
+        IEnumerable<(FileInfo File,string? Device)> Candidates()
+        {
+            foreach(var f in folder.EnumerateFiles("*.json",SearchOption.TopDirectoryOnly))
+                yield return (f,null);
+            int dirs=0;
+            foreach(var d in folder.EnumerateDirectories("*",SearchOption.TopDirectoryOnly))
+            {
+                token.ThrowIfCancellationRequested();
+                if(++dirs>MaxDeviceFolders){truncated=true;yield break;}
+                if(!DirectoryInventoryPolicy.ValidFqdn(d.Name))continue;
+                FileInfo[] pending;
+                try
+                {
+                    if((d.Attributes&(FileAttributes.ReparsePoint|FileAttributes.Offline))!=0)
+                    {issues.Add(new(d.Name,"Redirected or offline device folder."));continue;}
+                    pending=d.EnumerateFiles("Report-*.json",SearchOption.TopDirectoryOnly).Take(MaxFiles+1).ToArray();
+                }
+                catch(Exception ex) when(ex is IOException or UnauthorizedAccessException)
+                {issues.Add(new(d.Name,ex.GetType().Name));continue;}
+                foreach(var f in pending)yield return (f,d.Name);
+            }
+        }
+        foreach(var (file,deviceFolder) in Candidates())
         {
             token.ThrowIfCancellationRequested();
             if(++count>MaxFiles){truncated=true;break;}
+            string source=deviceFolder is null?file.Name:deviceFolder+"/"+file.Name;
             try
             {
                 if((file.Attributes&(FileAttributes.ReparsePoint|FileAttributes.Offline))!=0)
@@ -100,26 +122,25 @@ public static class FirmwareDashboard
                 byte[] bytes=new byte[(int)input.Length];input.ReadExactly(bytes);
                 if(input.ReadByte()!=-1)throw new InvalidDataException("Report grew while reading.");
                 string sha=Convert.ToHexString(SHA256.HashData(bytes));
-                if(!seen.Add(sha)){duplicate++;continue;}
+                if(deviceFolder is not null&&!string.Equals(file.Name,FirmwareReportDelivery.FileName(sha),StringComparison.Ordinal))
+                    throw new InvalidDataException("Published report digest does not match its filename.");
                 var report=JsonSerializer.Deserialize<FirmwareWaveResultReport>(bytes,Codec.Json);
                 string? invalid=InvalidReason(report,now);
                 if(invalid is not null)throw new InvalidDataException(invalid);
                 var r=report!;
+                if(deviceFolder is not null&&!string.Equals(deviceFolder,r.Target,StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("Report identity does not match device folder.");
                 if(job is not null)
                 {
                     if(!string.Equals(r.JobSha256,jobHash,StringComparison.OrdinalIgnoreCase))continue;
-                    if(!roster!.TryGetValue(r.Target!,out var expected)||
-                        !string.Equals(r.PackageSha256,job.Queue.Package.Sha256,StringComparison.OrdinalIgnoreCase)||
-                        r.Wave is int wave&&wave!=job.Wave||r.CapturedUtc<job.CreatedUtc||
-                        r.Verification is {MachineType:not null} v&&(v.MachineType!=job.Queue.MachineType||
-                        v.PreviousBios!=expected.Before.BiosVersion||
-                        !FirmwareVerification.SameVersion(v.TargetBios,job.Queue.Package.Candidate.Version)))
-                        throw new InvalidDataException("Report does not match the pinned job roster, package or BIOS.");
+                    if(!FirmwareReportDelivery.MatchesJob(r,job,jobHash!))
+                        throw new InvalidDataException("Report differs from reviewed job roster, package or BIOS.");
                 }
-                history.Add(new(sha,file.Name,r));
+                if(!seen.Add(sha)){duplicate++;continue;}
+                history.Add(new(sha,source,r));
             }
             catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
-            {issues.Add(new(file.Name,ex is InvalidDataException?ex.Message:ex.GetType().Name));}
+            {issues.Add(new(source,ex is InvalidDataException?ex.Message:ex.GetType().Name));}
         }
         token.ThrowIfCancellationRequested();
         return Summarize(history,issues,duplicate,truncated,now,job,jobHash);
