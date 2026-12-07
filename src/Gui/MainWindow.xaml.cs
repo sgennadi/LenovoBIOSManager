@@ -16,6 +16,9 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        ThemePicker.SelectedIndex=PreferenceStore.Theme switch{"Light"=>1,"Dark"=>2,_=>0};
+        if(PreferenceStore.MainSize is { } size){Width=size.Width;Height=size.Height;}
+        Closing+=(_,_)=>{if(!busy)PreferenceStore.SaveSize(RestoreBounds.Width,RestoreBounds.Height);};
         Loaded += async (_,_) => await ScanAsync();
         Closing += (_,e) => { if (busy) { e.Cancel = true; Status.Text = "A WMI operation is running. Do not terminate during a write."; } };
     }
@@ -108,12 +111,9 @@ public partial class MainWindow : Window
     private void ThemeChanged(object sender,SelectionChangedEventArgs e)
     {
         if(!IsLoaded||ThemePicker.SelectedItem is not ComboBoxItem item)return;
-#pragma warning disable WPF0001 // Framework Fluent theme API is experimental in .NET 10.
-        Application.Current.ThemeMode=(item.Tag as string) switch
-        {
-            "Light"=>ThemeMode.Light,"Dark"=>ThemeMode.Dark,_=>ThemeMode.System
-        };
-#pragma warning restore WPF0001
+        string theme=item.Tag as string??"System";
+        App.ApplyTheme(theme);
+        if(!PreferenceStore.SaveTheme(theme))Status.Text=PreferenceStore.LastError??"Theme changed for this session only.";
     }
     private void DirectoryClick(object sender,RoutedEventArgs e)
     {

@@ -27,6 +27,7 @@ internal sealed class FirmwareDashboardWindow:Window
     private readonly ProgressBar progress=new(){Height=5};
     private readonly CheckBox autoRefresh=new(){Content="Auto refresh (60 s)",VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,8,4)};
     private readonly DispatcherTimer refreshTimer=new(){Interval=TimeSpan.FromSeconds(60)};
+    private readonly Button remember=Btn("Remember folder"),forget=Btn("Forget saved folder");
     public FirmwareDashboardWindow()
     {
         Title="Firmware Dashboard";Width=1120;Height=760;MinWidth=640;MinHeight=500;
@@ -39,6 +40,7 @@ internal sealed class FirmwareDashboardWindow:Window
         head.Children.Add(new TextBlock{Text="Central report folder | Imported observations, not authenticated compliance or flash approval.",
             TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,4,0,6)});
         var path=new DockPanel();DockPanel.SetDock(browse,Dock.Right);path.Children.Add(browse);path.Children.Add(folder);head.Children.Add(path);
+        var prefs=new WrapPanel();prefs.Children.Add(remember);prefs.Children.Add(forget);head.Children.Add(prefs);
         var jobRow=new WrapPanel();jobRow.Children.Add(LabelFor("Reviewed job SHA-256",pin));jobRow.Children.Add(loadJob);jobRow.Children.Add(clearJob);
         var advanced=new Expander{Header="Job scope / expected computers",Content=jobRow,Margin=new Thickness(0,4,0,0)};
         head.Children.Add(advanced);head.Children.Add(scope);head.Children.Add(summary);root.Children.Add(head);
@@ -61,7 +63,9 @@ internal sealed class FirmwareDashboardWindow:Window
         var actions=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right};actions.Children.Add(setup);actions.Children.Add(export);actions.Children.Add(close);
         footer.Children.Add(actions);Grid.SetRow(footer,3);root.Children.Add(footer);Content=root;
         browse.Click+=(_,_)=>{var picker=new OpenFolderDialog{Title="Choose central firmware JSON report folder"};if(picker.ShowDialog(this)==true)folder.Text=picker.FolderName;};
-        folder.TextChanged+=(_,_)=>{Invalidate();Update();};pin.TextChanged+=(_,_)=>Update();
+        folder.TextChanged+=(_,_)=>{autoRefresh.IsChecked=false;Invalidate();Update();};pin.TextChanged+=(_,_)=>Update();
+        remember.Click+=(_,_)=>{status.Text=PreferenceStore.SaveFolder(folder.Text.Trim())?"Folder remembered; no automatic connection on next launch.":PreferenceStore.LastError??"Folder not saved.";};
+        forget.Click+=(_,_)=>{status.Text=PreferenceStore.ForgetFolder()?"Saved folder forgotten.":PreferenceStore.LastError??"Folder not cleared.";};
         loadJob.Click+=async(_,_)=>await LoadJobAsync();clearJob.Click+=(_,_)=>{job=null;jobHash=null;pin.Clear();Invalidate();Update();};
         refresh.Click+=async(_,_)=>await RefreshAsync();
         autoRefresh.Checked+=(_,_)=>refreshTimer.Start();
@@ -82,7 +86,9 @@ internal sealed class FirmwareDashboardWindow:Window
         };
         Closing+=(_,e)=>{if(busy)e.Cancel=true;};
         Closed+=(_,_)=>refreshTimer.Stop();
+        folder.Text=PreferenceStore.ReportFolder;
         Invalidate();Update();
+        if(folder.Text.Length>0)status.Text="Remembered folder loaded. Select Refresh reports to connect.";
     }
     private static Button Btn(string value)=>new(){Content=value,Padding=new Thickness(10,5,10,5),Margin=new Thickness(0,0,6,4)};
     private static DataGrid GridFor()=>new(){AutoGenerateColumns=false,IsReadOnly=true,CanUserAddRows=false,
@@ -108,6 +114,8 @@ internal sealed class FirmwareDashboardWindow:Window
         browse.IsEnabled=folder.IsEnabled=pin.IsEnabled=clearJob.IsEnabled=close.IsEnabled=setup.IsEnabled=idle;
         loadJob.IsEnabled=idle&&WimReadiness.IsSha256(pin.Text.Trim());
         refresh.IsEnabled=idle&&!string.IsNullOrWhiteSpace(folder.Text);
+        remember.IsEnabled=idle&&PreferenceStore.ValidateFolder(folder.Text.Trim()).Length>0;forget.IsEnabled=idle;
+        autoRefresh.IsEnabled=idle&&!string.IsNullOrWhiteSpace(folder.Text);
         export.IsEnabled=idle&&snapshot is not null;cancel.IsEnabled=operation is not null&&!operation.IsCancellationRequested;
         progress.IsIndeterminate=busy;
     }

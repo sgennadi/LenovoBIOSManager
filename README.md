@@ -561,6 +561,10 @@ Open **Advanced → Deployment Health** or run elevated on the intended Windows 
 
 Checks the unexpired pinned reporting plan and original job, device identity, DNS for DC and report server, signed/sealed Kerberos LDAP and computer SID, installed CLI digest, protected NTFS spool and pending report integrity, protected attempt journal, own SMB directory read access, registered reporting task action, actual SYSTEM service-account principal and selected task settings/triggers, last scheduler result and current Lenovo catalog package metadata. After validated targeting, independent checks continue after failures. Initial invalid plan, job or device identity prevents further checks. GUI provides recommendations, cancellation and new JSON export. Exit 0 = ChecksPassed or NotTargeted, 2 = Blocked, 3 = ReviewRequired, 130 = Cancelled. Native calls may delay cancellation. This is not a full task ACL audit, task execution, package signature check or proof of SMB encryption, write rights or isolation. Interactive SMB access requires review because it does not prove access as SYSTEM. No firmware execution, repair, test writes, configuration changes or automatic retry. Real domain, Windows task normalization, native APIs and hardware testing are still required.
 
+### User preferences
+
+The Windows GUI remembers theme and normal main window size in HKCU. Dashboard can explicitly remember or forget a local directory or ordinary FQDN share root. Loading preferences never opens a share, starts refresh, or authorizes deployment. Changing folder stops automatic refresh. No credentials or approval hashes are stored. Windows restart and DPI visual verification remain required.
+
 ## Roadmap
 
 - Validate actual ThinkCentre M700/M900 and current M-series generations; add model-specific capability adapter using observed firmware results. No guessed aliases.
