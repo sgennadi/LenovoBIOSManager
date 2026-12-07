@@ -437,6 +437,18 @@ Provide independently trusted package and signing-certificate SHA-256 pins (not 
 
 JSON output: exit 0 cached/reused for review, 2 rejected/incomplete, 130 cancelled. No confirmation, installer execution, remote write or reboot. Cache entries are review artifacts, not flash authorization; revalidate applicability and trust immediately before any later use. In Remote / AD → Smart BIOS Update, select a completed device and an unambiguous package, then select **Cache package...**. Enter both trusted pins and a dedicated directory. The dialog reports progress, supports cancellation and shows copyable JSON. If any package metadata changes after the fleet preview, refresh the catalog before retrying. The cache is local to the administration workstation, with no SMB publishing, distribution, ACL enforcement or eviction. The directory and ancestors must remain under trusted ACLs. Native signed-package cache validation requires a trusted Lenovo fixture.
 
+### Smart BIOS Update: stage a verified package from an SMB cache
+
+Run firmware-cache on a Windows file server with a dedicated local fixed NTFS directory. Separately publish that exact directory as an ordinary SMB share. Only trusted administrators should have write access; managed domain computers should have read-only access. Configure SMB authentication, signing, encryption and access restrictions through Windows/domain policy; the application does not create shares, change ACLs, force Kerberos, set SMB policy or accept passwords. Do not use guest access. Use an explicit trusted FQDN share root, not an IP address, mapped drive, administrative share, DFS namespace or subdirectory.
+
+On an intended Lenovo Windows client, run from an already authorized deployment context:
+
+    LenovoBIOSManager.Cli.exe firmware-stage <machine-type> <10|11> <package-id> <package-sha256> <signer-cert-sha256> "\\server.example.org\LenovoBIOS" <local-cache-directory> --silent
+
+Use independently reviewed pins distributed separately from the share. The client verifies its own Lenovo hardware and OS against the explicit target, fetches its current official catalog, derives the exact share path from the package digest and vendor filename, and copies only that file into a unique local staging directory. The shared metadata is not trusted or read. The local copy is bounded to 2 GiB, checked for length and SHA-256, marked with the Internet zone, verified with Windows Authenticode and the pinned signing certificate, then published atomically. Existing local cache hits are verified without contacting the share. There is no fallback to Internet package download if the share fails, although the official catalog and certificate validation still need their normal network access. Synchronous SMB opens/metadata reads and native Windows trust may delay cancellation. The share is read-only from this command's perspective.
+
+Exit 0 = staged/reused for review, 2 = incomplete/rejected, 130 = cancelled. Output is JSON. No installer extraction, execution, flash, remote process, scheduling, reboot or BitLocker change. This cache format is not the reviewed installer manifest; a separately reviewed local installation workflow is still required. CI tests path policy and simulated copy integrity; actual SMB, AD, vendor signature and hardware tests are required before deployment.
+
 ## Roadmap
 
 - Validate actual ThinkCentre M700/M900 and current M-series generations; add model-specific capability adapter using observed firmware results. No guessed aliases.

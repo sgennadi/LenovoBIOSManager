@@ -408,6 +408,41 @@ Check(!FirmwareCachePolicy.Matches(cacheEntry,cacheEntry with{Candidate=cacheEnt
 Check(!FirmwareCachePolicy.Matches(cacheEntry,cacheEntry with{Candidate=cacheEntry.Candidate with{InstallerUrl="https://download.lenovo.com/other.exe"}}),"changed source rejected");
 Check(!FirmwareCachePolicy.Matches(cacheEntry,cacheEntry with{CertificateSha256=new string('C',64)}),"changed signer pin rejected");
 Check(!FirmwareCachePolicy.Matches(null,cacheEntry),"missing cache metadata rejected");
+Check(FirmwareSharePolicy.ShareRoot(@"\\SERVER.example.org\LenovoBIOS")==@"\\server.example.org\LenovoBIOS","explicit ordinary FQDN share");
+Check(FirmwareSharePolicy.PackagePath(@"\\server.example.org\LenovoBIOS",cacheEntry)==
+    @"\\server.example.org\LenovoBIOS\"+cachePackagePin+@"\test.exe","derive shared package path from approved metadata");
+foreach(var invalidShare in new[]{@"C:\Cache",@"\\server\BIOS",@"\\192.0.2.1\BIOS",@"\\server.example.org\C$",
+    @"\\server.example.org\BIOS\extra",@"\\?\UNC\server.example.org\BIOS",@"\\server.example.org\..",
+    @"\\server.example.org\BIOS\",@"\\server.example.org\NUL"})
+    Check(FirmwareRejected(()=>FirmwareSharePolicy.ShareRoot(invalidShare)),"reject unsafe share "+invalidShare);
+byte[] sharedFixture=[1,2,3,4,5];
+string sharedPin=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(sharedFixture));
+using(var sharedInput=new MemoryStream(sharedFixture))
+using(var sharedOutput=new MemoryStream())
+{
+    var sharedCopy=await FirmwareSharePolicy.CopyAsync(sharedInput,sharedOutput,sharedFixture.Length,sharedPin,null,CancellationToken.None);
+    Check(sharedCopy.Sha256==sharedPin&&sharedCopy.Bytes==sharedFixture.Length&&sharedOutput.ToArray().SequenceEqual(sharedFixture),"verified shared copy");
+}
+async Task<bool> SharedCopyRejected(long size,string pin,CancellationToken cancellation)
+{
+    try
+    {
+        using var input=new MemoryStream(sharedFixture);using var output=new MemoryStream();
+        await FirmwareSharePolicy.CopyAsync(input,output,size,pin,null,cancellation);
+        return false;
+    }
+    catch(Exception ex) when(ex is IOException or OperationCanceledException){return true;}
+}
+Check(await SharedCopyRejected(6,sharedPin,CancellationToken.None),"reject truncated share copy");
+Check(await SharedCopyRejected(4,sharedPin,CancellationToken.None),"reject growing share copy");
+Check(await SharedCopyRejected(5,new string('C',64),CancellationToken.None),"reject wrong shared bytes");
+Check(await SharedCopyRejected(FirmwareDownloadPolicy.MaxPackageBytes+1,sharedPin,CancellationToken.None),"reject oversized shared package");
+using(var cancelledShare=new CancellationTokenSource())
+{
+    cancelledShare.Cancel();
+    Check(await SharedCopyRejected(5,sharedPin,cancelledShare.Token),"cancel shared copy");
+}
+
 Check(FirmwareCachePolicy.SignatureMatches(cacheEntry,"TrustedSignature",cachePackagePin,true,cacheSignerPin),"cache requires trusted pinned signature");
 Check(!FirmwareCachePolicy.SignatureMatches(cacheEntry,"TrustedSignature",cachePackagePin,true,new string('C',64)),"other trusted signer rejected");
 Check(!FirmwareCachePolicy.SignatureMatches(cacheEntry,"TrustedSignature",cachePackagePin,false,cacheSignerPin),"changed package hash rejected");

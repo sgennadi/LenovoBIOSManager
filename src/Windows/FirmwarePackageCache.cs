@@ -10,9 +10,15 @@ public sealed record FirmwareCacheResult(string Status,string Message,string? Pa
 public static class FirmwarePackageCache
 {
     private const int ManifestLimit=128*1024;
+
+    public static Task<FirmwareCacheResult> StageFromShareAsync(string machineType,string windowsVersion,
+        string packageId,string sha256,string certificateSha256,string shareRoot,string cacheDirectory,
+        IProgress<TransferProgress>? progress=null,CancellationToken token=default)=>
+        PrepareAsync(machineType,windowsVersion,packageId,sha256,certificateSha256,cacheDirectory,
+            progress,token,shareRoot:shareRoot);
     public static async Task<FirmwareCacheResult> PrepareAsync(string machineType,string windowsVersion,
         string packageId,string sha256,string certificateSha256,string cacheDirectory,
-        IProgress<TransferProgress>? progress=null,CancellationToken token=default,FirmwareCandidate? preview=null)
+        IProgress<TransferProgress>? progress=null,CancellationToken token=default,FirmwareCandidate? preview=null,string? shareRoot=null)
     {
         string? stage=null,partial=null,stagedExe=null,manifest=null;
         bool createdStage=false;
@@ -24,6 +30,7 @@ public static class FirmwarePackageCache
             if(machineType.Length!=4||FirmwareCatalog.MachineType(machineType)!=machineType)
                 throw new ArgumentException("Canonical four-character Lenovo machine type required.");
             _=FirmwareCatalog.CatalogUri(machineType,windowsVersion);
+            if(shareRoot is not null)shareRoot=FirmwareSharePolicy.ShareRoot(shareRoot);
             cacheDirectory=Path.GetFullPath(cacheDirectory);
             string root=Path.GetPathRoot(cacheDirectory)??throw new InvalidDataException("Missing cache drive.");
             if(root.Length!=3||root[1]!=':'||root[2]!='\\'||!char.IsAsciiLetter(root[0]))
@@ -35,8 +42,10 @@ public static class FirmwarePackageCache
                 throw new InvalidDataException("Use a dedicated cache directory, not the drive root.");
             CheckDirectory(cacheDirectory);
             token.ThrowIfCancellationRequested();
-            progress?.Report(new("Refreshing target Lenovo catalog",0,0));
-            var catalog=await FirmwareUpdates.CheckAsync(machineType,windowsVersion,"Unknown",token).ConfigureAwait(false);
+            progress?.Report(new(shareRoot is null?"Refreshing target Lenovo catalog":"Verifying local Lenovo identity and catalog",0,0));
+            var catalog=shareRoot is null?
+                await FirmwareUpdates.CheckAsync(machineType,windowsVersion,"Unknown",token).ConfigureAwait(false):
+                await FirmwareUpdates.CheckLocalAsync(token).ConfigureAwait(false);
             if(catalog.MachineType!=machineType||catalog.WindowsVersion!=windowsVersion)
                 throw new InvalidDataException("Unexpected target catalog.");
             var entry=FirmwareCachePolicy.Create(catalog,packageId,sha256,certificateSha256);
@@ -81,12 +90,31 @@ public static class FirmwarePackageCache
             stagedExe=Path.Combine(stage,name);
             manifest=Path.Combine(stage,"Review.json");
             var source=FirmwareDownloadPolicy.Source(entry.Candidate,entry.Sha256);
-            using(var client=MediaDownload.CreateClient())
             using(var output=new FileStream(partial,FileMode.CreateNew,FileAccess.Write,FileShare.None,1024*1024,FileOptions.Asynchronous))
             {
-                await MediaDownload.CopyAsync(client,source,output,length=>{
+                void Reserve(long length)
+                {
                     if(drive.AvailableFreeSpace<length+64L*1024*1024)throw new IOException("Insufficient cache space.");
-                },progress,token).ConfigureAwait(false);
+                }
+                if(shareRoot is null)
+                {
+                    using var client=MediaDownload.CreateClient();
+                    await MediaDownload.CopyAsync(client,source,output,Reserve,progress,token).ConfigureAwait(false);
+                }
+                else
+                {
+                    string shared=FirmwareSharePolicy.PackagePath(shareRoot,entry);
+                    CheckShareDirectory(shareRoot);
+                    CheckShareDirectory(Path.GetDirectoryName(shared)!);
+                    CheckFile(shared);
+                    using var input=new FileStream(shared,FileMode.Open,FileAccess.Read,FileShare.Read,
+                        1024*1024,FileOptions.Asynchronous|FileOptions.SequentialScan);
+                    long length=input.Length;
+                    if(length<=0||length>FirmwareDownloadPolicy.MaxPackageBytes)
+                        throw new InvalidDataException("Shared package outside the size limit.");
+                    Reserve(length);
+                    await FirmwareSharePolicy.CopyAsync(input,output,length,entry.Sha256,progress,token).ConfigureAwait(false);
+                }
                 output.Flush(true);
             }
             token.ThrowIfCancellationRequested();
@@ -110,7 +138,7 @@ public static class FirmwarePackageCache
                 token.ThrowIfCancellationRequested();
                 Directory.Move(stage,folder);createdStage=false;
                 string savedExe=Path.Combine(folder,name);
-                result=new("CachedForReview","Package cached after fresh catalog, hash, trust and pinned signer verification. No installer launched.",
+                result=new(shareRoot is null?"CachedForReview":"StagedForReview","Package cached after fresh catalog, hash, trust and pinned signer verification. No installer launched.",
                     savedExe,entry,inspected with{File=savedExe});
             }
         }
@@ -148,6 +176,13 @@ public static class FirmwarePackageCache
         for(DirectoryInfo? dir=new(path);dir is not null;dir=dir.Parent)
             if(!dir.Exists||(dir.Attributes&(FileAttributes.ReparsePoint|FileAttributes.Offline))!=0)
                 throw new InvalidDataException("Missing, redirected or offline cache directory.");
+    }
+
+    private static void CheckShareDirectory(string path)
+    {
+        var dir=new DirectoryInfo(path);
+        if(!dir.Exists||(dir.Attributes&(FileAttributes.ReparsePoint|FileAttributes.Offline))!=0)
+            throw new InvalidDataException("Missing, redirected or offline shared directory.");
     }
 
     private static void CheckFile(string path)

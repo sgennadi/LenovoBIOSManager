@@ -47,6 +47,7 @@ static int Help()
     firmware-download <catalog-package-id> <expected-sha256> <local-parent>
     firmware-catalog <machine-type> <10|11>
     firmware-cache <machine-type> <10|11> <package-id> <package-sha256> <signer-cert-sha256> <cache-directory> --silent
+    firmware-stage <machine-type> <10|11> <package-id> <package-sha256> <signer-cert-sha256> <share-root> <local-cache-directory> --silent
     fleet-firmware-review <targets.json> --silent
     auth-setting-status
     inspect-setting <exact-setting-name>
@@ -363,6 +364,20 @@ try
         var report=FirmwarePreflight.Inspect();
         Console.WriteLine(JsonSerializer.Serialize(report,Codec.Json));
         return report.Status=="Blocked"?2:0;
+    }
+    if(args is ["firmware-stage",var stageMachine,var stageOs,var stagePackage,var stageHash,var stageSigner,var stageShare,var stagePath,"--silent"])
+    {
+        using var cancellation=new CancellationTokenSource();
+        ConsoleCancelEventHandler handler=(_,e)=>{e.Cancel=true;cancellation.Cancel();};
+        Console.CancelKeyPress+=handler;
+        try
+        {
+            var result=await FirmwarePackageCache.StageFromShareAsync(stageMachine,stageOs,stagePackage,stageHash,stageSigner,
+                stageShare,stagePath,token:cancellation.Token);
+            Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));
+            return result.Status is "StagedForReview" or "ReusedForReview"?0:result.Status=="Cancelled"?130:2;
+        }
+        finally{Console.CancelKeyPress-=handler;}
     }
     if(args is ["firmware-cache",var cacheMachine,var cacheOs,var cachePackage,var cacheHash,var cacheSigner,var cachePath,"--silent"])
     {
