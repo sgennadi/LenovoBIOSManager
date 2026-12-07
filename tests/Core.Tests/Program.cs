@@ -844,6 +844,19 @@ var queueReview=await FleetFirmwareReview.RunAsync(queueNames,QueueDevice,(_,_,_
 var queueNow=DateTimeOffset.UtcNow;
 var queuePlan=FirmwareQueue.Create(queueReview,"12AB","11","test-bios",cachePackagePin,cacheSignerPin,1,1,queueNow);
 Check(queuePlan.Targets.Select(t=>t.Wave).SequenceEqual(new[]{1,2,3}),"pilot followed by bounded waves");
+string queueExportPath=Path.Combine(Path.GetTempPath(),"LBM-queue-"+Guid.NewGuid().ToString("N")+".json");
+try
+{
+    string queueExportHash=FirmwareQueue.Export(queueExportPath,queuePlan,queueNow);
+    var queueLoaded=FirmwareQueue.Load(queueExportPath,queueExportHash,queueNow);
+    Check(queueLoaded.Targets.SequenceEqual(queuePlan.Targets)&&queueLoaded.Package==queuePlan.Package,"exported queue pinned round trip");
+    bool queueOverwriteRejected=false;
+    try{FirmwareQueue.Export(queueExportPath,queuePlan,queueNow);}catch(IOException){queueOverwriteRejected=true;}
+    Check(queueOverwriteRejected,"queue export never overwrites");
+    Check(FirmwareRejected(()=>FirmwareQueue.Load(queueExportPath,new string('D',64),queueNow)),"incorrect queue export digest rejected");
+    Check(FirmwareQueue.Load(queueExportPath,queueExportHash,queueNow).Targets.Length==3,"rejected overwrite preserves reviewed bytes");
+}
+finally{if(File.Exists(queueExportPath))File.Delete(queueExportPath);}
 Check(queuePlan.Targets.Select(t=>t.Target).SequenceEqual(queueNames),"deterministic wave order");
 Check(FirmwareRejected(()=>FirmwareQueue.Create(queueReview,"12AB","11","test-bios",cachePackagePin,cacheSignerPin,0,1,queueNow)),"invalid pilot size");
 Check(FirmwareRejected(()=>FirmwareQueue.Validate(queuePlan,queueNow.AddDays(8))),"expired queue blocked");

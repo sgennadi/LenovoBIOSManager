@@ -24,7 +24,7 @@ internal sealed class FleetFirmwareWindow:Window
     private readonly TextBlock status=new(){TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,5,0,5)},
         detail=new(){TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,6,0,6)};
     private readonly Button check=ButtonFor("Check catalogs"),cancel=ButtonFor("Cancel"),
-        cache=ButtonFor("Cache package..."),export=ButtonFor("Export JSON..."),close=ButtonFor("Close");
+        cache=ButtonFor("Cache package..."),queue=ButtonFor("Deployment queue..."),export=ButtonFor("Export JSON..."),close=ButtonFor("Close");
     private readonly ProgressBar progress=new(){Height=6};
     private CancellationTokenSource? operation;
     private FleetFirmwareReviewReport? report;
@@ -58,7 +58,7 @@ internal sealed class FleetFirmwareWindow:Window
         Grid.SetRow(detail,2);root.Children.Add(detail);
         Grid.SetRow(packages,3);root.Children.Add(packages);
         var footer=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,8,0,0)};
-        footer.Children.Add(cache);footer.Children.Add(export);footer.Children.Add(close);Grid.SetRow(footer,4);root.Children.Add(footer);Content=root;
+        footer.Children.Add(cache);footer.Children.Add(queue);footer.Children.Add(export);footer.Children.Add(close);Grid.SetRow(footer,4);root.Children.Add(footer);Content=root;
         check.Click+=async(_,_)=>await CheckAsync();
         cancel.Click+=(_,_)=>{operation?.Cancel();cancel.IsEnabled=false;status.Text="Cancelling queued work; active CIM queries must return.";};
         export.Click+=async(_,_)=>await ExportAsync();close.Click+=(_,_)=>Close();
@@ -68,6 +68,14 @@ internal sealed class FleetFirmwareWindow:Window
             if(operation is not null||saving||SelectedCachePackage() is not { } selection)return;
             new FirmwareCacheWindow(selection.Row.Device.MachineType,selection.Row.Device.WindowsVersion,
                 selection.Candidate){Owner=this}.ShowDialog();
+        };
+        queue.Click+=(_,_)=>{
+            if(operation is not null||saving)return;
+            var selection=SelectedCachePackage();
+            var window=selection is { } picked&&report is not null?
+                new FirmwareQueueWindow(report,picked.Row.Device.MachineType,picked.Row.Device.WindowsVersion,picked.Candidate):
+                new FirmwareQueueWindow();
+            window.Owner=this;window.ShowDialog();
         };
         Closing+=(_,e)=>{if(operation is not null||saving)e.Cancel=true;};
         status.Text="Ready. No network query until Check catalogs is selected.";Update();ShowDetail();
@@ -83,6 +91,7 @@ internal sealed class FleetFirmwareWindow:Window
         bool idle=operation is null&&!saving;
         check.IsEnabled=close.IsEnabled=idle;export.IsEnabled=idle&&report is not null;
         cache.IsEnabled=idle&&SelectedCachePackage() is not null;
+        queue.IsEnabled=idle;
         cancel.IsEnabled=operation is not null&&!operation.IsCancellationRequested;progress.IsIndeterminate=!idle;
     }
     private (FleetFirmwareRow Row,FirmwareCandidate Candidate)? SelectedCachePackage()

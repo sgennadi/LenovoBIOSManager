@@ -105,6 +105,16 @@ public static class FirmwareQueue
             throw new InvalidDataException("Duplicate target or SMBIOS fingerprint, or invalid exclusion.");
     }
 
+    public static string Export(string path,FirmwareQueuePlan plan,DateTimeOffset now)
+    {
+        Validate(plan,now);
+        byte[] data=JsonSerializer.SerializeToUtf8Bytes(plan,Codec.Json);
+        if(data.Length is <=0 or >2*1024*1024)throw new InvalidDataException("Queue exceeds size limit.");
+        using var output=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None);
+        output.Write(data);output.Flush(true);
+        return Convert.ToHexString(SHA256.HashData(data));
+    }
+
     public static FirmwareQueuePlan Load(string path,string approvedSha256,DateTimeOffset now)
     {
         if(!WimReadiness.IsSha256(approvedSha256))throw new ArgumentException("Independently reviewed queue SHA-256 required.");
