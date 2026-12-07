@@ -831,6 +831,55 @@ using(var fleetFirmwareCancel=new CancellationTokenSource())
         (_,_,_)=>throw new Exception(),cancellation:fleetFirmwareCancel.Token);
     Check(skippedReview.ExitCode==130&&skippedReview.Results.Single().Status=="NotStarted","cancelled firmware review performs no queries");
 }
+var queueNames=new[]{"qa.example.invalid","qb.example.invalid","qc.example.invalid"};
+var queueBefore=DateTimeOffset.UtcNow.AddHours(-1);
+FleetFirmwareDevice QueueDevice(string target)
+{
+    int i=Array.IndexOf(queueNames,target);
+    string fingerprint=new string((char)('A'+i),64);
+    return new(target,"Complete","fixture","12AB0001US","12AB","11","M3AKT19A",
+        new("12AB","M3AKT19A",fingerprint,queueBefore,DateTimeOffset.UtcNow));
+}
+var queueReview=await FleetFirmwareReview.RunAsync(queueNames,QueueDevice,(_,_,_)=>Task.FromResult(firmwareReport));
+var queueNow=DateTimeOffset.UtcNow;
+var queuePlan=FirmwareQueue.Create(queueReview,"12AB","11","test-bios",cachePackagePin,cacheSignerPin,1,1,queueNow);
+Check(queuePlan.Targets.Select(t=>t.Wave).SequenceEqual(new[]{1,2,3}),"pilot followed by bounded waves");
+Check(queuePlan.Targets.Select(t=>t.Target).SequenceEqual(queueNames),"deterministic wave order");
+Check(FirmwareRejected(()=>FirmwareQueue.Create(queueReview,"12AB","11","test-bios",cachePackagePin,cacheSignerPin,0,1,queueNow)),"invalid pilot size");
+Check(FirmwareRejected(()=>FirmwareQueue.Validate(queuePlan,queueNow.AddDays(8))),"expired queue blocked");
+Check(FirmwareRejected(()=>FirmwareQueue.Validate(queuePlan with{Targets=queuePlan.Targets.Select(t=>t with{Wave=1}).ToArray()},queueNow)),"altered waves blocked");
+var queueMissing=queueReview with{Results=queueReview.Results.Select(r=>r with{Device=r.Device with{Boot=null}}).ToArray()};
+Check(FirmwareRejected(()=>FirmwareQueue.Create(queueMissing,"12AB","11","test-bios",cachePackagePin,cacheSignerPin,1,1,queueNow)),"missing boot identity excludes candidates");
+var queueDuplicate=queuePlan with{Targets=queuePlan.Targets.Select(t=>t with{Before=t.Before with{DeviceHash=cachePackagePin}}).ToArray()};
+Check(FirmwareRejected(()=>FirmwareQueue.Validate(queueDuplicate,queueNow)),"duplicate physical fingerprint blocked");
+FleetFirmwareDevice QueueCurrent(string target,bool updated=false,bool rebooted=false)
+{
+    var t=queuePlan.Targets.Single(t=>t.Target==target);
+    string version=updated?"M3AKT20A":"M3AKT19A";
+    var boot=t.Before with{BiosVersion=version,LastBootUtc=rebooted?queueNow.AddMinutes(1):t.Before.LastBootUtc,ObservedUtc=queueNow.AddMinutes(2)};
+    return new(target,"Complete","fixture",t.Model,"12AB","11",version,boot);
+}
+var queueInitial=await FirmwareQueue.CheckAsync(queuePlan,t=>QueueCurrent(t),queueNow);
+Check(queueInitial.Status=="ReviewWave"&&queueInitial.WaveForReview==1,"pilot wave shown first");
+var queueNext=await FirmwareQueue.CheckAsync(queuePlan,t=>QueueCurrent(t,t==queueNames[0],t==queueNames[0]),queueNow.AddMinutes(2));
+Check(queueNext.WaveForReview==2&&queueNext.Results[0].Status=="TargetVersionObserved","next wave only after observed pilot version and restart");
+var queueHold=await FirmwareQueue.CheckAsync(queuePlan,t=>QueueCurrent(t,false,t==queueNames[0]),queueNow.AddMinutes(2));
+Check(queueHold.Status=="Hold"&&queueHold.WaveForReview is null,"source after restart holds waves");
+var queueNoBoot=await FirmwareQueue.CheckAsync(queuePlan,t=>QueueCurrent(t,t==queueNames[0]),queueNow.AddMinutes(2));
+Check(queueNoBoot.Status=="Hold","target version without later boot holds");
+var queueIdentity=await FirmwareQueue.CheckAsync(queuePlan,t=>{
+    var d=QueueCurrent(t);
+    return t==queueNames[0]?d with{Boot=d.Boot! with{DeviceHash=new string('F',64)}}:d;
+},queueNow.AddMinutes(2));
+Check(queueIdentity.Status=="Hold","device replacement holds wave");
+var queueDone=await FirmwareQueue.CheckAsync(queuePlan,t=>QueueCurrent(t,true,true),queueNow.AddMinutes(2));
+Check(queueDone.Status=="CompleteObserved"&&queueDone.WaveForReview is null,"all target versions observed after boot");
+using(var queueCancel=new CancellationTokenSource())
+{
+    queueCancel.Cancel();
+    var cancelledQueue=await FirmwareQueue.CheckAsync(queuePlan,_=>throw new Exception("must not query"),queueNow,queueCancel.Token);
+    Check(cancelledQueue.ExitCode==130&&cancelledQueue.Results.All(r=>r.Status=="NotStarted"),"queue cancellation preserves targets");
+}
 if(OperatingSystem.IsWindows()){
     string dir=Path.Combine(Path.GetTempPath(),"LenovoBIOSManager-tests-"+Guid.NewGuid());
     try{

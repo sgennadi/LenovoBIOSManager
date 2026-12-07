@@ -50,6 +50,8 @@ static int Help()
     firmware-stage <machine-type> <10|11> <package-id> <package-sha256> <signer-cert-sha256> <share-root> <local-cache-directory> --silent
     firmware-client-readiness <machine-type> <10|11> <package-id> <package-sha256> <signer-cert-sha256> <local-cache-directory> --silent
     fleet-firmware-review <targets.json> --silent
+    fleet-firmware-queue <review.json> <machine-type> <10|11> <package-id> <package-sha256> <signer-cert-sha256> <pilot-count> <wave-size> --silent
+    fleet-firmware-queue-check <queue.json> <reviewed-queue-sha256> --silent
     auth-setting-status
     inspect-setting <exact-setting-name>
     selections <exact-setting-name>
@@ -164,6 +166,31 @@ try
         using var output=Console.OpenStandardOutput();
         JsonSerializer.Serialize(output,result,Codec.Json);output.Flush();
         return result.ExitCode;
+    }
+    if(args is ["fleet-firmware-queue",var queueReview,var queueMt,var queueOs,var queueId,var queueHash,var queueSigner,var queuePilot,var queueSize,"--silent"])
+    {
+        if(!int.TryParse(queuePilot,System.Globalization.NumberStyles.None,System.Globalization.CultureInfo.InvariantCulture,out int pilot)||
+            !int.TryParse(queueSize,System.Globalization.NumberStyles.None,System.Globalization.CultureInfo.InvariantCulture,out int waveSize))
+            return 2;
+        using var input=File.OpenRead(queueReview);
+        if(input.Length is <=0 or >64*1024*1024)throw new InvalidDataException("Invalid fleet review size.");
+        var review=JsonSerializer.Deserialize<FleetFirmwareReviewReport>(input,Codec.Json)??throw new InvalidDataException("Empty fleet review.");
+        var plan=FirmwareQueue.Create(review,queueMt,queueOs,queueId,queueHash,queueSigner,pilot,waveSize,DateTimeOffset.UtcNow);
+        Console.WriteLine(JsonSerializer.Serialize(plan,Codec.Json));return 0;
+    }
+    if(args is ["fleet-firmware-queue-check",var queuePath,var reviewedQueueHash,"--silent"])
+    {
+        var now=DateTimeOffset.UtcNow;
+        var plan=FirmwareQueue.Load(queuePath,reviewedQueueHash,now);
+        using var cancellation=new CancellationTokenSource();
+        ConsoleCancelEventHandler handler=(_,e)=>{e.Cancel=true;cancellation.Cancel();};
+        Console.CancelKeyPress+=handler;
+        try
+        {
+            var report=await FirmwareQueue.CheckAsync(plan,RemoteBiosInventory.ReadFirmwareDevice,now,cancellation.Token);
+            Console.WriteLine(JsonSerializer.Serialize(report,Codec.Json));return report.ExitCode;
+        }
+        finally{Console.CancelKeyPress-=handler;}
     }
     if(args is ["fleet-firmware-review",var firmwareTargets,"--silent"])
     {
