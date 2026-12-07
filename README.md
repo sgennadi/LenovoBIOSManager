@@ -529,6 +529,15 @@ The existing empty export directory receives ReportingPlan.json (exact FQDN, SID
 
 The planner does not create shares, apply ACLs, register tasks, modify AD/GPO or flash firmware. Provision the listed per-computer directories on the verified SMB server and configure exact SID-based permissions following the previous section. Treat the manifest, plan and task files as administrator-controlled artifacts; never take a task XML from an untrusted report share. Core tests verify the generated XML shape, exact command and identity policy; actual Task Scheduler registration and live Kerberos/SMB/ACL testing are not yet claimed.
 
+### Local reporting infrastructure setup (experimental)
+
+    LenovoBIOSManager.Cli.exe reporting-infrastructure REPORTING_PLAN_JSON REVIEWED_PLAN_SHA256 EXISTING_LOCAL_PARENT check --silent
+    LenovoBIOSManager.Cli.exe reporting-infrastructure REPORTING_PLAN_JSON REVIEWED_PLAN_SHA256 EXISTING_LOCAL_PARENT apply --silent
+
+Run on the actual Windows domain member file server named by the report share, elevated. Domain controllers, workstations, aliases and cross-domain destinations are excluded in this initial implementation. Provide the independently reviewed ReportingPlan.json digest from the reporting bundle and an existing dedicated protected local NTFS parent satisfying BootPathTrust. The new root is a previously nonexistent child named after the share. Check authenticates the same AD domain, re-resolves exact workstation SIDs, validates the local server and parent, and checks that the share name and root are unused. Apply repeats checks, creates the new root administrator-only, creates each protected child ACL with only SYSTEM/Administrators and the exact computer SID, then adds root traverse rights. Clients can create files in their own directory and modify those files, not create subdirectories or delete the directory itself. Clients may modify their own report files, so reports are not immutable attestation.
+
+Uses the documented MSFT_SmbShare.CreateShare API with explicit share DACL, encryption enabled, access-based enumeration and offline caching disabled. Verifies local ACLs and share settings by readback. Does not alter global SMB settings, existing resources, GPO, tasks or firmware. A failure after creation begins leaves partial resources for manual review; there is no automatic rollback or takeover of existing folders/shares. Test with actual domain computer accounts before use, including cross-client access denial, publication and readback. Server-wide SMB authentication/signing policy remains an administrator prerequisite. CI checks pure plan policy; actual native share creation, access and domain integration require a separate controlled Windows member server.
+
 ## Roadmap
 
 - Validate actual ThinkCentre M700/M900 and current M-series generations; add model-specific capability adapter using observed firmware results. No guessed aliases.

@@ -920,6 +920,18 @@ FirmwareReportingPlan MakeReportingPlan(FirmwareReportingAccount[] accounts,stri
         @"C:\ProgramData\LenovoBIOSManager\ReportSpool",jobNow.AddDays(2));
 var reportPlan=MakeReportingPlan(reportingAccounts);
 Check(reportPlan.Folders.Length==1&&reportPlan.Folders[0].ComputerSid==reportingAccounts[0].Sid,"plan binds exact computer SID and wave");
+// Provisioning is deliberately limited to a server in the same domain.
+var infraPlan=MakeReportingPlan(reportingAccounts,@"\\files.example.invalid\Reports");
+FirmwareReportingInfrastructurePolicy.Validate(infraPlan,infraPlan.CreatedUtc);
+Check(FirmwareReportingInfrastructurePolicy.Server(infraPlan)=="files.example.invalid","explicit infrastructure server");
+Check(FirmwareReportingInfrastructurePolicy.Destination(@"D:\Protected",infraPlan)==@"D:\Protected\Reports","new dedicated share root");
+Check(FirmwareReportingInfrastructurePolicy.AccountsMatch(infraPlan,reportingAccounts),"fresh account matches reviewed SID");
+Check(!FirmwareReportingInfrastructurePolicy.AccountsMatch(infraPlan,[new(queueNames[0],"S-1-5-21-123-456-789-1002")]),"recreated account rejected");
+Check(FirmwareRejected(()=>FirmwareReportingInfrastructurePolicy.Validate(infraPlan,infraPlan.TaskEndUtc)),"expired infrastructure plan rejected");
+Check(FirmwareRejected(()=>FirmwareReportingInfrastructurePolicy.Validate(reportPlan,reportPlan.CreatedUtc)),"foreign reporting server rejected");
+Check(FirmwareRejected(()=>FirmwareReportingInfrastructurePolicy.Validate(infraPlan with{Folders=[infraPlan.Folders[0] with{FolderName="other"}]},infraPlan.CreatedUtc)),"changed folder name rejected");
+Check(FirmwareRejected(()=>FirmwareReportingInfrastructurePolicy.Destination(@"D:\Protected\..",infraPlan)),"invalid parent path rejected");
+
 Check(reportPlan.Folders[0].UncPath==@"\\server.example.org\Reports\"+queueNames[0],"plan uses isolated computer report folder");
 Check(reportPlan.TaskEndUtc-reportPlan.CreatedUtc==TimeSpan.FromHours(72),"bounded reporting lifetime");
 var taskDoc=System.Xml.Linq.XDocument.Parse(reportPlan.TaskXml);
