@@ -912,6 +912,45 @@ Check(WaveExecutionReason(waveJob,localWaveDevice,localWaveBefore,approvedWavePl
 Check(FirmwareWaveExecution.AttemptName(cachePackagePin.ToLowerInvariant(),cacheSignerPin)==FirmwareWaveExecution.AttemptName(cachePackagePin,cacheSignerPin.ToLowerInvariant()),"attempt name stable across digest case");
 Check(FirmwareWaveExecution.AttemptName(cachePackagePin,cacheSignerPin)!=FirmwareWaveExecution.AttemptName(cachePackagePin,new string('D',64)),"different exact package has separate reservation");
 Check(FirmwareRejected(()=>FirmwareWaveExecution.AttemptName("invalid",cachePackagePin)),"invalid journal identity blocked");
+var reportingAccounts=new[]{new FirmwareReportingAccount(queueNames[0],"S-1-5-21-123-456-789-1001")};
+FirmwareReportingPlan MakeReportingPlan(FirmwareReportingAccount[] accounts,string share=@"\\server.example.org\Reports",
+    string exe=@"C:\Program Files\LenovoBIOSManager\LenovoBIOSManager.Cli.exe",FirmwareSilentPlan? manifest=null)=>
+    FirmwareReportingPlanner.Create(waveJob,verifyDigest,manifest??approvedWavePlan,cacheSignerPin,"dc.example.invalid",
+        "example.invalid",accounts,share,exe,@"C:\ProgramData\LenovoBIOSManager\Job.json",
+        @"C:\ProgramData\LenovoBIOSManager\ReportSpool",jobNow.AddDays(2));
+var reportPlan=MakeReportingPlan(reportingAccounts);
+Check(reportPlan.Folders.Length==1&&reportPlan.Folders[0].ComputerSid==reportingAccounts[0].Sid,"plan binds exact computer SID and wave");
+Check(reportPlan.Folders[0].UncPath==@"\\server.example.org\Reports\"+queueNames[0],"plan uses isolated computer report folder");
+Check(reportPlan.TaskEndUtc-reportPlan.CreatedUtc==TimeSpan.FromHours(72),"bounded reporting lifetime");
+var taskDoc=System.Xml.Linq.XDocument.Parse(reportPlan.TaskXml);
+System.Xml.Linq.XNamespace taskNs="http://schemas.microsoft.com/windows/2004/02/mit/task";
+Check(taskDoc.Descendants(taskNs+"UserId").Single().Value=="S-1-5-18","report task runs as SYSTEM");
+Check(taskDoc.Descendants(taskNs+"Command").Single().Value==reportPlan.ClientExe&&
+    taskDoc.Descendants(taskNs+"Arguments").Single().Value.StartsWith("firmware-publish-result ",StringComparison.Ordinal)&&
+    taskDoc.Descendants(taskNs+"Arguments").Single().Value.EndsWith(" --silent",StringComparison.Ordinal),"task action reporting only");
+Check(taskDoc.Descendants(taskNs+"MultipleInstancesPolicy").Single().Value=="IgnoreNew","task prevents overlapping runs");
+Check(taskDoc.Descendants(taskNs+"Interval").Single().Value=="PT2H","two-hour reporting schedule");
+Check(FirmwareRejected(()=>MakeReportingPlan([])),"missing AD account rejected");
+Check(FirmwareRejected(()=>MakeReportingPlan([new(queueNames[1],reportingAccounts[0].Sid)])),"wrong AD target rejected");
+Check(FirmwareRejected(()=>MakeReportingPlan([new(queueNames[0],"S-1-5-18")])),"non-domain SID rejected");
+Check(FirmwareRejected(()=>MakeReportingPlan(reportingAccounts,waveJob.ShareRoot)),"package share cannot be reporting share");
+Check(FirmwareRejected(()=>MakeReportingPlan(reportingAccounts,exe:@"%TEMP%\\LenovoBIOSManager.Cli.exe")),"expanded path rejected");
+Check(FirmwareRejected(()=>MakeReportingPlan(reportingAccounts,exe:@"C:\Tools\..\LenovoBIOSManager.Cli.exe")),"path traversal rejected");
+Check(FirmwareRejected(()=>MakeReportingPlan(reportingAccounts,manifest:approvedWavePlan with{InstalledBios="M3AKT18A"})),"wrong source-specific manifest rejected");
+Check(FirmwareRejected(()=>MakeReportingPlan(reportingAccounts,manifest:approvedWavePlan with{PackageSha256=new string('D',64)})),"wrong package manifest rejected");
+string reportingExport=Path.Combine(Path.GetTempPath(),"LBM-reporting-plan-"+Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(reportingExport);
+try
+{
+    FirmwareReportingPlanner.Export(reportingExport,reportPlan);
+    Check(File.ReadAllText(Path.Combine(reportingExport,"ReportingTask.xml"))==reportPlan.TaskXml&&
+        Directory.GetFiles(reportingExport).Length==3,"complete reporting bundle exported");
+    bool reportingOverwrite=false;
+    try{FirmwareReportingPlanner.Export(reportingExport,reportPlan);}catch(IOException){reportingOverwrite=true;}
+    Check(reportingOverwrite,"reporting bundle never overwrites");
+}
+finally{Directory.Delete(reportingExport,true);}
+
 var reservedWave=new FirmwareWaveAttempt(1,jobNow,queueNames[0],1,verifyDigest,verifyDigest,cachePackagePin,localWaveBefore,@"C:\Trusted\Package");
 var launchedWave=new FirmwareVerificationIntent(2,"Silent",jobNow.AddSeconds(10),verifyDigest,approvedWavePlan,
     localWaveBefore with{ObservedUtc=jobNow.AddSeconds(5)});

@@ -57,6 +57,7 @@ static int Help()
     firmware-run-approved-wave <job.json> <reviewed-job-sha256> <local-package-folder> <approved-manifest-sha256> --silent
     firmware-wave-result <reviewed-job-sha256> <package-sha256> <approved-manifest-sha256> --silent
     firmware-publish-result <job.json> <reviewed-job-sha256> <approved-manifest-sha256> <report-share-root> <local-spool-directory> --silent
+    fleet-reporting-plan <job.json> <reviewed-job-sha256> <Silent.json> <approved-manifest-sha256> <auto|DC-FQDN> <report-share-root> <client-cli-path> <client-job-path> <client-spool-path> <empty-export-directory> --silent
     firmware-dashboard <report-folder> --silent
     firmware-dashboard <report-folder> <job.json> <reviewed-job-sha256> --silent
     auth-setting-status
@@ -425,6 +426,17 @@ try
         var dashboard=FirmwareDashboard.Import(args[1],now,job,args.Length==5?args[3]:null);
         Console.WriteLine(JsonSerializer.Serialize(dashboard,Codec.Json));
         return dashboard.Truncated||dashboard.Issues.Length>0?3:0;
+    }
+    if(args is ["fleet-reporting-plan",var reportingJob,var reportingHash,var reportingManifest,var reportingManifestHash,
+        var reportingDc,var reportingShare,var reportingExe,var reportingClientJob,var reportingSpool,var reportingOutput,"--silent"])
+    {
+        var plan=ActiveDirectoryInventory.PrepareFirmwareReporting(reportingJob,reportingHash,reportingManifest,
+            reportingManifestHash,reportingDc,reportingShare,reportingExe,reportingClientJob,reportingSpool);
+        FirmwareReportingPlanner.Export(reportingOutput,plan);
+        Console.WriteLine(JsonSerializer.Serialize(new{Status="PreparedForReview",plan.TaskName,plan.TaskEndUtc,
+            Targets=plan.Folders.Length,Path=Path.GetFullPath(reportingOutput),
+            Note="Review the generated task and ACL plan. No infrastructure changes performed."},Codec.Json));
+        return 0;
     }
     if(args is ["firmware-publish-result",var publishJob,var publishHash,var publishManifest,var publishShare,var publishSpool,"--silent"])
     {
