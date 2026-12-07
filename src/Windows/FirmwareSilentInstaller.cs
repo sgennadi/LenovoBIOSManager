@@ -133,7 +133,15 @@ public static class FirmwareSilentInstaller
         return true;
     }
 
-    public static FirmwareSilentResult Run(string folder,string expectedManifestHash)
+    public static FirmwareSilentResult Run(string folder,string expectedManifestHash)=>
+        RunCore(folder,expectedManifestHash,null);
+
+    internal static FirmwareSilentResult RunGuarded(string folder,string expectedManifestHash,
+        Func<FirmwareSilentPlan,FirmwareReviewManifest,FirmwareBootObservation,string?> guard)=>
+        RunCore(folder,expectedManifestHash,guard);
+
+    private static FirmwareSilentResult RunCore(string folder,string expectedManifestHash,
+        Func<FirmwareSilentPlan,FirmwareReviewManifest,FirmwareBootObservation,string?>? guard)
     {
         string? journal=null;bool attempted=false;
         FirmwareSilentResult Block(string message)=>new("Blocked",message,2,Journal:journal);
@@ -198,6 +206,18 @@ public static class FirmwareSilentInstaller
                 var before=FirmwareBootObservationReader.Read();
                 reason=FirmwareVerification.ValidateBefore(plan,before);
                 if(reason is not null)return Block(reason);
+                if(guard is not null)
+                {
+                    reason=guard(plan,review,before);
+                    if(reason is not null)return Block(reason);
+                    var finalBoot=FirmwareBootObservationReader.Read();
+                    if(finalBoot.MachineType!=before.MachineType||finalBoot.BiosVersion!=before.BiosVersion||
+                        finalBoot.DeviceHash!=before.DeviceHash||finalBoot.LastBootUtc!=before.LastBootUtc||
+                        finalBoot.ObservedUtc<before.ObservedUtc||
+                        finalBoot.ObservedUtc-before.ObservedUtc>TimeSpan.FromMinutes(2))
+                        return Block("Local boot observation changed or expired after execution reservation. Review required.");
+                    before=finalBoot;
+                }
                 using(var intent=new FileStream(journal,FileMode.CreateNew,FileAccess.Write,FileShare.None))
                 {
                     JsonSerializer.Serialize(intent,new{Schema=2,Mode="Silent",CreatedUtc=DateTimeOffset.UtcNow,

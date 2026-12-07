@@ -54,6 +54,7 @@ static int Help()
     fleet-firmware-queue-check <queue.json> <reviewed-queue-sha256> --silent
     fleet-firmware-stage-job <queue.json> <reviewed-queue-sha256> <share-root> <new-job.json> --silent
     firmware-run-stage-job <job.json> <reviewed-job-sha256> <local-cache-directory> --silent
+    firmware-run-approved-wave <job.json> <reviewed-job-sha256> <local-package-folder> <approved-manifest-sha256> --silent
     auth-setting-status
     inspect-setting <exact-setting-name>
     selections <exact-setting-name>
@@ -412,6 +413,11 @@ try
         var report=FirmwareSilentInstaller.Verify(verifyFolder,verifyHash);
         Console.WriteLine(JsonSerializer.Serialize(report,Codec.Json));
         return report.ExitCode;
+    }
+    if(args is ["firmware-run-approved-wave",var executeJob,var executeJobHash,var executeFolder,var executeManifestHash,"--silent"])
+    {
+        var result=FirmwareWaveExecutionClient.Run(executeJob,executeJobHash,executeFolder,executeManifestHash);
+        Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));return result.ExitCode;
     }
     if(args is ["firmware-install",var silentPackage,var manifestHash,"--silent"])
     {

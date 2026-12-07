@@ -890,6 +890,29 @@ Check(queueDone.Status=="CompleteObserved"&&queueDone.WaveForReview is null,"all
 var jobNow=queueNow.AddMinutes(2);
 var waveJob=FirmwareWaveJobs.Create(queuePlan,cachePackagePin,queueInitial,@"\\server.example.org\BIOS",queueNow,jobNow);
 Check(waveJob.Wave==1&&waveJob.QueueSha256==cachePackagePin,"stage job selects current pilot wave");
+var approvedWavePlan=silentPlan with{PackageSha256=cachePackagePin,SignerSha256=cacheSignerPin};
+var localWaveDevice=QueueCurrent(queueNames[0]);
+var localWaveBefore=localWaveDevice.Boot!;
+string? WaveExecutionReason(FirmwareWaveJob job,FleetFirmwareDevice device,FirmwareBootObservation before,FirmwareSilentPlan plan,
+    FirmwareCatalogReport catalog,FirmwareCandidate candidate,DateTimeOffset now)=>
+    FirmwareWaveExecution.BlockReason(job,device,before,plan,catalog,candidate,now);
+Check(WaveExecutionReason(waveJob,localWaveDevice,localWaveBefore,approvedWavePlan,firmwareReport,firmwareFixture,jobNow)==null,"matching approved wave manifest and identity");
+Check(WaveExecutionReason(waveJob,localWaveDevice,localWaveBefore,approvedWavePlan with{PackageSha256=new string('D',64)},firmwareReport,firmwareFixture,jobNow)!=null,"different manifest package blocked");
+Check(WaveExecutionReason(waveJob,localWaveDevice,localWaveBefore,approvedWavePlan with{SignerSha256=new string('D',64)},firmwareReport,firmwareFixture,jobNow)!=null,"different manifest signer blocked");
+Check(WaveExecutionReason(waveJob,localWaveDevice,localWaveBefore,approvedWavePlan with{InstalledBios="M3AKT18A"},firmwareReport,firmwareFixture,jobNow)!=null,"different approved source BIOS blocked");
+Check(WaveExecutionReason(waveJob,localWaveDevice,localWaveBefore,approvedWavePlan with{TargetVersion="M3AKT21A"},firmwareReport,firmwareFixture,jobNow)!=null,"different approved target BIOS blocked");
+Check(WaveExecutionReason(waveJob,localWaveDevice,localWaveBefore,approvedWavePlan,firmwareReport,firmwareFixture with{ReadmeUrl="https://download.lenovo.com/changed.txt"},jobNow)!=null,"changed package metadata blocked");
+Check(WaveExecutionReason(waveJob,localWaveDevice,localWaveBefore,approvedWavePlan,firmwareReport with{WindowsVersion="10"},firmwareFixture,jobNow)!=null,"different reviewed OS blocked");
+Check(WaveExecutionReason(waveJob,localWaveDevice,localWaveBefore,approvedWavePlan,firmwareReport with{Status="Partial"},firmwareFixture,jobNow)!=null,"partial reviewed catalog blocked");
+Check(WaveExecutionReason(waveJob,localWaveDevice,localWaveBefore with{DeviceHash=new string('F',64)},approvedWavePlan,firmwareReport,firmwareFixture,jobNow)!=null,"changed final physical identity blocked");
+Check(WaveExecutionReason(waveJob,QueueCurrent(queueNames[1]),QueueCurrent(queueNames[1]).Boot!,approvedWavePlan,firmwareReport,firmwareFixture,jobNow)!=null,"other wave cannot execute");
+Check(WaveExecutionReason(waveJob,QueueCurrent(queueNames[0],false,true),QueueCurrent(queueNames[0],false,true).Boot!,approvedWavePlan,firmwareReport,firmwareFixture,jobNow)!=null,"normal restart invalidates execution snapshot");
+Check(WaveExecutionReason(waveJob,localWaveDevice,localWaveBefore,approvedWavePlan,firmwareReport,firmwareFixture,jobNow.AddMinutes(3))!=null,"stale final boot observation blocked");
+Check(WaveExecutionReason(waveJob,localWaveDevice,localWaveBefore,approvedWavePlan,firmwareReport,firmwareFixture,jobNow.AddHours(25))!=null,"expired wave execution blocked");
+Check(FirmwareWaveExecution.AttemptName(cachePackagePin.ToLowerInvariant(),cacheSignerPin)==FirmwareWaveExecution.AttemptName(cachePackagePin,cacheSignerPin.ToLowerInvariant()),"attempt name stable across digest case");
+Check(FirmwareWaveExecution.AttemptName(cachePackagePin,cacheSignerPin)!=FirmwareWaveExecution.AttemptName(cachePackagePin,new string('D',64)),"different exact package has separate reservation");
+Check(FirmwareRejected(()=>FirmwareWaveExecution.AttemptName("invalid",cachePackagePin)),"invalid journal identity blocked");
+
 Check(FirmwareWaveJobs.Select(waveJob,QueueCurrent(queueNames[0]),jobNow).Status=="SelectedForStaging","correct local pilot selected");
 Check(FirmwareWaveJobs.Select(waveJob,QueueCurrent(queueNames[1]),jobNow).Status=="NotTargeted","other wave not targeted");
 Check(FirmwareWaveJobs.Select(waveJob,QueueCurrent(queueNames[0],false,true),jobNow).Status=="SelectedForStaging","normal later boot permits staging only");
