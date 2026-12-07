@@ -427,6 +427,16 @@ Four bounded inventory workers feed groups keyed by machine type and Windows 10/
 
 The target list uses the existing explicit FQDN JSON-array format. Exit 0 indicates completed review (including candidates for review and non-applicable devices), 3 incomplete inventory/catalog, 130 cancelled queued work, and 2 invalid input. Cancel stops new work and active HTTP requests; synchronous CIM queries must return. The vendor receives machine type and OS catalog requests, not computer names or passwords. No remote processes, changes to Windows, BIOS updates or reboot. CI exercises simulated grouping, catalog matching and cancellation, not live AD or live Lenovo catalog availability.
 
+### Smart BIOS Update: verified package cache (CLI)
+
+Create a dedicated local fixed NTFS directory with administrator-controlled write permissions. Do not use a drive root, share, reparse-point directory, or directory writable by untrusted users.
+
+    LenovoBIOSManager.Cli.exe firmware-cache <machine-type> <10|11> <package-id> <package-sha256> <signer-cert-sha256> <cache-directory> --silent
+
+Provide independently trusted package and signing-certificate SHA-256 pins (not the usual SHA-1 certificate thumbprint). The command refreshes the official catalog for the explicit target machine type and Windows client version, selects an exact unambiguous package, and uses one cache directory per uppercase package SHA-256. Both downloads and cache hits must pass SHA-256, Windows Authenticode trust and exact certificate-pin checks. Metadata must match the fresh catalog, ignoring only the per-device revision comparison. Conflicting or damaged entries are never silently overwritten or deleted. A per-hash exclusive lock prevents concurrent writers; busy invocations fail closed. A new package is downloaded into a unique staging directory and published by same-volume directory rename after verification. Interrupted processes may leave staging directories; inspect and remove them manually only when no operation is active.
+
+JSON output: exit 0 cached/reused for review, 2 rejected/incomplete, 130 cancelled. No confirmation, installer execution, remote write or reboot. Cache entries are review artifacts, not flash authorization; revalidate applicability and trust immediately before any later use. This implementation is CLI-only, local to the administration workstation, with no SMB publishing, distribution, ACL enforcement or eviction. The directory and ancestors must remain under trusted ACLs. Native signed-package cache validation requires a trusted Lenovo fixture.
+
 ## Roadmap
 
 - Validate actual ThinkCentre M700/M900 and current M-series generations; add model-specific capability adapter using observed firmware results. No guessed aliases.

@@ -392,6 +392,25 @@ var installDiagnostics=new FirmwareReadinessReport(DateTimeOffset.UtcNow,
     new[]{"Hardware","Power","BitLocker","Pending restart","UEFI","Windows boot manager"}
     .Select(n=>new FirmwareDiagnostic(n,"Observed","fixture")).Append(new("Vendor prerequisites","Review","fixture")).ToArray());
 Check(FirmwareDownloadPolicy.PackageName(firmwareFixture)=="test.exe","retain original Lenovo package filename");
+var cachePackagePin=new string('A',64);
+var cacheSignerPin=new string('B',64);
+var cacheEntry=FirmwareCachePolicy.Create(firmwareReport,"test-bios",cachePackagePin,cacheSignerPin);
+Check(cacheEntry.Schema==1&&cacheEntry.Sha256==cachePackagePin&&cacheEntry.Candidate.Comparison=="","cache canonical package identity");
+Check(FirmwareCachePolicy.Matches(cacheEntry,FirmwareCachePolicy.Create(firmwareReport with{
+    Candidates=[firmwareFixture with{Comparison="Same image code"}]},"test-bios",cachePackagePin.ToLowerInvariant(),cacheSignerPin)),
+    "cache identity independent of device comparison and pin case");
+Check(!FirmwareCachePolicy.Matches(cacheEntry,cacheEntry with{Schema=2}),"reject unknown cache schema");
+Check(!FirmwareCachePolicy.Matches(cacheEntry,cacheEntry with{Candidate=cacheEntry.Candidate with{Version="changed"}}),"changed catalog metadata rejected");
+Check(!FirmwareCachePolicy.Matches(cacheEntry,cacheEntry with{Candidate=cacheEntry.Candidate with{InstallerUrl="https://download.lenovo.com/other.exe"}}),"changed source rejected");
+Check(!FirmwareCachePolicy.Matches(cacheEntry,cacheEntry with{CertificateSha256=new string('C',64)}),"changed signer pin rejected");
+Check(!FirmwareCachePolicy.Matches(null,cacheEntry),"missing cache metadata rejected");
+Check(FirmwareCachePolicy.SignatureMatches(cacheEntry,"TrustedSignature",cachePackagePin,true,cacheSignerPin),"cache requires trusted pinned signature");
+Check(!FirmwareCachePolicy.SignatureMatches(cacheEntry,"TrustedSignature",cachePackagePin,true,new string('C',64)),"other trusted signer rejected");
+Check(!FirmwareCachePolicy.SignatureMatches(cacheEntry,"TrustedSignature",cachePackagePin,false,cacheSignerPin),"changed package hash rejected");
+Check(!FirmwareCachePolicy.SignatureMatches(cacheEntry,"NotTrusted",cachePackagePin,true,cacheSignerPin),"current trust failure rejected");
+Check(FirmwareRejected(()=>FirmwareCachePolicy.Create(firmwareReport,"test-bios",cachePackagePin,"missing")),"independent certificate pin required");
+Check(FirmwareRejected(()=>FirmwareCachePolicy.Create(firmwareReport with{Status="Partial"},"test-bios",cachePackagePin,cacheSignerPin)),"partial target catalog blocks cache reuse");
+
 Check(FirmwareRejected(()=>FirmwareDownloadPolicy.PackageName(firmwareFixture with{InstallerUrl="https://download.lenovo.com/CON.exe"})),"reserved package filename blocked");
 Check(FirmwareRejected(()=>FirmwareDownloadPolicy.PackageName(firmwareFixture with{InstallerUrl="https://download.lenovo.com/a.b.exe"})),"ambiguous package filename blocked");
 Check(FirmwareInstallPolicy.BlockReason(firmwareReport,firmwareFixture,firmwareReport,installDiagnostics)==null,"preliminary installer policy satisfied");
