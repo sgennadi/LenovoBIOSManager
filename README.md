@@ -470,6 +470,18 @@ Queue checks perform bounded Kerberos CIM reads only, match FQDN, model, OS and 
 
 Open **Deployment queue...** in Smart BIOS Update. Select a catalog candidate first to create a new single-cohort queue, or open an existing queue without running a new fleet scan. New plans require the independent package and certificate SHA-256 pins and explicit pilot/wave sizes (defaults: 1 and 10). The table displays all targets, exclusions, original/observed BIOS and per-device messages. Filter by computer, wave or status. Save a new JSON queue and copy its SHA-256 for independent review, or load an existing queue with its previously reviewed SHA-256. Check status makes fresh bounded read-only CIM observations. The result summary identifies the next wave for review or Hold; results export includes the queue digest and check timestamp. Exports never overwrite files; failed exports may leave incomplete files that must not be used. The GUI does not deploy, flash, reboot or approve any device, and does not replace local readiness or independently reviewed installation. GUI rendering, scaling and live domain operations require Windows testing.
 
+### GPO / FOG integration: prepare one wave for staging
+
+    LenovoBIOSManager.Cli.exe fleet-firmware-stage-job queue.json REVIEWED_QUEUE_SHA256 "\\server.example.org\LenovoBIOS" new-job.json --silent
+
+The administrator command loads the independently reviewed queue, runs a fresh bounded Kerberos CIM check, and exports only a current ReviewWave as a new pinned JSON staging job. No job is exported for a held, cancelled or completed queue. Earlier waves must have their expected revision observed after a later boot. The job contains the reviewed queue, selected wave, explicit ordinary FQDN share root, and package/certificate pins. The check must start within 15 minutes of job creation. Jobs expire after 24 hours or at the original queue's earlier expiration. The queue digest in the job is provenance, not authentication of the copied report; independently review and pin the entire exported job.
+
+Run the same Windows CLI on managed clients using an existing trusted GPO computer startup/scheduled-task mechanism, or an existing FOG Windows post-deployment script:
+
+    LenovoBIOSManager.Cli.exe firmware-run-stage-job JOB_JSON REVIEWED_JOB_SHA256 LOCAL_CACHE_DIRECTORY --silent
+
+Use a trusted installed executable, an independently distributed job digest, an existing protected local NTFS cache directory, and domain SMB read permissions. No plaintext credentials, arbitrary command strings, or automatic Internet package download fallback. The client checks its local domain FQDN, exact model/OS/source BIOS and hashed SMBIOS UUID before staging and rechecks identity afterward. Unrelated domain clients outside the selected wave are skipped without SMB package access. A normal later Windows boot is permitted for staging only; it does not advance the separate queue state. The existing verified SMB copy and local readiness checks are reused, including exact fresh catalog metadata and signature pins. Outputs JSON; 0 PreparedForReview or NotTargeted (inspect status), 2 Blocked, 3 ManualReview, 130 Cancelled. A successful stage is not authorization to flash. No installer extraction, execution, remote process, GPO modification, FOG server change, reboot, or recovery-key retrieval. This integration provides deployment inputs and a local Windows command, not an agent, a GPO installer, or a Linux/WinPE workflow. Live domain/SMB, Windows deployment context and hardware validation remain required.
+
 ## Roadmap
 
 - Validate actual ThinkCentre M700/M900 and current M-series generations; add model-specific capability adapter using observed firmware results. No guessed aliases.

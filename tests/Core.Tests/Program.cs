@@ -887,6 +887,36 @@ var queueIdentity=await FirmwareQueue.CheckAsync(queuePlan,t=>{
 Check(queueIdentity.Status=="Hold","device replacement holds wave");
 var queueDone=await FirmwareQueue.CheckAsync(queuePlan,t=>QueueCurrent(t,true,true),queueNow.AddMinutes(2));
 Check(queueDone.Status=="CompleteObserved"&&queueDone.WaveForReview is null,"all target versions observed after boot");
+var jobNow=queueNow.AddMinutes(2);
+var waveJob=FirmwareWaveJobs.Create(queuePlan,cachePackagePin,queueInitial,@"\\server.example.org\BIOS",queueNow,jobNow);
+Check(waveJob.Wave==1&&waveJob.QueueSha256==cachePackagePin,"stage job selects current pilot wave");
+Check(FirmwareWaveJobs.Select(waveJob,QueueCurrent(queueNames[0]),jobNow).Status=="SelectedForStaging","correct local pilot selected");
+Check(FirmwareWaveJobs.Select(waveJob,QueueCurrent(queueNames[1]),jobNow).Status=="NotTargeted","other wave not targeted");
+Check(FirmwareWaveJobs.Select(waveJob,QueueCurrent(queueNames[0],false,true),jobNow).Status=="SelectedForStaging","normal later boot permits staging only");
+Check(FirmwareWaveJobs.Select(waveJob,QueueCurrent(queueNames[0],true,true),jobNow).Status=="Blocked","changed BIOS blocks local staging");
+var wrongJobDevice=QueueCurrent(queueNames[0]);
+Check(FirmwareWaveJobs.Select(waveJob,wrongJobDevice with{Boot=wrongJobDevice.Boot! with{DeviceHash=new string('F',64)}},jobNow).Status=="Blocked","wrong UUID blocks staging");
+Check(FirmwareWaveJobs.Select(waveJob,wrongJobDevice with{WindowsVersion="10"},jobNow).Status=="Blocked","wrong OS blocks staging");
+Check(FirmwareWaveJobs.Select(waveJob,new FleetFirmwareDevice("elsewhere.example.invalid","NotLenovo","fixture"),jobNow).Status=="NotTargeted","non-target domain computer skipped");
+Check(FirmwareRejected(()=>FirmwareWaveJobs.Create(queuePlan,cachePackagePin,queueHold,@"\\server.example.org\BIOS",queueNow,jobNow)),"held queue cannot export job");
+Check(FirmwareRejected(()=>FirmwareWaveJobs.Create(queuePlan,cachePackagePin,queueInitial with{WaveForReview=2},@"\\server.example.org\BIOS",queueNow,jobNow)),"cannot skip pilot");
+Check(FirmwareRejected(()=>FirmwareWaveJobs.Create(queuePlan,cachePackagePin,queueInitial,@"\\server.example.org\BIOS",queueNow,queueNow.AddMinutes(16))),"stale check blocks job");
+Check(FirmwareRejected(()=>FirmwareWaveJobs.Validate(waveJob,jobNow.AddHours(25))),"expired job blocked");
+var secondWaveJob=FirmwareWaveJobs.Create(queuePlan,cachePackagePin,queueNext,@"\\server.example.org\BIOS",queueNow,jobNow);
+Check(secondWaveJob.Wave==2&&FirmwareWaveJobs.Select(secondWaveJob,QueueCurrent(queueNames[1]),jobNow).Status=="SelectedForStaging","second wave job only after verified pilot");
+string jobPath=Path.Combine(Path.GetTempPath(),"LBM-job-"+Guid.NewGuid().ToString("N")+".json");
+try
+{
+    string jobDigest=FirmwareWaveJobs.Export(jobPath,waveJob,jobNow);
+    var loadedJob=FirmwareWaveJobs.Load(jobPath,jobDigest,jobNow);
+    Check(loadedJob.Wave==waveJob.Wave&&loadedJob.Queue.Targets.SequenceEqual(waveJob.Queue.Targets),"pinned job round trip");
+    Check(FirmwareRejected(()=>FirmwareWaveJobs.Load(jobPath,new string('D',64),jobNow)),"incorrect job digest rejected");
+    bool overwriteBlocked=false;
+    try{FirmwareWaveJobs.Export(jobPath,waveJob,jobNow);}catch(IOException){overwriteBlocked=true;}
+    Check(overwriteBlocked,"job export never overwrites");
+}
+finally{if(File.Exists(jobPath))File.Delete(jobPath);}
+
 using(var queueCancel=new CancellationTokenSource())
 {
     queueCancel.Cancel();

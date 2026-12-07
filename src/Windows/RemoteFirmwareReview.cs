@@ -9,14 +9,24 @@ public static partial class RemoteBiosInventory
     {
         if(!DirectoryInventoryPolicy.ValidFqdn(target))
             return new(target,"Unavailable","Explicit domain FQDN required.");
-        try
-        {
-            var cim=Scope(target,@"root\cimv2");
+        try{return ReadFirmwareDeviceCore(Scope(target,@"root\cimv2"),target);}
+        catch(Exception ex){return new(target,"Unavailable","Remote inventory failed ("+ex.GetType().Name+"). Check Kerberos and WMI access.");}
+    }
+
+    public static FleetFirmwareDevice ReadLocalFirmwareDevice()
+    {
+        try{return ReadFirmwareDeviceCore(new ManagementScope(@"root\cimv2"),null);}
+        catch(Exception ex){return new("","Unavailable","Local inventory failed ("+ex.GetType().Name+").");}
+    }
+
+    private static FleetFirmwareDevice ReadFirmwareDeviceCore(ManagementScope cim,string? expected)
+    {
             var identity=Read(cim,"SELECT Manufacturer,Model,DNSHostName,Domain,PartOfDomain FROM Win32_ComputerSystem",1,
                 x=>(Manufacturer:Text(x,"Manufacturer"),Model:Text(x,"Model"),Host:Text(x,"DNSHostName"),
                     Domain:Text(x,"Domain"),Joined:Text(x,"PartOfDomain").Equals("True",StringComparison.OrdinalIgnoreCase))).Single();
+            string target=expected??(DirectoryInventoryPolicy.ValidLabel(identity.Host)?identity.Host+"."+identity.Domain:identity.Host).ToLowerInvariant();
             if(!DirectoryInventoryPolicy.IdentityMatches(target,identity.Host,identity.Domain,identity.Joined))
-                return new(target,"IdentityMismatch","Remote Windows identity differs.");
+                return new(target,"IdentityMismatch","Windows domain identity differs.");
             if(string.IsNullOrWhiteSpace(identity.Manufacturer))
                 return new(target,"Unavailable","Manufacturer unavailable.");
             if(!identity.Manufacturer.Trim().Equals("LENOVO",StringComparison.OrdinalIgnoreCase))
@@ -46,8 +56,6 @@ public static partial class RemoteBiosInventory
             catch(ArgumentException){} // Ordinary catalog review remains usable; queue requires a complete boot observation.
             catch(System.Management.ManagementException){}
             return new(target,"Complete","Read-only CIM observation; no BIOS method invoked.",identity.Model,mt,windows,bios,observation);
-        }
-        catch(Exception ex){return new(target,"Unavailable","Remote inventory failed ("+ex.GetType().Name+"). Check Kerberos and WMI access.");}
     }
 }
 

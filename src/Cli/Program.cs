@@ -52,6 +52,8 @@ static int Help()
     fleet-firmware-review <targets.json> --silent
     fleet-firmware-queue <review.json> <machine-type> <10|11> <package-id> <package-sha256> <signer-cert-sha256> <pilot-count> <wave-size> --silent
     fleet-firmware-queue-check <queue.json> <reviewed-queue-sha256> --silent
+    fleet-firmware-stage-job <queue.json> <reviewed-queue-sha256> <share-root> <new-job.json> --silent
+    firmware-run-stage-job <job.json> <reviewed-job-sha256> <local-cache-directory> --silent
     auth-setting-status
     inspect-setting <exact-setting-name>
     selections <exact-setting-name>
@@ -177,6 +179,42 @@ try
         var review=JsonSerializer.Deserialize<FleetFirmwareReviewReport>(input,Codec.Json)??throw new InvalidDataException("Empty fleet review.");
         var plan=FirmwareQueue.Create(review,queueMt,queueOs,queueId,queueHash,queueSigner,pilot,waveSize,DateTimeOffset.UtcNow);
         Console.WriteLine(JsonSerializer.Serialize(plan,Codec.Json));return 0;
+    }
+    if(args is ["fleet-firmware-stage-job",var jobQueuePath,var jobQueueHash,var jobShare,var jobOutput,"--silent"])
+    {
+        string share=FirmwareSharePolicy.ShareRoot(jobShare);
+        var started=DateTimeOffset.UtcNow;
+        var queue=FirmwareQueue.Load(jobQueuePath,jobQueueHash,started);
+        using var cancellation=new CancellationTokenSource();
+        ConsoleCancelEventHandler handler=(_,e)=>{e.Cancel=true;cancellation.Cancel();};
+        Console.CancelKeyPress+=handler;
+        try
+        {
+            var check=await FirmwareQueue.CheckAsync(queue,RemoteBiosInventory.ReadFirmwareDevice,started,cancellation.Token);
+            if(cancellation.IsCancellationRequested||check.Status=="Cancelled")
+            {Console.WriteLine(JsonSerializer.Serialize(check,Codec.Json));return 130;}
+            if(check.Status!="ReviewWave")
+            {Console.WriteLine(JsonSerializer.Serialize(check,Codec.Json));return 3;}
+            var job=FirmwareWaveJobs.Create(queue,jobQueueHash,check,share,started,DateTimeOffset.UtcNow);
+            string digest=FirmwareWaveJobs.Export(jobOutput,job,DateTimeOffset.UtcNow);
+            Console.WriteLine(JsonSerializer.Serialize(new{Status="StageJobForReview",job.Wave,
+                Targets=queue.Targets.Count(t=>t.Wave==job.Wave),Path=Path.GetFullPath(jobOutput),Sha256=digest,
+                Note="Review and distribute the job digest independently. No firmware execution."},Codec.Json));
+            return 0;
+        }
+        finally{Console.CancelKeyPress-=handler;}
+    }
+    if(args is ["firmware-run-stage-job",var stageJobPath,var stageJobHash,var stageJobCache,"--silent"])
+    {
+        using var cancellation=new CancellationTokenSource();
+        ConsoleCancelEventHandler handler=(_,e)=>{e.Cancel=true;cancellation.Cancel();};
+        Console.CancelKeyPress+=handler;
+        try
+        {
+            var result=await FirmwareWaveClient.RunAsync(stageJobPath,stageJobHash,stageJobCache,cancellation.Token);
+            Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));return result.ExitCode;
+        }
+        finally{Console.CancelKeyPress-=handler;}
     }
     if(args is ["fleet-firmware-queue-check",var queuePath,var reviewedQueueHash,"--silent"])
     {
