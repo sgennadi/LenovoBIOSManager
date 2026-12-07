@@ -263,7 +263,15 @@ public static class FirmwareSilentInstaller
 
     // Read only: never launches a package, requests a reboot, or deletes a journal.
     // Does not require the vendor executable, payload or an online catalog.
-    public static FirmwareVerificationReport Verify(string folder,string expectedManifestHash)
+    public static FirmwareVerificationReport Verify(string folder,string expectedManifestHash)=>
+        VerifyCore(folder,expectedManifestHash,null,true);
+
+    internal static FirmwareVerificationReport VerifyGuarded(string folder,string expectedManifestHash,
+        Func<FirmwareSilentPlan,FirmwareVerificationIntent,FirmwareBootObservation,string?> guard)=>
+        VerifyCore(folder,expectedManifestHash,guard,false);
+
+    private static FirmwareVerificationReport VerifyCore(string folder,string expectedManifestHash,
+        Func<FirmwareSilentPlan,FirmwareVerificationIntent,FirmwareBootObservation,string?>? guard,bool writeReport)
     {
         FirmwareVerificationReport Block(string message)=>new("Blocked",message,2);
         try
@@ -309,7 +317,13 @@ public static class FirmwareSilentInstaller
                         return Block("Vendor result journal inconsistent.");
                 }
                 var observation=FirmwareBootObservationReader.Read();
+                if(guard is not null)
+                {
+                    var reason=guard(plan,intent,observation);
+                    if(reason is not null)return Block(reason);
+                }
                 var report=FirmwareVerification.Evaluate(plan,digest,intent,observation,vendorExit);
+                if(!writeReport)return report;
                 string destination=Path.Combine(folder,$"Verification-{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}.json");
                 report=report with{ReportPath=destination};
                 using(var output=new FileStream(destination,FileMode.CreateNew,FileAccess.Write,FileShare.None))

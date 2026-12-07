@@ -11,6 +11,21 @@ public sealed record FirmwareWaveExecutionResult(string Status,string Message,in
 
 public static class FirmwareWaveExecutionClient
 {
+    internal static string RequireAttemptParent()
+    {
+        string common=Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+        if(string.IsNullOrWhiteSpace(common))throw new InvalidDataException("ProgramData unavailable.");
+        string parent=Path.GetFullPath(Path.Combine(common,"LenovoBIOSManager","FirmwareAttempts"));
+        string root=Path.GetPathRoot(parent)??"";
+        if(root.Length!=3||root[1]!=':'||root[2]!='\\'||!char.IsAsciiLetter(root[0]))
+            throw new InvalidDataException("Fixed local drive required for attempt journal.");
+        var drive=new DriveInfo(root);
+        if(drive.DriveType!=DriveType.Fixed||!drive.DriveFormat.Equals("NTFS",StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Protected local NTFS journal required.");
+        BootPathTrust.RequireTrusted(parent);
+        return parent;
+    }
+
     public static FirmwareWaveExecutionResult Run(string jobPath,string jobHash,string packageFolder,string manifestHash)
     {
         FirmwareWaveJob? job=null;string? target=null,attempt=null;
@@ -32,16 +47,7 @@ public static class FirmwareWaveExecutionClient
             if(local.Boot!.LastBootUtc!=selected.Target.Before.LastBootUtc)
                 return Report("Blocked","Windows boot changed since the queue snapshot. Refresh the queue before execution.",2);
 
-            string common=Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
-            if(string.IsNullOrWhiteSpace(common))throw new InvalidDataException("ProgramData unavailable.");
-            string parent=Path.GetFullPath(Path.Combine(common,"LenovoBIOSManager","FirmwareAttempts"));
-            string root=Path.GetPathRoot(parent)??"";
-            if(root.Length!=3||root[1]!=':'||root[2]!='\\'||!char.IsAsciiLetter(root[0]))
-                throw new InvalidDataException("Fixed local drive required for attempt journal.");
-            var drive=new DriveInfo(root);
-            if(drive.DriveType!=DriveType.Fixed||!drive.DriveFormat.Equals("NTFS",StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("Protected local NTFS journal required.");
-            BootPathTrust.RequireTrusted(parent);
+            string parent=RequireAttemptParent();
             string name=FirmwareWaveExecution.AttemptName(selected.Target.Before.DeviceHash,job.Queue.Package.Sha256);
             attempt=Path.Combine(parent,name);
             if(File.Exists(attempt)||Directory.Exists(attempt))

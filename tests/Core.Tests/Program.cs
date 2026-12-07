@@ -912,6 +912,27 @@ Check(WaveExecutionReason(waveJob,localWaveDevice,localWaveBefore,approvedWavePl
 Check(FirmwareWaveExecution.AttemptName(cachePackagePin.ToLowerInvariant(),cacheSignerPin)==FirmwareWaveExecution.AttemptName(cachePackagePin,cacheSignerPin.ToLowerInvariant()),"attempt name stable across digest case");
 Check(FirmwareWaveExecution.AttemptName(cachePackagePin,cacheSignerPin)!=FirmwareWaveExecution.AttemptName(cachePackagePin,new string('D',64)),"different exact package has separate reservation");
 Check(FirmwareRejected(()=>FirmwareWaveExecution.AttemptName("invalid",cachePackagePin)),"invalid journal identity blocked");
+var reservedWave=new FirmwareWaveAttempt(1,jobNow,queueNames[0],1,verifyDigest,verifyDigest,cachePackagePin,localWaveBefore,@"C:\Trusted\Package");
+var launchedWave=new FirmwareVerificationIntent(2,"Silent",jobNow.AddSeconds(10),verifyDigest,approvedWavePlan,
+    localWaveBefore with{ObservedUtc=jobNow.AddSeconds(5)});
+var resultBoot=localWaveBefore with{BiosVersion=approvedWavePlan.TargetVersion,LastBootUtc=jobNow.AddMinutes(2),ObservedUtc=jobNow.AddDays(2)};
+var resultDevice=localWaveDevice with{BiosVersion=resultBoot.BiosVersion,Boot=resultBoot};
+var resultTime=resultBoot.ObservedUtc;
+Check(FirmwareWaveResultPolicy.ReservationBlockReason(reservedWave,resultDevice,verifyDigest,cachePackagePin,verifyDigest,resultTime)==null,"wave result remains readable after job expiry");
+Check(FirmwareWaveResultPolicy.LaunchBlockReason(reservedWave,approvedWavePlan,launchedWave,resultBoot)==null,"launch and wave reservation match");
+Check(FirmwareWaveResultPolicy.ReservationBlockReason(reservedWave,resultDevice,new string('D',64),cachePackagePin,verifyDigest,resultTime)!=null,"wrong job digest blocked");
+Check(FirmwareWaveResultPolicy.ReservationBlockReason(reservedWave,resultDevice,verifyDigest,new string('D',64),verifyDigest,resultTime)!=null,"wrong package digest blocked");
+Check(FirmwareWaveResultPolicy.ReservationBlockReason(reservedWave,resultDevice,verifyDigest,cachePackagePin,new string('D',64),resultTime)!=null,"wrong manifest digest blocked");
+Check(FirmwareWaveResultPolicy.ReservationBlockReason(null,resultDevice,verifyDigest,cachePackagePin,verifyDigest,resultTime)!=null,"missing reservation cannot verify");
+Check(FirmwareWaveResultPolicy.ReservationBlockReason(reservedWave with{Schema=9},resultDevice,verifyDigest,cachePackagePin,verifyDigest,resultTime)!=null,"invalid reservation schema blocked");
+Check(FirmwareWaveResultPolicy.ReservationBlockReason(reservedWave,resultDevice with{Target=queueNames[1]},verifyDigest,cachePackagePin,verifyDigest,resultTime)!=null,"changed domain name blocks result");
+Check(FirmwareWaveResultPolicy.ReservationBlockReason(reservedWave,resultDevice with{Boot=resultBoot with{DeviceHash=new string('D',64)}},verifyDigest,cachePackagePin,verifyDigest,resultTime)!=null,"different physical device blocks result");
+Check(FirmwareWaveResultPolicy.LaunchBlockReason(reservedWave,approvedWavePlan with{PackageSha256=new string('D',64)},launchedWave,resultBoot)!=null,"different launch package blocked");
+Check(FirmwareWaveResultPolicy.LaunchBlockReason(reservedWave,approvedWavePlan,launchedWave with{PlanSha256=new string('D',64)},resultBoot)!=null,"different launch manifest blocked");
+Check(FirmwareWaveResultPolicy.LaunchBlockReason(reservedWave,approvedWavePlan,launchedWave with{Before=launchedWave.Before with{LastBootUtc=jobNow.AddSeconds(1)}},resultBoot)!=null,"different original boot blocked");
+Check(FirmwareWaveResultPolicy.LaunchBlockReason(reservedWave,approvedWavePlan,launchedWave with{CreatedUtc=jobNow.AddMinutes(6)},resultBoot)!=null,"unrelated delayed launch blocked");
+Check(FirmwareVerification.Evaluate(approvedWavePlan,verifyDigest,launchedWave,resultBoot).Status=="TargetVersionObserved","matching observed target version after restart");
+
 
 Check(FirmwareWaveJobs.Select(waveJob,QueueCurrent(queueNames[0]),jobNow).Status=="SelectedForStaging","correct local pilot selected");
 Check(FirmwareWaveJobs.Select(waveJob,QueueCurrent(queueNames[1]),jobNow).Status=="NotTargeted","other wave not targeted");
