@@ -13,6 +13,9 @@ public static class FirmwareCachePolicy
         return new(1,sha256.ToUpperInvariant(),certificateSha256.ToUpperInvariant(),candidate with{Comparison=""});
     }
 
+    public static bool SamePackage(FirmwareCandidate preview,FirmwareCandidate fresh)=>
+        (preview with{Comparison=""})==(fresh with{Comparison=""});
+
     public static bool Matches(FirmwareCacheEntry? stored,FirmwareCacheEntry expected)=>stored is not null&&stored==expected;
 
     public static bool SignatureMatches(FirmwareCacheEntry expected,string? status,string? sha256,bool? hashMatches,string? certificateSha256)=>

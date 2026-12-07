@@ -400,6 +400,10 @@ Check(FirmwareCachePolicy.Matches(cacheEntry,FirmwareCachePolicy.Create(firmware
     Candidates=[firmwareFixture with{Comparison="Same image code"}]},"test-bios",cachePackagePin.ToLowerInvariant(),cacheSignerPin)),
     "cache identity independent of device comparison and pin case");
 Check(!FirmwareCachePolicy.Matches(cacheEntry,cacheEntry with{Schema=2}),"reject unknown cache schema");
+Check(FirmwareCachePolicy.SamePackage(firmwareFixture,firmwareFixture with{Comparison="Review version"}),"preview ignores only device comparison");
+Check(!FirmwareCachePolicy.SamePackage(firmwareFixture,firmwareFixture with{Version="changed"}),"stale package version blocks cache");
+Check(!FirmwareCachePolicy.SamePackage(firmwareFixture,firmwareFixture with{ReadmeUrl="https://download.lenovo.com/changed.txt"}),"stale readme metadata blocks cache");
+Check(!FirmwareCachePolicy.SamePackage(firmwareFixture,firmwareFixture with{Id="other"}),"stale package ID blocks cache");
 Check(!FirmwareCachePolicy.Matches(cacheEntry,cacheEntry with{Candidate=cacheEntry.Candidate with{Version="changed"}}),"changed catalog metadata rejected");
 Check(!FirmwareCachePolicy.Matches(cacheEntry,cacheEntry with{Candidate=cacheEntry.Candidate with{InstallerUrl="https://download.lenovo.com/other.exe"}}),"changed source rejected");
 Check(!FirmwareCachePolicy.Matches(cacheEntry,cacheEntry with{CertificateSha256=new string('C',64)}),"changed signer pin rejected");

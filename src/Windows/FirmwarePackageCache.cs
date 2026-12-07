@@ -12,7 +12,7 @@ public static class FirmwarePackageCache
     private const int ManifestLimit=128*1024;
     public static async Task<FirmwareCacheResult> PrepareAsync(string machineType,string windowsVersion,
         string packageId,string sha256,string certificateSha256,string cacheDirectory,
-        IProgress<TransferProgress>? progress=null,CancellationToken token=default)
+        IProgress<TransferProgress>? progress=null,CancellationToken token=default,FirmwareCandidate? preview=null)
     {
         string? stage=null,partial=null,stagedExe=null,manifest=null;
         bool createdStage=false;
@@ -40,6 +40,8 @@ public static class FirmwarePackageCache
             if(catalog.MachineType!=machineType||catalog.WindowsVersion!=windowsVersion)
                 throw new InvalidDataException("Unexpected target catalog.");
             var entry=FirmwareCachePolicy.Create(catalog,packageId,sha256,certificateSha256);
+            if(preview is not null&&!FirmwareCachePolicy.SamePackage(preview,entry.Candidate))
+                throw new InvalidDataException("The catalog package changed since the preview. Check catalogs again.");
             string name=FirmwareDownloadPolicy.PackageName(entry.Candidate);
             string folder=Path.Combine(cacheDirectory,entry.Sha256);
             string lockPath=Path.Combine(cacheDirectory,entry.Sha256+".lock");
