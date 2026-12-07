@@ -961,7 +961,7 @@ try
     Check(FirmwareDashboard.Summarize([dashEvent],[],0,false,resultTime.AddDays(2)).Devices.Single().Stale,"stale observation marked");
     Check(FirmwareReportDelivery.DeviceFolder(@"\\server.example.org\Reports",queueNames[0])==
         @"\\server.example.org\Reports\"+queueNames[0],"per-device report folder");
-    Check(FirmwareRejected(()=>FirmwareReportDelivery.DeviceFolder(@"\\server.example.org\Reports","..\other")),"unsafe target blocked");
+    Check(FirmwareRejected(()=>FirmwareReportDelivery.DeviceFolder(@"\\server.example.org\Reports",@"..\other")),"unsafe target blocked");
     Check(FirmwareReportDelivery.MatchesJob(dashReport,waveJob,verifyDigest),"historical report matches reviewed job");
     Check(!FirmwareReportDelivery.MatchesJob(dashReport with{Target=queueNames[1]},waveJob,verifyDigest),"other wave rejected");
     Check(!FirmwareReportDelivery.MatchesJob(dashReport with{PackageSha256=cacheSignerPin},waveJob,verifyDigest),"wrong package rejected");
