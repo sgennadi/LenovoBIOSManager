@@ -431,7 +431,7 @@ async Task<bool> SharedCopyRejected(long size,string pin,CancellationToken cance
         await FirmwareSharePolicy.CopyAsync(input,output,size,pin,null,cancellation);
         return false;
     }
-    catch(Exception ex) when(ex is IOException or OperationCanceledException){return true;}
+    catch(Exception ex) when(ex is IOException or InvalidDataException or OperationCanceledException){return true;}
 }
 Check(await SharedCopyRejected(6,sharedPin,CancellationToken.None),"reject truncated share copy");
 Check(await SharedCopyRejected(4,sharedPin,CancellationToken.None),"reject growing share copy");
