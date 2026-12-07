@@ -103,7 +103,7 @@ public static class FirmwareReportingPlanner
             job.Wave,manifest.InstalledBios,name,clientExe,arguments,folders,xml);
     }
 
-    private static string BuildXml(string name,string exe,string args,DateTimeOffset start,DateTimeOffset end)
+    internal static string BuildXml(string name,string exe,string args,DateTimeOffset start,DateTimeOffset end)
     {
         XNamespace ns="http://schemas.microsoft.com/windows/2004/02/mit/task";
         XElement E(string key,object value)=>new(ns+key,value);

@@ -931,6 +931,21 @@ Check(FirmwareRejected(()=>FirmwareReportingInfrastructurePolicy.Validate(infraP
 Check(FirmwareRejected(()=>FirmwareReportingInfrastructurePolicy.Validate(reportPlan,reportPlan.CreatedUtc)),"foreign reporting server rejected");
 Check(FirmwareRejected(()=>FirmwareReportingInfrastructurePolicy.Validate(infraPlan with{Folders=[infraPlan.Folders[0] with{FolderName="other"}]},infraPlan.CreatedUtc)),"changed folder name rejected");
 Check(FirmwareRejected(()=>FirmwareReportingInfrastructurePolicy.Destination(@"D:\Protected\..",infraPlan)),"invalid parent path rejected");
+var clientSetup=FirmwareClientSetupPolicy.Rebuild(infraPlan,infraPlan.CreatedUtc);
+Check(clientSetup.TaskName==infraPlan.TaskName&&clientSetup.TaskXml==infraPlan.TaskXml,"client setup reconstructs exact fixed task");
+Check(clientSetup.JobPath==@"C:\ProgramData\LenovoBIOSManager\Job.json"&&clientSetup.Spool==@"C:\ProgramData\LenovoBIOSManager\ReportSpool","client setup extracts literal protected paths");
+Check(FirmwareRejected(()=>FirmwareClientSetupPolicy.Rebuild(infraPlan with{TaskXml="<Task/>"},infraPlan.CreatedUtc)),"arbitrary task XML blocked");
+Check(FirmwareRejected(()=>FirmwareClientSetupPolicy.Rebuild(infraPlan with{ClientArguments=infraPlan.ClientArguments.Replace("firmware-publish-result","firmware-run-approved-wave")},infraPlan.CreatedUtc)),"firmware execution not a reporting task");
+Check(FirmwareRejected(()=>FirmwareClientSetupPolicy.Rebuild(infraPlan with{TaskName="OtherTask"},infraPlan.CreatedUtc)),"arbitrary task name rejected");
+Check(FirmwareRejected(()=>FirmwareClientSetupPolicy.Rebuild(infraPlan with{ClientArguments=infraPlan.ClientArguments+" extra"},infraPlan.CreatedUtc)),"extra task argument rejected");
+Check(FirmwareRejected(()=>FirmwareClientSetupPolicy.Rebuild(infraPlan,infraPlan.TaskEndUtc)),"expired task setup rejected");
+Check(FirmwareClientSetupPolicy.Select(infraPlan,waveJob,QueueCurrent(queueNames[0]))?.Target==queueNames[0],"targeted client setup selected");
+Check(FirmwareClientSetupPolicy.Select(infraPlan,waveJob,QueueCurrent(queueNames[0],true,true))?.Target==queueNames[0],"updated client can still report");
+Check(FirmwareClientSetupPolicy.Select(infraPlan,waveJob,QueueCurrent(queueNames[1])) is null,"non-target client setup skipped");
+var wrongSetupDevice=QueueCurrent(queueNames[0]);
+Check(FirmwareRejected(()=>FirmwareClientSetupPolicy.Select(infraPlan,waveJob,wrongSetupDevice with{Boot=wrongSetupDevice.Boot! with{DeviceHash=new string('F',64)}})),"changed client hardware rejected");
+Check(FirmwareRejected(()=>FirmwareClientSetupPolicy.Select(infraPlan with{SourceBios="wrong"},waveJob,wrongSetupDevice)),"different job roster blocked");
+
 string infraFixturePath=Path.Combine(Path.GetTempPath(),"LBM-infra-"+Guid.NewGuid().ToString("N")+".json");
 try
 {

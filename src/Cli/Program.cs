@@ -59,6 +59,7 @@ static int Help()
     firmware-publish-result <job.json> <reviewed-job-sha256> <approved-manifest-sha256> <report-share-root> <local-spool-directory> --silent
     fleet-reporting-plan <job.json> <reviewed-job-sha256> <Silent.json> <approved-manifest-sha256> <auto|DC-FQDN> <report-share-root> <client-cli-path> <client-job-path> <client-spool-path> <empty-export-directory> --silent
     reporting-infrastructure <ReportingPlan.json> <reviewed-plan-sha256> <existing-local-parent> <check|apply> --silent
+    reporting-client-setup <ReportingPlan.json> <reviewed-plan-sha256> <approved-cli-sha256> <check|apply> --silent
     firmware-dashboard <report-folder> --silent
     firmware-dashboard <report-folder> <job.json> <reviewed-job-sha256> --silent
     auth-setting-status
@@ -427,6 +428,11 @@ try
         var dashboard=FirmwareDashboard.Import(args[1],now,job,args.Length==5?args[3]:null);
         Console.WriteLine(JsonSerializer.Serialize(dashboard,Codec.Json));
         return dashboard.Truncated||dashboard.Issues.Length>0?3:0;
+    }
+    if(args is ["reporting-client-setup",var clientSetupPlan,var clientSetupPin,var clientSetupExePin,var clientSetupMode,"--silent"]&&clientSetupMode is ("check" or "apply"))
+    {
+        var result=FirmwareClientSetup.Run(clientSetupPlan,clientSetupPin,clientSetupExePin,clientSetupMode=="apply");
+        Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));return result.ExitCode;
     }
     if(args is ["reporting-infrastructure",var infraPlan,var infraHash,var infraParent,var infraMode,"--silent"]&&infraMode is ("check" or "apply"))
     {

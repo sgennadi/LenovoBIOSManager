@@ -15,6 +15,7 @@
       </WrapPanel>
       <Expander x:Name="AdvancedPanel" Header="Advanced" Margin="0,3,0,6">
         <WrapPanel Margin="0,6,0,0">
+          <Button x:Name="ClientSetupButton" Content="Client Setup" Padding="10,4" Margin="0,0,6,4" Click="ClientSetupClick"/>
           <Button x:Name="PasswordButton" Content="Passwords" Padding="10,4" Margin="0,0,6,4" Click="PasswordClick"/>
           <Button x:Name="WimButton" Content="WinPE / WIM" Padding="10,4" Margin="0,0,6,4" Click="WimClick"/>
           <Button x:Name="BootButton" Content="Boot Manager" Padding="10,4" Margin="0,0,6,4" Click="BootClick"/>

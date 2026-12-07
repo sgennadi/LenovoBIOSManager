@@ -126,7 +126,7 @@ public static class FirmwareReportingInfrastructure
 
     // DirectoryInfo.Create can succeed for a directory another process just
     // created. CreateDirectoryW instead requires an exclusive new directory.
-    private static void CreateNewDirectory(DirectoryInfo directory,DirectorySecurity acl)
+    internal static void CreateNewDirectory(DirectoryInfo directory,DirectorySecurity acl)
     {
         byte[] descriptor=acl.GetSecurityDescriptorBinaryForm();
         var handle=GCHandle.Alloc(descriptor,GCHandleType.Pinned);
@@ -150,7 +150,7 @@ public static class FirmwareReportingInfrastructure
     [return:MarshalAs(UnmanagedType.Bool)]
     private static extern bool CreateDirectory(string path,ref SecurityAttributes attributes);
 
-    private static DirectorySecurity BaseAcl()
+    internal static DirectorySecurity BaseAcl()
     {
         var acl=new DirectorySecurity();
         acl.SetAccessRuleProtection(true,false);acl.SetOwner(Admins);
@@ -162,7 +162,7 @@ public static class FirmwareReportingInfrastructure
     private static string[] Rules(FileSystemSecurity acl)=>acl.GetAccessRules(true,true,typeof(SecurityIdentifier))
         .OfType<FileSystemAccessRule>().Select(r=>$"{r.IdentityReference.Value}|{(int)r.FileSystemRights}|{r.AccessControlType}|{r.InheritanceFlags}|{r.PropagationFlags}|{r.IsInherited}")
         .OrderBy(s=>s,StringComparer.Ordinal).ToArray();
-    private static void VerifyAcl(DirectoryInfo dir,DirectorySecurity expected)
+    internal static void VerifyAcl(DirectoryInfo dir,DirectorySecurity expected)
     {
         if((dir.Attributes&(FileAttributes.ReparsePoint|FileAttributes.Offline))!=0)
             throw new InvalidDataException("Directory redirected or offline.");
