@@ -61,6 +61,7 @@ static int Help()
     reporting-infrastructure <ReportingPlan.json> <reviewed-plan-sha256> <existing-local-parent> <check|apply> --silent
     reporting-client-setup <ReportingPlan.json> <reviewed-plan-sha256> <approved-cli-sha256> <check|apply> --silent
     deployment-health <ReportingPlan.json> <reviewed-plan-sha256> <approved-cli-sha256> --silent
+    app-update-check <stable|preview> --silent
     firmware-dashboard <report-folder> --silent
     firmware-dashboard <report-folder> <job.json> <reviewed-job-sha256> --silent
     auth-setting-status
@@ -83,6 +84,19 @@ try
 {
     var provider = new WmiProvider();
     if (args.Length == 0 || args is ["--help"] or ["-h"]) return Help();
+    if(args is ["app-update-check",var appChannel,"--silent"]&&appChannel is ("stable" or "preview"))
+    {
+        using var cts=new CancellationTokenSource();
+        ConsoleCancelEventHandler onCancel=(_,e)=>{e.Cancel=true;cts.Cancel();};
+        Console.CancelKeyPress+=onCancel;
+        try
+        {
+            var update=await ApplicationUpdates.CheckAsync(ApplicationUpdates.CurrentVersion(System.Reflection.Assembly.GetExecutingAssembly()),appChannel,cts.Token);
+            Console.WriteLine(JsonSerializer.Serialize(update,Codec.Json));return update.ExitCode;
+        }
+        catch(OperationCanceledException){return 130;}
+        finally{Console.CancelKeyPress-=onCancel;}
+    }
     if(args.Length is 2 or 3&&args[0]=="ad-discover"&&args[^1]=="--silent")
     {
         var result=ActiveDirectoryInventory.Discover(args.Length==3?args[1]:"auto");

@@ -565,6 +565,10 @@ Checks the unexpired pinned reporting plan and original job, device identity, DN
 
 The Windows GUI remembers theme and normal main window size in HKCU. Dashboard can explicitly remember or forget a local directory or ordinary FQDN share root. Loading preferences never opens a share, starts refresh, or authorizes deployment. Changing folder stops automatic refresh. No credentials or approval hashes are stored. Windows restart and DPI visual verification remain required.
 
+### Application update discovery
+
+Open **Advanced → Application Updates**, or run `LenovoBIOSManager.Cli.exe app-update-check stable --silent` (or `preview`). Stable excludes prereleases; preview includes both. Uses the current assembly informational version and bounded HTTPS GitHub Releases metadata from this repository only, without redirects, cookies or credentials. Searches the first 30 entries, ignores unsupported tag formats, rejects duplicate versions and validates the exact versioned Windows x64 ZIP asset if present. The expected asset is LenovoBIOSManager-VERSION-win-x64.zip. The published SHA-256, if provided by GitHub, is informational, not an independent signature or authorization. A release may exist without a compatible asset. Opens only the constructed project release page on explicit request. No automatic background check, executable download, replacement, restart, rollback or firmware operation yet. No release has been published as part of this change. Core tests cover selection, channel ordering and asset validation.
+
 ## Roadmap
 
 - Validate actual ThinkCentre M700/M900 and current M-series generations; add model-specific capability adapter using observed firmware results. No guessed aliases.

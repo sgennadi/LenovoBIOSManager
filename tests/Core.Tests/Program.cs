@@ -7,6 +7,25 @@ int tests = 0;
 void Check(bool condition,string label){if(!condition)throw new Exception("FAIL: "+label);Console.WriteLine("PASS: "+label);tests++;}
 Check(Codec.ParseSetting("BootOrder,USB:HDD,other")?.Value=="USB:HDD,other","preserve comma-containing values");
 Check(Codec.ParseSetting("invalid")==null,"reject malformed row");
+byte[] AppReleaseFixture(params object[] releases)=>System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(releases);
+object AppRelease(string tag,bool prerelease=false,bool draft=false,object[]? assets=null)=>
+    new{tag_name=tag,prerelease,draft,assets=assets??Array.Empty<object>()};
+var appFixture=AppReleaseFixture(AppRelease("v1.1.0-preview.2",true),AppRelease("v1.0.0"),AppRelease("v9.0.0",draft:true));
+Check(ApplicationUpdates.Review("0.1.0-preview.1","stable",appFixture).Release?.Version=="1.0.0","stable release selection");
+Check(ApplicationUpdates.Review("0.1.0-preview.1","preview",appFixture).Release?.Version=="1.1.0-preview.2","preview channel");
+Check(ApplicationUpdates.Review("2.0.0","preview",appFixture).Status=="NoNewerRelease","no downgrade");
+Check(ApplicationUpdates.Review("1.0.0-preview.9","preview",AppReleaseFixture(AppRelease("v1.0.0",false),AppRelease("v1.0.0-rc.2",true))).Release?.Version=="1.0.0","stable sorts after rc");
+Check(ApplicationUpdates.Review("1.0.0-preview.9","preview",AppReleaseFixture(AppRelease("v1.0.0-preview.10",true))).Release?.Version=="1.0.0-preview.10","numeric preview ordering");
+Check(ApplicationUpdates.Review("0.1.0","stable",AppReleaseFixture()).Status=="NoNewerRelease","empty release list");
+var appAsset=new{name="LenovoBIOSManager-1.0.0-win-x64.zip",browser_download_url="https://github.com/sgennadi/LenovoBIOSManager/releases/download/v1.0.0/LenovoBIOSManager-1.0.0-win-x64.zip",state="uploaded",size=12345,digest="sha256:"+new string('a',64)};
+Check(ApplicationUpdates.Review("0.1.0","stable",AppReleaseFixture(AppRelease("v1.0.0",assets:[appAsset]))).Release?.PublishedSha256==new string('A',64),"published digest parsed");
+bool BadAppRelease(byte[] data){try{_=ApplicationUpdates.Review("0.1.0","preview",data);return false;}catch(InvalidDataException){return true;}}
+Check(BadAppRelease(AppReleaseFixture(AppRelease("v1.0.0",true))),"mismatched channel blocked");
+Check(BadAppRelease(AppReleaseFixture(AppRelease("v1.0.0"),AppRelease("1.0.0"))),"ambiguous release version blocked");
+Check(BadAppRelease(AppReleaseFixture(AppRelease("v1.0.0",assets:[new{name=appAsset.name,browser_download_url="https://example.invalid/update.zip",state="uploaded",size=12345}]))),"foreign asset rejected");
+Check(BadAppRelease(AppReleaseFixture(AppRelease("v1.0.0",assets:[appAsset,appAsset]))),"duplicate asset rejected");
+Check(ApplicationUpdates.Review("0.1.0","stable",AppReleaseFixture(AppRelease("v1.0.0"))).Release?.AssetName is null,"missing package explicitly represented");
+
 Check(Policy.Validate(valid,change,choices)==null,"valid pilot");
 Check(Policy.Validate(valid with{Manufacturer="Other"},change,choices)!=null,"reject non-Lenovo");
 Check(Policy.Validate(valid with{PasswordState=null},change,choices)!=null,"unknown password state");
