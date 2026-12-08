@@ -72,32 +72,19 @@ public static class FirmwareReportPublisher
             int skipped=0;
             foreach(var item in items)
             {
-                BootPathTrust.RequireTrusted(spool,item.Name);
-                byte[] bytes=FirmwareReportDelivery.ReadBytes(item.FullName);
-                if(item.Name!=FirmwareReportDelivery.FileName(FirmwareReportDelivery.Digest(bytes),true))
-                    throw new InvalidDataException("Pending filename digest mismatch; preserved.");
-                var queued=FirmwareReportDelivery.Decode(bytes,DateTimeOffset.UtcNow);
-                if(!string.Equals(queued.JobSha256,jobHash,StringComparison.OrdinalIgnoreCase)||
-                    !string.Equals(queued.ManifestSha256,manifestHash,StringComparison.OrdinalIgnoreCase))
-                {skipped++;continue;}
-                if(!string.Equals(queued.Target,target,StringComparison.OrdinalIgnoreCase)||
-                    !FirmwareReportDelivery.MatchesJob(queued,job,jobHash))
-                    throw new InvalidDataException("Pending report differs from reviewed job or local device; preserved.");
-                // Re-check identity before every transmission; never redirect queued
-                // bytes to a different computer's folder.
-                var fresh=RemoteBiosInventory.ReadLocalFirmwareDevice();
-                if(fresh.Status!="Complete"||fresh.Target!=local.Target||fresh.Model!=local.Model||
-                    fresh.WindowsVersion!=local.WindowsVersion||fresh.MachineType!=local.MachineType||
-                    !FirmwareVerification.ValidObservation(fresh.Boot)||
-                    !string.Equals(fresh.Boot!.DeviceHash,expected.Before.DeviceHash,StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException("Device identity changed during reporting; preserved.");
-                RequireDirectory(share);RequireDirectory(folder);
-                FirmwareReportDelivery.PublishBytes(folder,bytes);
-                // Only remove the local pending entry after exact remote readback.
-                BootPathTrust.RequireTrusted(spool,item.Name);
-                if(!FirmwareReportDelivery.ReadBytes(item.FullName).AsSpan().SequenceEqual(bytes))
-                    throw new InvalidDataException("Pending bytes changed; preserved.");
-                File.Delete(item.FullName);delivered++;pending--;
+                bool sent=FirmwareReportDelivery.DeliverPending(item.FullName,folder,target!,job,jobHash,manifestHash,
+                    DateTimeOffset.UtcNow,()=>BootPathTrust.RequireTrusted(spool,item.Name),()=>{
+                    // Re-check identity before every transmission.
+                    var fresh=RemoteBiosInventory.ReadLocalFirmwareDevice();
+                    if(fresh.Status!="Complete"||fresh.Target!=local.Target||fresh.Model!=local.Model||
+                        fresh.WindowsVersion!=local.WindowsVersion||fresh.MachineType!=local.MachineType||
+                        !FirmwareVerification.ValidObservation(fresh.Boot)||
+                        !string.Equals(fresh.Boot!.DeviceHash,expected.Before.DeviceHash,StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException("Device identity changed during reporting; preserved.");
+                    RequireDirectory(share);RequireDirectory(folder);
+                });
+                if(!sent){skipped++;continue;}
+                delivered++;pending--;
             }
             if(full)return Result("BacklogProcessed","Spool was full; no new observation captured. Run reporting again. Other jobs retained.",3);
             return Result("Published",skipped==0?"Report delivered; inspect Report.Status for the observation.":

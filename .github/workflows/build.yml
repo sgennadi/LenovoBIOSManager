@@ -15,6 +15,7 @@ jobs:
         with:
           dotnet-version: '10.0.x'
       - name: Build and simulated tests
+        id: build_tests
         shell: cmd
         run: build.cmd
       - name: CLI help smoke test (no BIOS access)
@@ -25,6 +26,12 @@ jobs:
       - name: Native Windows integration (DISM fixture and offline BCD)
         shell: pwsh
         run: ./tests/Run-WindowsIntegration.ps1
+      - name: Native WPF window and theme smoke tests
+        if: ${{ !cancelled() && steps.build_tests.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          dotnet run --project tests/Gui.Integration/Gui.Integration.csproj -c Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Create and verify release-shaped ZIP
         shell: pwsh
         run: ./pack-release.ps1

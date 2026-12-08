@@ -1,0 +1,37 @@
+# Preview pilot acceptance
+
+The published 0.1.0-preview.1 is not a production-approved stable release. Use a non-critical Lenovo with physical access and a documented recovery procedure. Never use the fixture executables as programs.
+
+| Area | Acceptance evidence |
+| --- | --- |
+| ThinkCentre / ThinkPad / ThinkStation | Record exact machine type, BIOS revision, Windows version and supported WMI methods. Confirm Scan, selections and read-only profile comparison. |
+| Display | Verify 100%, 150%, 200% scaling, theme changes, readable controls and restart preferences. |
+| Firmware catalog | Verify exact model and package metadata, source and target BIOS, independent package/signer pins. No silent launch without vendor-specific review. |
+| WinPE / boot | Test on a dedicated recoverable pilot only. Confirm Secure Boot, BitLocker recovery readiness and return to the original boot configuration. |
+| Firmware update | Use a single approved pilot, stable power, verified recovery procedure and vendor prerequisites. Record before/after versions and reboot evidence. Never repeat because reporting failed. |
+| AD | Verify exact account SID and authenticated DC. Confirm missing, disabled and replaced accounts are rejected. |
+| Reporting infrastructure | Use an isolated member file server and dedicated share. Test machine A cannot list/write machine B's directory; verify encryption and share/NTFS rights. |
+| Client setup | Validate reporting-only SYSTEM task, ACL and expected command; inspect task history and expiration. |
+| Network outage | Disconnect only the test client; confirm pending files remain, then reconnect and verify idempotent report delivery. |
+| Dashboard | Verify missing, stale, conflicting and observed reports are distinguished, import limits disclosed, and exports accurate. |
+| Application updates | Check preview discovery; verify approved ZIP; stage to protected directory; test switch and manual rollback without changing existing tasks. |
+
+Record pass/fail/not-tested, exact application version, OS build, model, relevant error and reproduction steps. Remove credentials, serial numbers, recovery keys and domain-specific identifying data before sharing logs. Native CI uses inert local filesystem fixtures; it does not exercise a live domain, real firmware, SMB machine authentication, production task registration or actual GUI switching. Stable requires explicit review of pilot results, not simply successful compilation.
+
+## Stateful BIOS simulator
+
+Core.Tests includes test-only synthetic ThinkCentre, ThinkPad and ThinkStation profiles behind the actual IBiosProvider and IAuthenticatedSettingSession interfaces. It drives the existing single-setting, profile and password policy/services, simulates pending versus committed settings, explicit simulated reboot, legacy and opcode authentication, password rotation, invalid inventory, stale previews, rejected stages and saves, and a lost response after Save. BootOrder remains read-only under the production allow-list. These are synthetic behaviors, not vendor-certified model data, actual WMI schema emulation, physical boot, firmware flashing or hardware validation. No simulator switch is included in the production application. The simulator never stores real credentials; only fixed test strings exist in test code.
+
+## Firmware update simulator
+
+The stateful synthetic firmware workflow exercises the real wave eligibility, exact device/package reservation naming, vendor return interpretation, boot verification, reservation binding, queue and dashboard policies. It creates disposable local journals only. Scenarios include no attempt, acknowledged process exit, ongoing or missing response, partial reservation, repeat attempt, source/other/target version after simulated reboot, changed hardware, wrong package and changed prelaunch boot, plus all fixed silent adapters. No installer is started or stopped; no hardware, native WMI, BitLocker, actual power, live SMB or boot operation is performed. Simulated evidence does not authorize firmware execution or replace a hardware pilot.
+
+## Enterprise delivery simulator
+
+Core.Tests drives the actual production per-file delivery routine with protected-source and destination validation callbacks replaced by local test fixtures. It verifies an outage before publication, interruption after publication, idempotent recovery, independent job/manifest scope, wrong device and corrupted pending files, remote conflict preservation and dashboard folder identity validation. AD account matching and reporting-task policy are checked using synthetic SID and XML data. This is not a live SMB server, AD/Kerberos implementation, ACL access test or GPO deployment. Real authenticated destination and source validation remain in the native publisher.
+
+Native Windows CI also submits an actual generated reporting task to Task Scheduler COM with TASK_VALIDATE_ONLY. The random task name is checked for absence before and after validation, including a malformed XML rejection fixture. No task is registered, run, modified or deleted. This validates the Windows XML/API boundary, not live SYSTEM execution or domain deployment.
+
+## WPF smoke tests
+
+Windows CI runs an STA WPF integration executable against the actual GUI assembly. It constructs all 27 known window types using inert fixture inputs, verifies main menu controls, measures three logical work-area sizes with System/Light/Dark themes, and opens four safe windows through native HWNDs. The selected windows are also rendered to memory at 96 and 192 DPI; this is not actual operating-system DPI switching, visual clipping inspection or full UI automation. No operational button is clicked. Windows with automatic WMI/LDAP/boot reads are constructed without showing them. The disposable CI profile may load or save GUI preferences. No firmware actions, network discovery, task registration or boot changes are intended.

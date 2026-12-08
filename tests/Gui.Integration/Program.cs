@@ -1,0 +1,142 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using LenovoBiosManager.Core;
+using LenovoBiosManager.Gui;
+
+internal static class Program
+{
+    [STAThread]
+    private static void Main()
+    {
+        if(!OperatingSystem.IsWindows())throw new PlatformNotSupportedException("WPF requires Windows.");
+        var app=new App{ShutdownMode=ShutdownMode.OnExplicitShutdown};
+        DialogLayout.Register();
+        var now=DateTimeOffset.UtcNow;
+        var inventory=new Inventory("LENOVO","12AB0001US","M3AKT19A",0,
+            ["Lenovo_BiosSetting","Lenovo_GetBiosSelections","Lenovo_SetBiosSetting","Lenovo_SaveBiosSettings"],
+            [new("WakeOnLAN","Disable","WakeOnLAN,Disable"),new("BootOrder","USB,NVMe","BootOrder,USB,NVMe")],
+            [],now){ProductName="Synthetic ThinkCentre",SystemFamily="ThinkCentre"};
+        var candidate=new FirmwareCandidate("test-bios","M3AKT20A","2026-01-01",
+            "https://download.lenovo.com/pccbbs/test/test.xml","https://download.lenovo.com/pccbbs/test/test.exe",
+            null,"Higher revision (review)");
+        var catalog=new FirmwareCatalogReport("ReviewCandidates","12AB","11","M3AKT19A",
+            FirmwareCatalog.CatalogUri("12AB","11").AbsoluteUri,[candidate],[]);
+        var context=new DirectoryContextReport("Complete","Synthetic directory context","dc.example.invalid",
+            "example.invalid","DC=example,DC=invalid","Fixture",["dc.example.invalid"]);
+        var boot=new FirmwareBootInventory("UEFI","Synthetic read-only fixture",[],null,null,null,null,[],[]);
+        string[] devices=["qa.example.invalid","qb.example.invalid"];
+        string folder=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        // The first four windows below have no startup native operations.
+        // Other windows are constructed and measured without showing them;
+        // in particular no initial main scan, password inspection, OU expansion
+        // or live boot refresh is triggered.
+        (Func<Window> Create,bool Show)[] factories=[
+            (()=>new FirmwareDashboardWindow(),true),
+            (()=>new ApplicationUpdateWindow(false),true),
+            (()=>new DeploymentHealthWindow(),true),
+            (()=>new FirmwareInfrastructureWindow(),true),
+            (()=>new MainWindow(),false),
+            (()=>new AuthenticatedSettingWindow(inventory,new("WakeOnLAN","Disable","Enable")),false),
+            (()=>new BootInventoryWindow(boot),false),
+            (()=>new ComparisonWindow(ProfileComparison.Compare(inventory,inventory)),false),
+            (()=>new DirectoryControllerWindow(context),false),
+            (()=>new DirectoryInventoryWindow(),false),
+            (()=>new DirectoryOuWindow("dc.example.invalid","DC=example,DC=invalid"),false),
+            (()=>new FirmwareCacheWindow("12AB","11",candidate),false),
+            (()=>new FirmwareClientSetupWindow(),false),
+            (()=>new FirmwareDownloadWindow(catalog),false),
+            (()=>new FirmwareInstallerWindow(false),false),
+            (()=>new FirmwareQueueWindow(),false),
+            (()=>new FirmwareUpdateWindow(false),false),
+            (()=>new FleetComplianceWindow(),false),
+            (()=>new FleetDeploymentWindow(devices),false),
+            (()=>new FleetFirmwareWindow(devices),false),
+            (()=>new LiveWimBootWindow(null),false),
+            (()=>new NetworkWimWindow(folder,false),false),
+            (()=>new PasswordManagerWindow(),false),
+            (()=>new RemoteBatchWindow(devices),false),
+            (()=>new SmartProfileWindow(inventory,false),false),
+            (()=>new WimPreparationWindow(),false),
+            (()=>new WinPeIsoBuilderWindow("",folder),false)
+        ];
+        int layouts=0,shown=0;
+        try
+        {
+            foreach(string theme in new[]{"System","Light","Dark"})
+            {
+                App.ApplyTheme(theme);
+#pragma warning disable WPF0001
+                Assert(app.ThemeMode==(theme=="Dark"?ThemeMode.Dark:theme=="Light"?ThemeMode.Light:ThemeMode.System),"WPF theme "+theme);
+#pragma warning restore WPF0001
+                foreach(var factory in factories)
+                {
+                    var window=factory.Create();
+                    try
+                    {
+                        string name=window.GetType().Name;
+                        Assert(!string.IsNullOrWhiteSpace(window.Title)&&window.Content is FrameworkElement,name+" has title and content");
+                        var root=(FrameworkElement)window.Content!;
+                        if(window is MainWindow)
+                        {
+                            foreach(string key in new[]{"ScanButton","FirmwareButton","DirectoryButton","DashboardButton",
+                                "AppUpdateButton","HealthButton","ClientSetupButton","PasswordButton","WimButton","BootButton",
+                                "ProfileButton","CompareButton","ExportButton","ReadChoicesButton","ApplyButton"})
+                                Assert(window.FindName(key) is Button,"main menu control "+key);
+                            Assert(window.FindName("ApplyButton") is Button{IsEnabled:false},"no BIOS apply before inventory");
+                            ((Expander)window.FindName("AdvancedPanel")).IsExpanded=true;
+                        }
+                        foreach(var (w,h) in new[]{(1280d,800d),(960d,540d),(640d,480d)})
+                        {
+                            // Logical work-area constraints only, not a change of OS DPI.
+                            var size=new Size(Math.Max(w,window.MinWidth),Math.Max(h,window.MinHeight));
+                            window.Width=size.Width;window.Height=size.Height;
+                            root.Measure(size);
+                            root.Arrange(new Rect(size));
+                            Assert(double.IsFinite(root.DesiredSize.Width)&&double.IsFinite(root.DesiredSize.Height)&&
+                                root.RenderSize.Width>0&&root.RenderSize.Height>0,name+" "+theme+" finite WPF layout");
+                            layouts++;
+                        }
+                        if(factory.Show)
+                        {
+                            window.ShowActivated=false;
+                            window.ShowInTaskbar=false;
+                            window.WindowStartupLocation=WindowStartupLocation.Manual;
+                            window.Left=10;window.Top=10;window.Width=900;window.Height=640;
+                            window.Show();
+                            window.Dispatcher.Invoke(()=>{},DispatcherPriority.ApplicationIdle);
+                            window.UpdateLayout();
+                            Assert(new WindowInteropHelper(window).Handle!=IntPtr.Zero&&window.IsLoaded&&window.IsVisible,
+                                name+" native window loaded "+theme);
+                            Assert(window.ActualWidth>0&&window.ActualHeight>0&&window.UseLayoutRounding,
+                                name+" native monitor layout initialized");
+                            // Render at the current native DPI and 192 DPI
+                            // to exercise WPF rendering. This does not simulate
+                            // PerMonitorV2 notifications or real 200% scaling.
+                            foreach(double scale in new[]{1d,2d})
+                            {
+                                var bitmap=new RenderTargetBitmap(Math.Max(1,(int)Math.Ceiling(root.ActualWidth*scale)),
+                                    Math.Max(1,(int)Math.Ceiling(root.ActualHeight*scale)),96*scale,96*scale,PixelFormats.Pbgra32);
+                                bitmap.Render(root);
+                                Assert(bitmap.PixelWidth>0&&bitmap.PixelHeight>0,name+" rendered at "+(96*scale)+" DPI");
+                            }
+                            shown++;
+                        }
+                    }
+                    finally{window.Close();}
+                }
+            }
+            Console.WriteLine($"PASS: {factories.Length} window types, {layouts} logical layout measurements, {shown} native window/theme opens. No operational buttons clicked.");
+        }
+        finally{app.Shutdown();}
+    }
+
+    private static void Assert(bool condition,string label)
+    {
+        if(!condition)throw new InvalidOperationException("FAIL: "+label);
+        Console.WriteLine("PASS: "+label);
+    }
+}

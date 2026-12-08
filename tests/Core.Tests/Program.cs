@@ -1087,6 +1087,7 @@ var launchedWave=new FirmwareVerificationIntent(2,"Silent",jobNow.AddSeconds(10)
 var resultBoot=localWaveBefore with{BiosVersion=approvedWavePlan.TargetVersion,LastBootUtc=jobNow.AddMinutes(2),ObservedUtc=jobNow.AddDays(2)};
 var resultDevice=localWaveDevice with{BiosVersion=resultBoot.BiosVersion,Boot=resultBoot};
 var resultTime=resultBoot.ObservedUtc;
+await FirmwareUpdateSimulatorTests.RunAsync(Check,waveJob,approvedWavePlan,firmwareReport,firmwareFixture,localWaveDevice,verifyDigest,jobNow);
 Check(FirmwareWaveResultPolicy.ReservationBlockReason(reservedWave,resultDevice,verifyDigest,cachePackagePin,verifyDigest,resultTime)==null,"wave result remains readable after job expiry");
 Check(FirmwareWaveResultPolicy.LaunchBlockReason(reservedWave,approvedWavePlan,launchedWave,resultBoot)==null,"launch and wave reservation match");
 Check(FirmwareWaveResultPolicy.ReservationBlockReason(reservedWave,resultDevice,new string('D',64),cachePackagePin,verifyDigest,resultTime)!=null,"wrong job digest blocked");
@@ -1105,6 +1106,7 @@ var dashVerification=FirmwareVerification.Evaluate(approvedWavePlan,verifyDigest
 var dashReport=new FirmwareWaveResultReport("TargetVersionObserved","fixture",0,resultTime,queueNames[0],1,
     verifyDigest,cachePackagePin,verifyDigest,dashVerification);
 Check(FirmwareDashboard.InvalidReason(dashReport,resultTime)==null,"valid dashboard observation");
+EnterpriseSimulatorTests.Run(Check,waveJob,infraPlan,dashReport,resultTime);
 Check(FirmwareDashboard.InvalidReason(dashReport with{ExitCode=4},resultTime)!=null,"contradictory exit code blocked");
 Check(FirmwareDashboard.InvalidReason(dashReport with{Verification=dashVerification with{CurrentBios=approvedWavePlan.InstalledBios}},resultTime)!=null,"contradictory target version blocked");
 Check(FirmwareDashboard.InvalidReason(dashReport with{Verification=null},resultTime)!=null,"missing success evidence blocked");
@@ -1313,6 +1315,7 @@ if(OperatingSystem.IsWindows()){
         }
     }finally{if(Directory.Exists(dir))Directory.Delete(dir,true);}
 }
+if(OperatingSystem.IsWindows())BiosSimulatorTests.Run(Check);
 Console.WriteLine($"{tests} tests passed (simulated provider; no actual BIOS access).");
 sealed class Fake(Inventory inventory,string[] choices):IBiosProvider
 {
