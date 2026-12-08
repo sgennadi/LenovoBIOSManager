@@ -25,7 +25,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Native Windows integration (DISM fixture and offline BCD)
         shell: pwsh
-        run: ./tests/Run-WindowsIntegration.ps1 -SystemTaskFixture -SmbFixture
+        run: ./tests/Run-WindowsIntegration.ps1 -SystemTaskFixture -SmbFixture -ClientAclFixture
       - name: Native WPF window and theme smoke tests
         if: ${{ !cancelled() && steps.build_tests.outcome == 'success' }}
         shell: pwsh

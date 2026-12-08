@@ -45,3 +45,7 @@ Windows GitHub Actions CI explicitly opts in to a uniquely named, create-only te
 ## Native SMB loopback fixture
 
 Disposable Windows CI explicitly opts in to a uniquely named temporary encrypted share using production WMI share creation and ACL helpers. A synthetic SID roster checks descriptor structure; the elevated runner accesses the loopback UNC. Real SMB delivery, conflict preservation, share removal/recreation and pending-report recovery are exercised. No server service, firewall, authentication policy or existing share is changed. This does not establish AD computer-account authentication, per-client effective access or network-path encryption on a separate domain client. Default local integration remains nonmutating for SMB.
+
+## Effective local client ACL integration
+
+On a standalone disposable Windows CI runner only, the opt-in fixture creates two unique temporary nonadministrator local accounts with random ephemeral passwords, obtains local network-logon tokens, and performs real NTFS file operations with each impersonated token. It checks own-folder delivery and readback, forbidden root enumeration/writes, subfolder creation and folder deletion, sibling directory and report access, and administrator readback. It removes its own directories and accounts. No domain identity, group membership or authentication policy is changed. This proves effective local NTFS isolation only, not domain machine-account or remote SMB authentication.
