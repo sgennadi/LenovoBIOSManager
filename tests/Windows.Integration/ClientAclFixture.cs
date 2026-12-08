@@ -30,6 +30,23 @@ internal static class ClientAclFixture
     private static extern bool LogonUser(string name,string domain,string password,int logonType,int provider,
         out SafeAccessTokenHandle token);
 
+    [DllImport("kernel32.dll",EntryPoint="RemoveDirectoryW",CharSet=CharSet.Unicode,ExactSpelling=true,SetLastError=true)]
+    [return:MarshalAs(UnmanagedType.Bool)]
+    private static extern bool RemoveDirectory(string path);
+    [DllImport("kernel32.dll",EntryPoint="DeleteFileW",CharSet=CharSet.Unicode,ExactSpelling=true,SetLastError=true)]
+    [return:MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DeleteFile(string path);
+
+    private static void RequireDeleteDenied(string path,bool directory,string label)
+    {
+        // Directory.Delete can map ERROR_ACCESS_DENIED to a generic IOException
+        // with a managed HRESULT. Observe the native result instead; do not
+        // count a missing path, sharing violation or arbitrary I/O error as denial.
+        bool removed=directory?RemoveDirectory(path):DeleteFile(path);
+        int error=Marshal.GetLastWin32Error();
+        Assert(!removed&&error==5,label+" (Win32 error "+error+")");
+    }
+
     internal static void Test()
     {
         if(Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true"||!WmiProvider.IsAdministrator())
@@ -111,7 +128,8 @@ internal static class ClientAclFixture
                 Assert(Denied(()=>File.WriteAllText(Path.Combine(parent.FullName,"unexpected.txt"),"fixture")),
                     "client cannot write reporting root");
                 Assert(Denied(()=>Directory.CreateDirectory(Path.Combine(own,"unexpected"))),"client cannot create subfolder");
-                Assert(Denied(()=>Directory.Delete(own,false)),"client cannot delete its empty report folder");
+                RequireDeleteDenied(own,true,"client cannot delete its empty report folder");
+                Assert(Directory.Exists(own),"denied deletion preserves own directory");
                 Assert(Denied(()=>Directory.GetFiles(sibling)),"client cannot list sibling folder");
                 Assert(Denied(()=>File.WriteAllText(Path.Combine(sibling,"unexpected.txt"),"fixture")),"client cannot write sibling folder");
                 Assert(FirmwareReportDelivery.PublishBytes(own,bytes)==file,"unprivileged client can create and rename report");
@@ -123,11 +141,11 @@ internal static class ClientAclFixture
             Assert(File.Exists(fileA)&&File.Exists(fileB),"both fixture reports exist");
             AsClient(tokenA,sidA,()=>{
                 Assert(Denied(()=>File.ReadAllBytes(fileB)),"client A cannot read client B report");
-                Assert(Denied(()=>File.Delete(fileB)),"client A cannot delete client B report");
+                RequireDeleteDenied(fileB,false,"client A cannot delete client B report");
             });
             AsClient(tokenB,sidB,()=>{
                 Assert(Denied(()=>File.ReadAllBytes(fileA)),"client B cannot read client A report");
-                Assert(Denied(()=>File.Delete(fileA)),"client B cannot delete client A report");
+                RequireDeleteDenied(fileA,false,"client B cannot delete client A report");
             });
             Assert(File.ReadAllBytes(fileA).SequenceEqual(bytesA)&&File.ReadAllBytes(fileB).SequenceEqual(bytesB),
                 "administrator reads both intact reports");
