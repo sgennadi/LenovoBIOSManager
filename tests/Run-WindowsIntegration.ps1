@@ -1,4 +1,4 @@
-param([switch]$SystemTaskFixture)
+param([switch]$SystemTaskFixture,[switch]$SmbFixture)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 $root = Join-Path ([IO.Path]::GetTempPath()) ('LenovoBIOSManager-Integration-' + [guid]::NewGuid().ToString('N'))
@@ -14,6 +14,10 @@ try {
     if ($SystemTaskFixture) {
         if ($env:GITHUB_ACTIONS -ne 'true') { throw 'SYSTEM task fixture is restricted to CI.' }
         $fixtureArgs += '--system-task-fixture'
+    }
+    if ($SmbFixture) {
+        if ($env:GITHUB_ACTIONS -ne 'true') { throw 'SMB fixture is restricted to the disposable CI runner.' }
+        $fixtureArgs += '--smb-fixture'
     }
     & dotnet run --project (Join-Path $PSScriptRoot 'Windows.Integration\Windows.Integration.csproj') -c Release -- @fixtureArgs
     if ($LASTEXITCODE -ne 0) { throw "Windows integration failed: $LASTEXITCODE" }

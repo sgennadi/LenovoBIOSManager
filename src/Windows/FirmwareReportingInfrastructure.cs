@@ -49,21 +49,8 @@ public static class FirmwareReportingInfrastructure
             scope.Connect();
             using var smb=new ManagementClass(scope,new ManagementPath("MSFT_SmbShare"),null);
             if(FindShares(scope,name).Length!=0)throw new InvalidDataException("Existing share name; never replace or modify.");
-            using var parameters=smb.GetMethodParameters("CreateShare");
-            parameters["Name"]=name;
-            parameters["ScopeName"]="*";
-            parameters["Path"]=root;
-            parameters["Description"]="Lenovo BIOS Manager reporting";
-            parameters["ConcurrentUserLimit"]=0u;
-            parameters["FolderEnumerationMode"]=0u;
-            parameters["CachingMode"]=0u;
-            parameters["Temporary"]=false;
-            parameters["ContinuouslyAvailable"]=false;
-            parameters["EncryptData"]=true;
             var sids=plan.Folders.Select(f=>new SecurityIdentifier(f.ComputerSid)).ToArray();
-            string sddl="D:P(A;;0x1f01ff;;;SY)(A;;0x1f01ff;;;BA)"+
-                string.Concat(sids.Select(s=>"(A;;0x1301bf;;;"+s.Value+")"));
-            parameters["SecurityDescriptor"]=sddl;
+            using var parameters=ShareParameters(smb,name,root,sids,false);
             if(!apply)return Result("ReadyForReview","Local server, AD SID roster, protected parent and unused share name checked. No writes; inspect plan before apply.",0);
 
             // Keep a new root administrator-only until all child ACLs are
@@ -82,30 +69,17 @@ public static class FirmwareReportingInfrastructure
                 string childPath=Path.Combine(root,folder.FolderName);
                 RequireAbsent(childPath);
                 var child=new DirectoryInfo(childPath);
-                var acl=BaseAcl();
-                var sid=new SecurityIdentifier(folder.ComputerSid);
-                acl.AddAccessRule(new FileSystemAccessRule(sid,ChildRights,AccessControlType.Allow));
-                // Only files inherit client Modify; the directory itself
-                // cannot be deleted or used to create arbitrary subfolders.
-                acl.AddAccessRule(new FileSystemAccessRule(sid,FileSystemRights.Modify,
-                    InheritanceFlags.ObjectInherit,PropagationFlags.InheritOnly,AccessControlType.Allow));
+                var acl=ChildAcl(new SecurityIdentifier(folder.ComputerSid));
                 CreateNewDirectory(child,acl);VerifyAcl(child,acl);created++;
             }
-            var rootAcl=BaseAcl();
-            foreach(var sid in sids)rootAcl.AddAccessRule(new FileSystemAccessRule(sid,TraverseRights,AccessControlType.Allow));
+            var rootAcl=RootAcl(sids);
             rootDir.SetAccessControl(rootAcl);VerifyAcl(rootDir,rootAcl);
             FirmwareReportingInfrastructurePolicy.Validate(plan,DateTimeOffset.UtcNow);
             if(!FirmwareReportingInfrastructurePolicy.AccountsMatch(plan,
                 ActiveDirectoryInventory.ResolveFirmwareReportingAccounts(plan.Controller,plan.Domain,plan.Folders.Select(f=>f.Target))))
                 throw new InvalidDataException("AD account changed during preparation.");
-            using var result=smb.InvokeMethod("CreateShare",parameters,new InvokeMethodOptions{Timeout=TimeSpan.FromSeconds(60)});
-            if(result is null||Convert.ToUInt32(result["ReturnValue"])!=0)
-                throw new InvalidDataException("Native SMB share creation did not report success.");
-            var found=FindShares(scope,name);
-            if(found.Length!=1||!found[0].Path.Equals(root,StringComparison.OrdinalIgnoreCase)||
-                !found[0].Encrypted||found[0].Enumeration!=0||found[0].Caching!=0||
-                !ShareAclMatches(found[0].Descriptor,sids))
-                throw new InvalidDataException("Created share settings or ACL could not be verified.");
+            CreateShare(smb,parameters);
+            VerifyShare(scope,name,root,sids,false);
             return Result("Created","New isolated encrypted reporting share and per-computer folders created; test real client access before deployment.",0);
         }
         catch(Exception ex)
@@ -159,6 +133,21 @@ public static class FirmwareReportingInfrastructure
                 InheritanceFlags.ContainerInherit|InheritanceFlags.ObjectInherit,PropagationFlags.None,AccessControlType.Allow));
         return acl;
     }
+    internal static DirectorySecurity RootAcl(SecurityIdentifier[] clients)
+    {
+        var acl=BaseAcl();
+        foreach(var sid in clients)acl.AddAccessRule(new FileSystemAccessRule(sid,TraverseRights,AccessControlType.Allow));
+        return acl;
+    }
+    internal static DirectorySecurity ChildAcl(SecurityIdentifier sid)
+    {
+        var acl=BaseAcl();
+        acl.AddAccessRule(new FileSystemAccessRule(sid,ChildRights,AccessControlType.Allow));
+        // Client Modify is inherited by files only, never by subdirectories.
+        acl.AddAccessRule(new FileSystemAccessRule(sid,FileSystemRights.Modify,
+            InheritanceFlags.ObjectInherit,PropagationFlags.InheritOnly,AccessControlType.Allow));
+        return acl;
+    }
     private static string[] Rules(FileSystemSecurity acl)=>acl.GetAccessRules(true,true,typeof(SecurityIdentifier))
         .OfType<FileSystemAccessRule>().Select(r=>$"{r.IdentityReference.Value}|{(int)r.FileSystemRights}|{r.AccessControlType}|{r.InheritanceFlags}|{r.PropagationFlags}|{r.IsInherited}")
         .OrderBy(s=>s,StringComparer.Ordinal).ToArray();
@@ -189,16 +178,55 @@ public static class FirmwareReportingInfrastructure
         if(count!=1||!match)throw new InvalidDataException("Run on the explicitly named domain member file server; aliases and DCs are not supported.");
     }
 
-    private sealed record ShareInfo(string Path,bool Encrypted,uint Enumeration,uint Caching,string Descriptor);
-    private static ShareInfo[] FindShares(ManagementScope scope,string name)
+    // Shared native boundary; production uses reviewed domain SIDs and a
+    // persistent share. CI exercises it with an isolated temporary share.
+    internal static ManagementBaseObject ShareParameters(ManagementClass smb,string name,string root,
+        SecurityIdentifier[] clients,bool temporary)
+    {
+        var parameters=smb.GetMethodParameters("CreateShare");
+        try
+        {
+            parameters["Name"]=name;
+            parameters["ScopeName"]="*";
+            parameters["Path"]=root;
+            parameters["Description"]="Lenovo BIOS Manager reporting";
+            parameters["ConcurrentUserLimit"]=0u;
+            parameters["FolderEnumerationMode"]=0u;
+            parameters["CachingMode"]=0u;
+            parameters["Temporary"]=temporary;
+            parameters["ContinuouslyAvailable"]=false;
+            parameters["EncryptData"]=true;
+            parameters["SecurityDescriptor"]="D:P(A;;0x1f01ff;;;SY)(A;;0x1f01ff;;;BA)"+
+                string.Concat(clients.Select(s=>"(A;;0x1301bf;;;"+s.Value+")"));
+            return parameters;
+        }
+        catch{parameters.Dispose();throw;}
+    }
+    internal static void CreateShare(ManagementClass smb,ManagementBaseObject parameters)
+    {
+        using var result=smb.InvokeMethod("CreateShare",parameters,new InvokeMethodOptions{Timeout=TimeSpan.FromSeconds(60)});
+        if(result is null||Convert.ToUInt32(result["ReturnValue"])!=0)
+            throw new InvalidDataException("Native SMB share creation did not report success.");
+    }
+    internal static void VerifyShare(ManagementScope scope,string name,string root,SecurityIdentifier[] sids,bool temporary)
+    {
+        var found=FindShares(scope,name);
+        if(found.Length!=1||!found[0].Path.Equals(root,StringComparison.OrdinalIgnoreCase)||
+            !found[0].Encrypted||found[0].Temporary!=temporary||found[0].Enumeration!=0||found[0].Caching!=0||
+            !ShareAclMatches(found[0].Descriptor,sids))
+            throw new InvalidDataException("Created share settings or ACL could not be verified.");
+    }
+
+    internal sealed record ShareInfo(string Path,bool Encrypted,bool Temporary,uint Enumeration,uint Caching,string Descriptor);
+    internal static ShareInfo[] FindShares(ManagementScope scope,string name)
     {
         using var search=new ManagementObjectSearcher(scope,new ObjectQuery(
-            "SELECT Path,EncryptData,FolderEnumerationMode,CachingMode,SecurityDescriptor FROM MSFT_SmbShare WHERE Name='"+name+"'"));
+            "SELECT Path,EncryptData,Temporary,FolderEnumerationMode,CachingMode,SecurityDescriptor FROM MSFT_SmbShare WHERE Name='"+name+"'"));
         using var rows=search.Get();var found=new List<ShareInfo>();
         foreach(ManagementObject row in rows)
         using(row)
         {
-            found.Add(new(Convert.ToString(row["Path"])??"",row["EncryptData"] is true,
+            found.Add(new(Convert.ToString(row["Path"])??"",row["EncryptData"] is true,row["Temporary"] is true,
                 Convert.ToUInt32(row["FolderEnumerationMode"]),Convert.ToUInt32(row["CachingMode"]),
                 Convert.ToString(row["SecurityDescriptor"])??""));
             if(found.Count>1)break;
