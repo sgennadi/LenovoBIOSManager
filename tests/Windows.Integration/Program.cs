@@ -54,7 +54,8 @@ Assert(unsignedReport.Status=="NotTrusted"&&unsignedReport.ExpectedHashMatches==
     unsignedReport.TrustResult is not null&&unsignedReport.TrustResult!="0x00000000",
     "native WinVerifyTrust rejects unsigned fixture");
 Assert(Hash(unsigned)==originalHash,"signature inspection preserves file bytes");
-Console.WriteLine("PASS: native WIMGAPI, ISO and offline BCDEdit integration complete. No system BCD mutation or boot attempted.");
+ApplicationFixture.Test(folder);
+Console.WriteLine("PASS: native WIMGAPI, ISO, offline BCDEdit and protected application/reporting filesystem integration complete. No system BCD mutation, firmware execution, or boot attempted.");
 static string Hash(string path)
 {
     using var file=File.OpenRead(path);

@@ -1,0 +1,19 @@
+# Preview pilot acceptance
+
+The published 0.1.0-preview.1 is not a production-approved stable release. Use a non-critical Lenovo with physical access and a documented recovery procedure. Never use the fixture executables as programs.
+
+| Area | Acceptance evidence |
+| --- | --- |
+| ThinkCentre / ThinkPad / ThinkStation | Record exact machine type, BIOS revision, Windows version and supported WMI methods. Confirm Scan, selections and read-only profile comparison. |
+| Display | Verify 100%, 150%, 200% scaling, theme changes, readable controls and restart preferences. |
+| Firmware catalog | Verify exact model and package metadata, source and target BIOS, independent package/signer pins. No silent launch without vendor-specific review. |
+| WinPE / boot | Test on a dedicated recoverable pilot only. Confirm Secure Boot, BitLocker recovery readiness and return to the original boot configuration. |
+| Firmware update | Use a single approved pilot, stable power, verified recovery procedure and vendor prerequisites. Record before/after versions and reboot evidence. Never repeat because reporting failed. |
+| AD | Verify exact account SID and authenticated DC. Confirm missing, disabled and replaced accounts are rejected. |
+| Reporting infrastructure | Use an isolated member file server and dedicated share. Test machine A cannot list/write machine B's directory; verify encryption and share/NTFS rights. |
+| Client setup | Validate reporting-only SYSTEM task, ACL and expected command; inspect task history and expiration. |
+| Network outage | Disconnect only the test client; confirm pending files remain, then reconnect and verify idempotent report delivery. |
+| Dashboard | Verify missing, stale, conflicting and observed reports are distinguished, import limits disclosed, and exports accurate. |
+| Application updates | Check preview discovery; verify approved ZIP; stage to protected directory; test switch and manual rollback without changing existing tasks. |
+
+Record pass/fail/not-tested, exact application version, OS build, model, relevant error and reproduction steps. Remove credentials, serial numbers, recovery keys and domain-specific identifying data before sharing logs. Native CI uses inert local filesystem fixtures; it does not exercise a live domain, real firmware, SMB machine authentication, production task registration or actual GUI switching. Stable requires explicit review of pilot results, not simply successful compilation.
