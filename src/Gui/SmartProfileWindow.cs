@@ -47,7 +47,8 @@ internal sealed class SmartProfileWindow : Window
         settings.DisplayMemberPath="Display";head.Children.Add(settings);head.Children.Add(status);
         svpPanel.Children.Add(new TextBlock{Text="Existing supervisor password (not saved)"});
         svpPanel.Children.Add(svp);head.Children.Add(svpPanel);
-        DockPanel.SetDock(head,Dock.Top);root.Children.Add(head);
+        var formScroll=DialogLayout.TopForm(this,head);
+        DockPanel.SetDock(formScroll,Dock.Top);root.Children.Add(formScroll);
         var buttons=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,8,0,0)};
         foreach(var b in new[]{capture,import,apply,copy,close})buttons.Children.Add(b);
         DockPanel.SetDock(buttons,Dock.Bottom);root.Children.Add(buttons);root.Children.Add(result);Content=root;

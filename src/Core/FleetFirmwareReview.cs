@@ -1,7 +1,7 @@
 namespace LenovoBiosManager.Core;
 
 public sealed record FleetFirmwareDevice(string Target,string Status,string Message,string Model="",
-    string MachineType="",string WindowsVersion="",string BiosVersion="");
+    string MachineType="",string WindowsVersion="",string BiosVersion="",FirmwareBootObservation? Boot=null);
 public sealed record FleetFirmwareCatalogGroup(string MachineType,string WindowsVersion,string[] Targets,
     FirmwareCatalogReport Catalog);
 public sealed record FleetFirmwareRow(FleetFirmwareDevice Device,string Status,string Message,FirmwareCandidate[] Candidates);

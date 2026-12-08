@@ -30,6 +30,7 @@ internal sealed class WimPreparationWindow : Window
         Title="WinPE / WIM Boot Manager — offline preparation";
         Width=850;Height=650;MinWidth=540;MinHeight=430;WindowStartupLocation=WindowStartupLocation.CenterOwner;
         var root=new DockPanel{Margin=new Thickness(16)};
+        fields.Children.Add(new TextBlock{Text="WinPE / WIM Boot Manager",FontSize=22,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,0,0,6)});
         fields.Children.Add(new TextBlock{Text="Select trusted x64 WinPE files, or browse a mounted ISO. This stage copies files, validates metadata and creates an isolated BCD store. It does not schedule or reboot.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,12)});
         var media=new Button{Content="Browse mounted ISO / extracted media",HorizontalAlignment=HorizontalAlignment.Left,Padding=new Thickness(10,4,10,4),Margin=new Thickness(0,0,0,10)};
         media.Click+=(_,_)=>{
@@ -61,7 +62,8 @@ internal sealed class WimPreparationWindow : Window
         AddRow("Boot SDI",sdi,()=>PickFile(sdi,"Boot SDI (*.sdi)|*.sdi"));
         AddRow("Local staging parent",destination,()=>{var picker=new OpenFolderDialog();if(picker.ShowDialog(this)==true)destination.Text=picker.FolderName;});
         fields.Children.Add(backup);
-        DockPanel.SetDock(fields,Dock.Top);root.Children.Add(fields);
+        var formScroll=DialogLayout.TopForm(this,fields);
+        DockPanel.SetDock(formScroll,Dock.Top);root.Children.Add(formScroll);
         var buttons=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,10,0,0)};
         buttons.Children.Add(inspect);buttons.Children.Add(prepare);buttons.Children.Add(preflight);buttons.Children.Add(live);buttons.Children.Add(close);
         DockPanel.SetDock(buttons,Dock.Bottom);root.Children.Add(buttons);root.Children.Add(output);Content=root;

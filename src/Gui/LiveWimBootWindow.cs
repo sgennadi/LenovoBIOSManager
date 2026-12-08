@@ -34,7 +34,8 @@ internal sealed class LiveWimBootWindow : Window
         var path=new DockPanel{Margin=new Thickness(0,4,0,0)};
         DockPanel.SetDock(browse,Dock.Right);path.Children.Add(browse);path.Children.Add(folder);header.Children.Add(path);
         header.Children.Add(trusted);header.Children.Add(summary);header.Children.Add(progress);
-        DockPanel.SetDock(header,Dock.Top);root.Children.Add(header);
+        var formScroll=DialogLayout.TopForm(this,header);
+        DockPanel.SetDock(formScroll,Dock.Top);root.Children.Add(formScroll);
         var footer=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,8,0,0)};
         foreach(var b in new[]{check,schedule,cancel,refresh,copy,close})footer.Children.Add(b);
         DockPanel.SetDock(footer,Dock.Bottom);root.Children.Add(footer);root.Children.Add(report);Content=root;

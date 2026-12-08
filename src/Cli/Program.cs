@@ -46,7 +46,27 @@ static int Help()
     firmware-inspect <package.exe> [expected-sha256]
     firmware-download <catalog-package-id> <expected-sha256> <local-parent>
     firmware-catalog <machine-type> <10|11>
+    firmware-cache <machine-type> <10|11> <package-id> <package-sha256> <signer-cert-sha256> <cache-directory> --silent
+    firmware-stage <machine-type> <10|11> <package-id> <package-sha256> <signer-cert-sha256> <share-root> <local-cache-directory> --silent
+    firmware-client-readiness <machine-type> <10|11> <package-id> <package-sha256> <signer-cert-sha256> <local-cache-directory> --silent
     fleet-firmware-review <targets.json> --silent
+    fleet-firmware-queue <review.json> <machine-type> <10|11> <package-id> <package-sha256> <signer-cert-sha256> <pilot-count> <wave-size> --silent
+    fleet-firmware-queue-check <queue.json> <reviewed-queue-sha256> --silent
+    fleet-firmware-stage-job <queue.json> <reviewed-queue-sha256> <share-root> <new-job.json> --silent
+    firmware-run-stage-job <job.json> <reviewed-job-sha256> <local-cache-directory> --silent
+    firmware-run-approved-wave <job.json> <reviewed-job-sha256> <local-package-folder> <approved-manifest-sha256> --silent
+    firmware-wave-result <reviewed-job-sha256> <package-sha256> <approved-manifest-sha256> --silent
+    firmware-publish-result <job.json> <reviewed-job-sha256> <approved-manifest-sha256> <report-share-root> <local-spool-directory> --silent
+    fleet-reporting-plan <job.json> <reviewed-job-sha256> <Silent.json> <approved-manifest-sha256> <auto|DC-FQDN> <report-share-root> <client-cli-path> <client-job-path> <client-spool-path> <empty-export-directory> --silent
+    reporting-infrastructure <ReportingPlan.json> <reviewed-plan-sha256> <existing-local-parent> <check|apply> --silent
+    reporting-client-setup <ReportingPlan.json> <reviewed-plan-sha256> <approved-cli-sha256> <check|apply> --silent
+    deployment-health <ReportingPlan.json> <reviewed-plan-sha256> <approved-cli-sha256> --silent
+    app-update-check <stable|preview> --silent
+    app-package-check <zip> <version> <approved-sha256> --silent
+    app-update-stage <zip> <version> <approved-sha256> <protected-parent> --silent
+    app-version-verify <zip> <version> <approved-sha256> <protected-parent> --silent
+    firmware-dashboard <report-folder> --silent
+    firmware-dashboard <report-folder> <job.json> <reviewed-job-sha256> --silent
     auth-setting-status
     inspect-setting <exact-setting-name>
     selections <exact-setting-name>
@@ -67,6 +87,36 @@ try
 {
     var provider = new WmiProvider();
     if (args.Length == 0 || args is ["--help"] or ["-h"]) return Help();
+    if(args is ["app-package-check",var appZip,var appVersion,var appDigest,"--silent"])
+    {
+        using var input=new FileStream(appZip,FileMode.Open,FileAccess.Read,FileShare.Read);
+        var report=ApplicationPackage.Inspect(input,appVersion,appDigest);
+        Console.WriteLine(JsonSerializer.Serialize(report,Codec.Json));return 0;
+    }
+    if(args is ["app-version-verify",var verifyAppZip,var verifyAppVersion,var verifyAppPin,var verifyAppParent,"--silent"])
+    {
+        var report=ApplicationPackageStage.VerifyInstalled(verifyAppZip,verifyAppVersion,verifyAppPin,verifyAppParent);
+        Console.WriteLine(JsonSerializer.Serialize(report,Codec.Json));return 0;
+    }
+    if(args is ["app-update-stage",var stageZip,var stageVersion,var stageDigest,var stageParent,"--silent"])
+    {
+        var report=ApplicationPackageStage.Stage(stageZip,stageVersion,
+            ApplicationUpdates.CurrentVersion(System.Reflection.Assembly.GetExecutingAssembly()),stageDigest,stageParent);
+        Console.WriteLine(JsonSerializer.Serialize(report,Codec.Json));return 0;
+    }
+    if(args is ["app-update-check",var appChannel,"--silent"]&&appChannel is ("stable" or "preview"))
+    {
+        using var cts=new CancellationTokenSource();
+        ConsoleCancelEventHandler onCancel=(_,e)=>{e.Cancel=true;cts.Cancel();};
+        Console.CancelKeyPress+=onCancel;
+        try
+        {
+            var update=await ApplicationUpdates.CheckAsync(ApplicationUpdates.CurrentVersion(System.Reflection.Assembly.GetExecutingAssembly()),appChannel,cts.Token);
+            Console.WriteLine(JsonSerializer.Serialize(update,Codec.Json));return update.ExitCode;
+        }
+        catch(OperationCanceledException){return 130;}
+        finally{Console.CancelKeyPress-=onCancel;}
+    }
     if(args.Length is 2 or 3&&args[0]=="ad-discover"&&args[^1]=="--silent")
     {
         var result=ActiveDirectoryInventory.Discover(args.Length==3?args[1]:"auto");
@@ -161,6 +211,67 @@ try
         using var output=Console.OpenStandardOutput();
         JsonSerializer.Serialize(output,result,Codec.Json);output.Flush();
         return result.ExitCode;
+    }
+    if(args is ["fleet-firmware-queue",var queueReview,var queueMt,var queueOs,var queueId,var queueHash,var queueSigner,var queuePilot,var queueSize,"--silent"])
+    {
+        if(!int.TryParse(queuePilot,System.Globalization.NumberStyles.None,System.Globalization.CultureInfo.InvariantCulture,out int pilot)||
+            !int.TryParse(queueSize,System.Globalization.NumberStyles.None,System.Globalization.CultureInfo.InvariantCulture,out int waveSize))
+            return 2;
+        using var input=File.OpenRead(queueReview);
+        if(input.Length is <=0 or >64*1024*1024)throw new InvalidDataException("Invalid fleet review size.");
+        var review=JsonSerializer.Deserialize<FleetFirmwareReviewReport>(input,Codec.Json)??throw new InvalidDataException("Empty fleet review.");
+        var plan=FirmwareQueue.Create(review,queueMt,queueOs,queueId,queueHash,queueSigner,pilot,waveSize,DateTimeOffset.UtcNow);
+        Console.WriteLine(JsonSerializer.Serialize(plan,Codec.Json));return 0;
+    }
+    if(args is ["fleet-firmware-stage-job",var jobQueuePath,var jobQueueHash,var jobShare,var jobOutput,"--silent"])
+    {
+        string share=FirmwareSharePolicy.ShareRoot(jobShare);
+        var started=DateTimeOffset.UtcNow;
+        var queue=FirmwareQueue.Load(jobQueuePath,jobQueueHash,started);
+        using var cancellation=new CancellationTokenSource();
+        ConsoleCancelEventHandler handler=(_,e)=>{e.Cancel=true;cancellation.Cancel();};
+        Console.CancelKeyPress+=handler;
+        try
+        {
+            var check=await FirmwareQueue.CheckAsync(queue,RemoteBiosInventory.ReadFirmwareDevice,started,cancellation.Token);
+            if(cancellation.IsCancellationRequested||check.Status=="Cancelled")
+            {Console.WriteLine(JsonSerializer.Serialize(check,Codec.Json));return 130;}
+            if(check.Status!="ReviewWave")
+            {Console.WriteLine(JsonSerializer.Serialize(check,Codec.Json));return 3;}
+            var job=FirmwareWaveJobs.Create(queue,jobQueueHash,check,share,started,DateTimeOffset.UtcNow);
+            string digest=FirmwareWaveJobs.Export(jobOutput,job,DateTimeOffset.UtcNow);
+            Console.WriteLine(JsonSerializer.Serialize(new{Status="StageJobForReview",job.Wave,
+                Targets=queue.Targets.Count(t=>t.Wave==job.Wave),Path=Path.GetFullPath(jobOutput),Sha256=digest,
+                Note="Review and distribute the job digest independently. No firmware execution."},Codec.Json));
+            return 0;
+        }
+        finally{Console.CancelKeyPress-=handler;}
+    }
+    if(args is ["firmware-run-stage-job",var stageJobPath,var stageJobHash,var stageJobCache,"--silent"])
+    {
+        using var cancellation=new CancellationTokenSource();
+        ConsoleCancelEventHandler handler=(_,e)=>{e.Cancel=true;cancellation.Cancel();};
+        Console.CancelKeyPress+=handler;
+        try
+        {
+            var result=await FirmwareWaveClient.RunAsync(stageJobPath,stageJobHash,stageJobCache,cancellation.Token);
+            Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));return result.ExitCode;
+        }
+        finally{Console.CancelKeyPress-=handler;}
+    }
+    if(args is ["fleet-firmware-queue-check",var queuePath,var reviewedQueueHash,"--silent"])
+    {
+        var now=DateTimeOffset.UtcNow;
+        var plan=FirmwareQueue.Load(queuePath,reviewedQueueHash,now);
+        using var cancellation=new CancellationTokenSource();
+        ConsoleCancelEventHandler handler=(_,e)=>{e.Cancel=true;cancellation.Cancel();};
+        Console.CancelKeyPress+=handler;
+        try
+        {
+            var report=await FirmwareQueue.CheckAsync(plan,RemoteBiosInventory.ReadFirmwareDevice,now,cancellation.Token);
+            Console.WriteLine(JsonSerializer.Serialize(report,Codec.Json));return report.ExitCode;
+        }
+        finally{Console.CancelKeyPress-=handler;}
     }
     if(args is ["fleet-firmware-review",var firmwareTargets,"--silent"])
     {
@@ -345,6 +456,62 @@ try
         Console.WriteLine(JsonSerializer.Serialize(report,Codec.Json));
         return report.ExitCode;
     }
+    if(args is ["firmware-dashboard",_,"--silent"] or ["firmware-dashboard",_,_,_,"--silent"])
+    {
+        var now=DateTimeOffset.UtcNow;
+        var job=args.Length==5?FirmwareWaveJobs.LoadForReporting(args[2],args[3],now):null;
+        var dashboard=FirmwareDashboard.Import(args[1],now,job,args.Length==5?args[3]:null);
+        Console.WriteLine(JsonSerializer.Serialize(dashboard,Codec.Json));
+        return dashboard.Truncated||dashboard.Issues.Length>0?3:0;
+    }
+    if(args is ["deployment-health",var healthPlan,var healthHash,var healthCli,"--silent"])
+    {
+        using var cancellation=new CancellationTokenSource();
+        ConsoleCancelEventHandler handler=(_,e)=>{e.Cancel=true;cancellation.Cancel();};
+        Console.CancelKeyPress+=handler;
+        try
+        {
+            var report=await DeploymentHealth.InspectAsync(healthPlan,healthHash,healthCli,token:cancellation.Token);
+            Console.WriteLine(JsonSerializer.Serialize(report,Codec.Json));return report.ExitCode;
+        }
+        finally{Console.CancelKeyPress-=handler;}
+    }
+    if(args is ["reporting-client-setup",var clientSetupPlan,var clientSetupPin,var clientSetupExePin,var clientSetupMode,"--silent"]&&clientSetupMode is ("check" or "apply"))
+    {
+        var result=FirmwareClientSetup.Run(clientSetupPlan,clientSetupPin,clientSetupExePin,clientSetupMode=="apply");
+        Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));return result.ExitCode;
+    }
+    if(args is ["reporting-infrastructure",var infraPlan,var infraHash,var infraParent,var infraMode,"--silent"]&&infraMode is ("check" or "apply"))
+    {
+        var result=FirmwareReportingInfrastructure.Run(infraPlan,infraHash,infraParent,infraMode=="apply");
+        Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));return result.ExitCode;
+    }
+    if(args is ["fleet-reporting-plan",var reportingJob,var reportingHash,var reportingManifest,var reportingManifestHash,
+        var reportingDc,var reportingShare,var reportingExe,var reportingClientJob,var reportingSpool,var reportingOutput,"--silent"])
+    {
+        var plan=ActiveDirectoryInventory.PrepareFirmwareReporting(reportingJob,reportingHash,reportingManifest,
+            reportingManifestHash,reportingDc,reportingShare,reportingExe,reportingClientJob,reportingSpool);
+        FirmwareReportingPlanner.Export(reportingOutput,plan);
+        Console.WriteLine(JsonSerializer.Serialize(new{Status="PreparedForReview",plan.TaskName,plan.TaskEndUtc,
+            Targets=plan.Folders.Length,Path=Path.GetFullPath(reportingOutput),
+            Note="Review the generated task and ACL plan. No infrastructure changes performed."},Codec.Json));
+        return 0;
+    }
+    if(args is ["firmware-publish-result",var publishJob,var publishHash,var publishManifest,var publishShare,var publishSpool,"--silent"])
+    {
+        var result=FirmwareReportPublisher.Publish(publishJob,publishHash,publishManifest,publishShare,publishSpool);
+        Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));return result.ExitCode;
+    }
+    if(args is ["firmware-wave-result",var resultJobHash,var resultPackageHash,var resultManifestHash,"--silent"])
+    {
+        var result=FirmwareWaveResultClient.Read(resultJobHash,resultPackageHash,resultManifestHash);
+        Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));return result.ExitCode;
+    }
+    if(args is ["firmware-run-approved-wave",var executeJob,var executeJobHash,var executeFolder,var executeManifestHash,"--silent"])
+    {
+        var result=FirmwareWaveExecutionClient.Run(executeJob,executeJobHash,executeFolder,executeManifestHash);
+        Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));return result.ExitCode;
+    }
     if(args is ["firmware-install",var silentPackage,var manifestHash,"--silent"])
     {
         var result=FirmwareSilentInstaller.Run(silentPackage,manifestHash);
@@ -362,6 +529,48 @@ try
         var report=FirmwarePreflight.Inspect();
         Console.WriteLine(JsonSerializer.Serialize(report,Codec.Json));
         return report.Status=="Blocked"?2:0;
+    }
+    if(args is ["firmware-client-readiness",var readyMachine,var readyOs,var readyPackage,var readyHash,var readySigner,var readyPath,"--silent"])
+    {
+        using var cancellation=new CancellationTokenSource();
+        ConsoleCancelEventHandler handler=(_,e)=>{e.Cancel=true;cancellation.Cancel();};
+        Console.CancelKeyPress+=handler;
+        try
+        {
+            var result=await FirmwareClientInspection.InspectAsync(readyMachine,readyOs,readyPackage,readyHash,readySigner,
+                readyPath,cancellation.Token);
+            Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));
+            return result.ExitCode;
+        }
+        finally{Console.CancelKeyPress-=handler;}
+    }
+    if(args is ["firmware-stage",var stageMachine,var stageOs,var stagePackage,var stageHash,var stageSigner,var stageShare,var stagePath,"--silent"])
+    {
+        using var cancellation=new CancellationTokenSource();
+        ConsoleCancelEventHandler handler=(_,e)=>{e.Cancel=true;cancellation.Cancel();};
+        Console.CancelKeyPress+=handler;
+        try
+        {
+            var result=await FirmwarePackageCache.StageFromShareAsync(stageMachine,stageOs,stagePackage,stageHash,stageSigner,
+                stageShare,stagePath,token:cancellation.Token);
+            Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));
+            return result.Status is "StagedForReview" or "ReusedForReview"?0:result.Status=="Cancelled"?130:2;
+        }
+        finally{Console.CancelKeyPress-=handler;}
+    }
+    if(args is ["firmware-cache",var cacheMachine,var cacheOs,var cachePackage,var cacheHash,var cacheSigner,var cachePath,"--silent"])
+    {
+        using var cancellation=new CancellationTokenSource();
+        ConsoleCancelEventHandler handler=(_,e)=>{e.Cancel=true;cancellation.Cancel();};
+        Console.CancelKeyPress+=handler;
+        try
+        {
+            var result=await FirmwarePackageCache.PrepareAsync(cacheMachine,cacheOs,cachePackage,cacheHash,cacheSigner,
+                cachePath,token:cancellation.Token);
+            Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));
+            return result.Status is "CachedForReview" or "ReusedForReview"?0:result.Status=="Cancelled"?130:2;
+        }
+        finally{Console.CancelKeyPress-=handler;}
     }
     if(args is ["firmware-download",var firmwareId,var firmwareHash,var firmwareParent])
     {

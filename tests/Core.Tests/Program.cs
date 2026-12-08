@@ -7,6 +7,79 @@ int tests = 0;
 void Check(bool condition,string label){if(!condition)throw new Exception("FAIL: "+label);Console.WriteLine("PASS: "+label);tests++;}
 Check(Codec.ParseSetting("BootOrder,USB:HDD,other")?.Value=="USB:HDD,other","preserve comma-containing values");
 Check(Codec.ParseSetting("invalid")==null,"reject malformed row");
+byte[] AppReleaseFixture(params object[] releases)=>System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(releases);
+object AppRelease(string tag,bool prerelease=false,bool draft=false,object[]? assets=null)=>
+    new{tag_name=tag,prerelease,draft,assets=assets??Array.Empty<object>()};
+var appFixture=AppReleaseFixture(AppRelease("v1.1.0-preview.2",true),AppRelease("v1.0.0"),AppRelease("v9.0.0",draft:true));
+Check(ApplicationUpdates.Review("0.1.0-preview.1","stable",appFixture).Release?.Version=="1.0.0","stable release selection");
+Check(ApplicationUpdates.Review("0.1.0-preview.1","preview",appFixture).Release?.Version=="1.1.0-preview.2","preview channel");
+Check(ApplicationUpdates.Review("2.0.0","preview",appFixture).Status=="NoNewerRelease","no downgrade");
+Check(ApplicationUpdates.Review("1.0.0-preview.9","preview",AppReleaseFixture(AppRelease("v1.0.0",false),AppRelease("v1.0.0-rc.2",true))).Release?.Version=="1.0.0","stable sorts after rc");
+Check(ApplicationUpdates.Review("1.0.0-preview.9","preview",AppReleaseFixture(AppRelease("v1.0.0-preview.10",true))).Release?.Version=="1.0.0-preview.10","numeric preview ordering");
+Check(ApplicationUpdates.Review("0.1.0","stable",AppReleaseFixture()).Status=="NoNewerRelease","empty release list");
+var appAsset=new{name="LenovoBIOSManager-1.0.0-win-x64.zip",browser_download_url="https://github.com/sgennadi/LenovoBIOSManager/releases/download/v1.0.0/LenovoBIOSManager-1.0.0-win-x64.zip",state="uploaded",size=12345,digest="sha256:"+new string('a',64)};
+Check(ApplicationUpdates.Review("0.1.0","stable",AppReleaseFixture(AppRelease("v1.0.0",assets:[appAsset]))).Release?.PublishedSha256==new string('A',64),"published digest parsed");
+bool BadAppRelease(byte[] data){try{_=ApplicationUpdates.Review("0.1.0","preview",data);return false;}catch(InvalidDataException){return true;}}
+Check(BadAppRelease(AppReleaseFixture(AppRelease("v1.0.0",true))),"mismatched channel blocked");
+Check(BadAppRelease(AppReleaseFixture(AppRelease("v1.0.0"),AppRelease("1.0.0"))),"ambiguous release version blocked");
+Check(BadAppRelease(AppReleaseFixture(AppRelease("v1.0.0",assets:[new{name=appAsset.name,browser_download_url="https://example.invalid/update.zip",state="uploaded",size=12345}]))),"foreign asset rejected");
+Check(BadAppRelease(AppReleaseFixture(AppRelease("v1.0.0",assets:[appAsset,appAsset]))),"duplicate asset rejected");
+Check(ApplicationUpdates.Review("0.1.0","stable",AppReleaseFixture(AppRelease("v1.0.0"))).Release?.AssetName is null,"missing package explicitly represented");
+Check(ApplicationUpdates.IsNewer("1.0.0","1.0.0-rc.2")&&!ApplicationUpdates.IsNewer("0.9.0","1.0.0"),"stage newer versions only");
+string[] appPackageNames=["GUI/LenovoBIOSManager.exe","CLI/LenovoBIOSManager.Cli.exe","CLI/WinPE/LenovoBIOSManager.WinPE.exe","README.md","LICENSE"];
+byte[] MakeAppZip(string[] names,bool link=false)
+{
+    using var output=new MemoryStream();
+    using(var zip=new System.IO.Compression.ZipArchive(output,System.IO.Compression.ZipArchiveMode.Create,true))
+        foreach(var name in names)
+        {
+            var e=zip.CreateEntry(name);if(link)e.ExternalAttributes=unchecked((int)0xA0000000);
+            using var writer=new StreamWriter(e.Open());writer.Write("fixture");
+        }
+    return output.ToArray();
+}
+ApplicationPackageReport ReviewAppZip(byte[] bytes,string? pin=null,string? folder=null)
+{
+    using var stream=new MemoryStream(bytes);
+    return ApplicationPackage.Inspect(stream,"1.0.0",pin??Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)),folder);
+}
+bool BadAppZip(byte[] bytes,string? pin=null)
+{try{_=ReviewAppZip(bytes,pin);return false;}catch(InvalidDataException){return true;}}
+var appZipFixture=MakeAppZip(appPackageNames);
+Check(ReviewAppZip(appZipFixture).Files.Length==5,"fixed application archive");
+Check(BadAppZip(appZipFixture,new string('A',64)),"wrong archive hash blocked");
+Check(BadAppZip(MakeAppZip([..appPackageNames,"../evil.exe"])),"archive traversal blocked");
+Check(BadAppZip(MakeAppZip([..appPackageNames,"GUI/lenovobiosmanager.exe"])),"case collision blocked");
+Check(BadAppZip(MakeAppZip([..appPackageNames,appPackageNames[0]])),"duplicate entry blocked");
+Check(BadAppZip(MakeAppZip(appPackageNames,true)),"symlink entries blocked");
+Check(BadAppZip(MakeAppZip(appPackageNames[..4])),"missing package file blocked");
+string appStageFixture=Path.Combine(Path.GetTempPath(),"LBM-app-"+Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(appStageFixture);
+try
+{
+    Check(ReviewAppZip(appZipFixture,folder:appStageFixture).Status=="StagedForReview"&&
+        File.Exists(Path.Combine(appStageFixture,"GUI","LenovoBIOSManager.exe")),"archive stages to empty directory");
+    bool appOverwrite=false;
+    try{_=ReviewAppZip(appZipFixture,folder:appStageFixture);}catch(InvalidDataException){appOverwrite=true;}
+    Check(appOverwrite,"existing extraction directory not overwritten");
+    var expectedApp=ReviewAppZip(appZipFixture);
+    ApplicationPackage.VerifyExtracted(appStageFixture,expectedApp);
+    Check(true,"verified extracted version matches approved ZIP");
+    string extraApp=Path.Combine(appStageFixture,"GUI","extra.dll");
+    File.WriteAllText(extraApp,"fixture");
+    bool extraRejected=false;try{ApplicationPackage.VerifyExtracted(appStageFixture,expectedApp);}catch(InvalidDataException){extraRejected=true;}
+    Check(extraRejected,"extra installed DLL rejected");File.Delete(extraApp);
+    string changedApp=Path.Combine(appStageFixture,"GUI","LenovoBIOSManager.exe");
+    File.WriteAllText(changedApp,"changed");
+    bool changedRejected=false;try{ApplicationPackage.VerifyExtracted(appStageFixture,expectedApp);}catch(InvalidDataException){changedRejected=true;}
+    Check(changedRejected,"changed installed bytes rejected");
+    File.Delete(changedApp);
+    bool missingApp=false;try{ApplicationPackage.VerifyExtracted(appStageFixture,expectedApp);}catch(InvalidDataException){missingApp=true;}
+    Check(missingApp,"missing installed executable rejected");
+}
+finally{Directory.Delete(appStageFixture,true);}
+
+
 Check(Policy.Validate(valid,change,choices)==null,"valid pilot");
 Check(Policy.Validate(valid with{Manufacturer="Other"},change,choices)!=null,"reject non-Lenovo");
 Check(Policy.Validate(valid with{PasswordState=null},change,choices)!=null,"unknown password state");
@@ -392,6 +465,85 @@ var installDiagnostics=new FirmwareReadinessReport(DateTimeOffset.UtcNow,
     new[]{"Hardware","Power","BitLocker","Pending restart","UEFI","Windows boot manager"}
     .Select(n=>new FirmwareDiagnostic(n,"Observed","fixture")).Append(new("Vendor prerequisites","Review","fixture")).ToArray());
 Check(FirmwareDownloadPolicy.PackageName(firmwareFixture)=="test.exe","retain original Lenovo package filename");
+Check(FirmwareClientReadiness.Evaluate("VerifiedForReview","Higher revision (review)",installDiagnostics).Status=="CandidateForReview","verified client preliminary readiness");
+Check(FirmwareClientReadiness.Evaluate("VerifiedForReview","Higher revision (review)",installDiagnostics).ExitCode==0,"candidate for review exit code");
+Check(FirmwareClientReadiness.Evaluate("Missing","Higher revision (review)",installDiagnostics).ExitCode==2,"missing local package blocks readiness");
+Check(FirmwareClientReadiness.Evaluate("ReusedForReview","Higher revision (review)",installDiagnostics).ExitCode==2,"requires explicit current local inspection");
+Check(FirmwareClientReadiness.Evaluate("Rejected","Higher revision (review)",installDiagnostics).Status=="Blocked","rejected package blocks readiness");
+Check(FirmwareClientReadiness.Evaluate("Cancelled",null,null).ExitCode==130,"cancelled inspection");
+Check(FirmwareClientReadiness.Evaluate("VerifiedForReview","Higher revision (review)",null).ExitCode==2,"missing diagnostics blocked");
+Check(FirmwareClientReadiness.Evaluate("VerifiedForReview","Higher revision (review)",installDiagnostics with{
+    Checks=installDiagnostics.Checks.Where(c=>c.Name!="Power").ToArray()}).Status=="Blocked","missing required check blocked");
+Check(FirmwareClientReadiness.Evaluate("VerifiedForReview","Higher revision (review)",installDiagnostics with{
+    Checks=installDiagnostics.Checks.Select(c=>c.Name=="Power"?c with{Name="Hardware"}:c).ToArray()}).Status=="Blocked","duplicate diagnostic blocked");
+Check(FirmwareClientReadiness.Evaluate("VerifiedForReview","Higher revision (review)",installDiagnostics with{
+    Checks=installDiagnostics.Checks.Select(c=>c.Name=="Power"?c with{Status="Blocked"}:c).ToArray()}).Status=="Blocked","power failure blocked");
+Check(FirmwareClientReadiness.Evaluate("VerifiedForReview","Higher revision (review)",installDiagnostics with{
+    Checks=installDiagnostics.Checks.Select(c=>c.Name=="BitLocker"?c with{Status="Review"}:c).ToArray()}).Status=="ManualReview","encryption review is not ready");
+Check(FirmwareClientReadiness.Evaluate("VerifiedForReview","Higher revision (review)",installDiagnostics with{
+    Checks=installDiagnostics.Checks.Select(c=>c.Name=="Pending restart"?c with{Status="Unexpected"}:c).ToArray()}).Status=="Blocked","unknown check status blocked");
+foreach(string noHigher in new[]{"Same image code","Lower revision (review)","Different image family"})
+    Check(FirmwareClientReadiness.Evaluate("VerifiedForReview",noHigher,installDiagnostics).Status=="NotCandidate","not candidate: "+noHigher);
+Check(FirmwareClientReadiness.Evaluate("VerifiedForReview","Review version",installDiagnostics).Status=="ManualReview","unknown version ordering needs manual review");
+
+var cachePackagePin=new string('A',64);
+var cacheSignerPin=new string('B',64);
+var cacheEntry=FirmwareCachePolicy.Create(firmwareReport,"test-bios",cachePackagePin,cacheSignerPin);
+Check(cacheEntry.Schema==1&&cacheEntry.Sha256==cachePackagePin&&cacheEntry.Candidate.Comparison=="","cache canonical package identity");
+Check(FirmwareCachePolicy.Matches(cacheEntry,FirmwareCachePolicy.Create(firmwareReport with{
+    Candidates=[firmwareFixture with{Comparison="Same image code"}]},"test-bios",cachePackagePin.ToLowerInvariant(),cacheSignerPin)),
+    "cache identity independent of device comparison and pin case");
+Check(!FirmwareCachePolicy.Matches(cacheEntry,cacheEntry with{Schema=2}),"reject unknown cache schema");
+Check(FirmwareCachePolicy.SamePackage(firmwareFixture,firmwareFixture with{Comparison="Review version"}),"preview ignores only device comparison");
+Check(!FirmwareCachePolicy.SamePackage(firmwareFixture,firmwareFixture with{Version="changed"}),"stale package version blocks cache");
+Check(!FirmwareCachePolicy.SamePackage(firmwareFixture,firmwareFixture with{ReadmeUrl="https://download.lenovo.com/changed.txt"}),"stale readme metadata blocks cache");
+Check(!FirmwareCachePolicy.SamePackage(firmwareFixture,firmwareFixture with{Id="other"}),"stale package ID blocks cache");
+Check(!FirmwareCachePolicy.Matches(cacheEntry,cacheEntry with{Candidate=cacheEntry.Candidate with{Version="changed"}}),"changed catalog metadata rejected");
+Check(!FirmwareCachePolicy.Matches(cacheEntry,cacheEntry with{Candidate=cacheEntry.Candidate with{InstallerUrl="https://download.lenovo.com/other.exe"}}),"changed source rejected");
+Check(!FirmwareCachePolicy.Matches(cacheEntry,cacheEntry with{CertificateSha256=new string('C',64)}),"changed signer pin rejected");
+Check(!FirmwareCachePolicy.Matches(null,cacheEntry),"missing cache metadata rejected");
+Check(FirmwareSharePolicy.ShareRoot(@"\\SERVER.example.org\LenovoBIOS")==@"\\server.example.org\LenovoBIOS","explicit ordinary FQDN share");
+Check(FirmwareSharePolicy.PackagePath(@"\\server.example.org\LenovoBIOS",cacheEntry)==
+    @"\\server.example.org\LenovoBIOS\"+cachePackagePin+@"\test.exe","derive shared package path from approved metadata");
+foreach(var invalidShare in new[]{@"C:\Cache",@"\\server\BIOS",@"\\192.0.2.1\BIOS",@"\\server.example.org\C$",
+    @"\\server.example.org\BIOS\extra",@"\\?\UNC\server.example.org\BIOS",@"\\server.example.org\..",
+    @"\\server.example.org\BIOS\",@"\\server.example.org\NUL"})
+    Check(FirmwareRejected(()=>FirmwareSharePolicy.ShareRoot(invalidShare)),"reject unsafe share "+invalidShare);
+byte[] sharedFixture=[1,2,3,4,5];
+string sharedPin=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(sharedFixture));
+using(var sharedInput=new MemoryStream(sharedFixture))
+using(var sharedOutput=new MemoryStream())
+{
+    var sharedCopy=await FirmwareSharePolicy.CopyAsync(sharedInput,sharedOutput,sharedFixture.Length,sharedPin,null,CancellationToken.None);
+    Check(sharedCopy.Sha256==sharedPin&&sharedCopy.Bytes==sharedFixture.Length&&sharedOutput.ToArray().SequenceEqual(sharedFixture),"verified shared copy");
+}
+async Task<bool> SharedCopyRejected(long size,string pin,CancellationToken cancellation)
+{
+    try
+    {
+        using var input=new MemoryStream(sharedFixture);using var output=new MemoryStream();
+        await FirmwareSharePolicy.CopyAsync(input,output,size,pin,null,cancellation);
+        return false;
+    }
+    catch(Exception ex) when(ex is IOException or InvalidDataException or OperationCanceledException){return true;}
+}
+Check(await SharedCopyRejected(6,sharedPin,CancellationToken.None),"reject truncated share copy");
+Check(await SharedCopyRejected(4,sharedPin,CancellationToken.None),"reject growing share copy");
+Check(await SharedCopyRejected(5,new string('C',64),CancellationToken.None),"reject wrong shared bytes");
+Check(await SharedCopyRejected(FirmwareDownloadPolicy.MaxPackageBytes+1,sharedPin,CancellationToken.None),"reject oversized shared package");
+using(var cancelledShare=new CancellationTokenSource())
+{
+    cancelledShare.Cancel();
+    Check(await SharedCopyRejected(5,sharedPin,cancelledShare.Token),"cancel shared copy");
+}
+
+Check(FirmwareCachePolicy.SignatureMatches(cacheEntry,"TrustedSignature",cachePackagePin,true,cacheSignerPin),"cache requires trusted pinned signature");
+Check(!FirmwareCachePolicy.SignatureMatches(cacheEntry,"TrustedSignature",cachePackagePin,true,new string('C',64)),"other trusted signer rejected");
+Check(!FirmwareCachePolicy.SignatureMatches(cacheEntry,"TrustedSignature",cachePackagePin,false,cacheSignerPin),"changed package hash rejected");
+Check(!FirmwareCachePolicy.SignatureMatches(cacheEntry,"NotTrusted",cachePackagePin,true,cacheSignerPin),"current trust failure rejected");
+Check(FirmwareRejected(()=>FirmwareCachePolicy.Create(firmwareReport,"test-bios",cachePackagePin,"missing")),"independent certificate pin required");
+Check(FirmwareRejected(()=>FirmwareCachePolicy.Create(firmwareReport with{Status="Partial"},"test-bios",cachePackagePin,cacheSignerPin)),"partial target catalog blocks cache reuse");
+
 Check(FirmwareRejected(()=>FirmwareDownloadPolicy.PackageName(firmwareFixture with{InstallerUrl="https://download.lenovo.com/CON.exe"})),"reserved package filename blocked");
 Check(FirmwareRejected(()=>FirmwareDownloadPolicy.PackageName(firmwareFixture with{InstallerUrl="https://download.lenovo.com/a.b.exe"})),"ambiguous package filename blocked");
 Check(FirmwareInstallPolicy.BlockReason(firmwareReport,firmwareFixture,firmwareReport,installDiagnostics)==null,"preliminary installer policy satisfied");
@@ -751,6 +903,295 @@ using(var fleetFirmwareCancel=new CancellationTokenSource())
     var skippedReview=await FleetFirmwareReview.RunAsync([fleetFirmwareTargets[0]],_=>throw new Exception(),
         (_,_,_)=>throw new Exception(),cancellation:fleetFirmwareCancel.Token);
     Check(skippedReview.ExitCode==130&&skippedReview.Results.Single().Status=="NotStarted","cancelled firmware review performs no queries");
+}
+var queueNames=new[]{"qa.example.invalid","qb.example.invalid","qc.example.invalid"};
+var queueBefore=DateTimeOffset.UtcNow.AddHours(-1);
+FleetFirmwareDevice QueueDevice(string target)
+{
+    int i=Array.IndexOf(queueNames,target);
+    string fingerprint=new string((char)('A'+i),64);
+    return new(target,"Complete","fixture","12AB0001US","12AB","11","M3AKT19A",
+        new("12AB","M3AKT19A",fingerprint,queueBefore,DateTimeOffset.UtcNow));
+}
+var queueReview=await FleetFirmwareReview.RunAsync(queueNames,QueueDevice,(_,_,_)=>Task.FromResult(firmwareReport));
+var queueNow=DateTimeOffset.UtcNow;
+var queuePlan=FirmwareQueue.Create(queueReview,"12AB","11","test-bios",cachePackagePin,cacheSignerPin,1,1,queueNow);
+Check(queuePlan.Targets.Select(t=>t.Wave).SequenceEqual(new[]{1,2,3}),"pilot followed by bounded waves");
+string queueExportPath=Path.Combine(Path.GetTempPath(),"LBM-queue-"+Guid.NewGuid().ToString("N")+".json");
+try
+{
+    string queueExportHash=FirmwareQueue.Export(queueExportPath,queuePlan,queueNow);
+    var queueLoaded=FirmwareQueue.Load(queueExportPath,queueExportHash,queueNow);
+    Check(queueLoaded.Targets.SequenceEqual(queuePlan.Targets)&&queueLoaded.Package==queuePlan.Package,"exported queue pinned round trip");
+    bool queueOverwriteRejected=false;
+    try{FirmwareQueue.Export(queueExportPath,queuePlan,queueNow);}catch(IOException){queueOverwriteRejected=true;}
+    Check(queueOverwriteRejected,"queue export never overwrites");
+    Check(FirmwareRejected(()=>FirmwareQueue.Load(queueExportPath,new string('D',64),queueNow)),"incorrect queue export digest rejected");
+    Check(FirmwareQueue.Load(queueExportPath,queueExportHash,queueNow).Targets.Length==3,"rejected overwrite preserves reviewed bytes");
+}
+finally{if(File.Exists(queueExportPath))File.Delete(queueExportPath);}
+Check(queuePlan.Targets.Select(t=>t.Target).SequenceEqual(queueNames),"deterministic wave order");
+Check(FirmwareRejected(()=>FirmwareQueue.Create(queueReview,"12AB","11","test-bios",cachePackagePin,cacheSignerPin,0,1,queueNow)),"invalid pilot size");
+Check(FirmwareRejected(()=>FirmwareQueue.Validate(queuePlan,queueNow.AddDays(8))),"expired queue blocked");
+Check(FirmwareRejected(()=>FirmwareQueue.Validate(queuePlan with{Targets=queuePlan.Targets.Select(t=>t with{Wave=1}).ToArray()},queueNow)),"altered waves blocked");
+var queueMissing=queueReview with{Results=queueReview.Results.Select(r=>r with{Device=r.Device with{Boot=null}}).ToArray()};
+Check(FirmwareRejected(()=>FirmwareQueue.Create(queueMissing,"12AB","11","test-bios",cachePackagePin,cacheSignerPin,1,1,queueNow)),"missing boot identity excludes candidates");
+var queueDuplicate=queuePlan with{Targets=queuePlan.Targets.Select(t=>t with{Before=t.Before with{DeviceHash=cachePackagePin}}).ToArray()};
+Check(FirmwareRejected(()=>FirmwareQueue.Validate(queueDuplicate,queueNow)),"duplicate physical fingerprint blocked");
+FleetFirmwareDevice QueueCurrent(string target,bool updated=false,bool rebooted=false)
+{
+    var t=queuePlan.Targets.Single(t=>t.Target==target);
+    string version=updated?"M3AKT20A":"M3AKT19A";
+    var boot=t.Before with{BiosVersion=version,LastBootUtc=rebooted?queueNow.AddMinutes(1):t.Before.LastBootUtc,ObservedUtc=queueNow.AddMinutes(2)};
+    return new(target,"Complete","fixture",t.Model,"12AB","11",version,boot);
+}
+var queueInitial=await FirmwareQueue.CheckAsync(queuePlan,t=>QueueCurrent(t),queueNow);
+Check(queueInitial.Status=="ReviewWave"&&queueInitial.WaveForReview==1,"pilot wave shown first");
+var queueNext=await FirmwareQueue.CheckAsync(queuePlan,t=>QueueCurrent(t,t==queueNames[0],t==queueNames[0]),queueNow.AddMinutes(2));
+Check(queueNext.WaveForReview==2&&queueNext.Results[0].Status=="TargetVersionObserved","next wave only after observed pilot version and restart");
+var queueHold=await FirmwareQueue.CheckAsync(queuePlan,t=>QueueCurrent(t,false,t==queueNames[0]),queueNow.AddMinutes(2));
+Check(queueHold.Status=="Hold"&&queueHold.WaveForReview is null,"source after restart holds waves");
+var queueNoBoot=await FirmwareQueue.CheckAsync(queuePlan,t=>QueueCurrent(t,t==queueNames[0]),queueNow.AddMinutes(2));
+Check(queueNoBoot.Status=="Hold","target version without later boot holds");
+var queueIdentity=await FirmwareQueue.CheckAsync(queuePlan,t=>{
+    var d=QueueCurrent(t);
+    return t==queueNames[0]?d with{Boot=d.Boot! with{DeviceHash=new string('F',64)}}:d;
+},queueNow.AddMinutes(2));
+Check(queueIdentity.Status=="Hold","device replacement holds wave");
+var queueDone=await FirmwareQueue.CheckAsync(queuePlan,t=>QueueCurrent(t,true,true),queueNow.AddMinutes(2));
+Check(queueDone.Status=="CompleteObserved"&&queueDone.WaveForReview is null,"all target versions observed after boot");
+var jobNow=queueNow.AddMinutes(2);
+var waveJob=FirmwareWaveJobs.Create(queuePlan,cachePackagePin,queueInitial,@"\\server.example.org\BIOS",queueNow,jobNow);
+Check(waveJob.Wave==1&&waveJob.QueueSha256==cachePackagePin,"stage job selects current pilot wave");
+var approvedWavePlan=silentPlan with{PackageSha256=cachePackagePin,SignerSha256=cacheSignerPin};
+var localWaveDevice=QueueCurrent(queueNames[0]);
+var localWaveBefore=localWaveDevice.Boot!;
+string? WaveExecutionReason(FirmwareWaveJob job,FleetFirmwareDevice device,FirmwareBootObservation before,FirmwareSilentPlan plan,
+    FirmwareCatalogReport catalog,FirmwareCandidate candidate,DateTimeOffset now)=>
+    FirmwareWaveExecution.BlockReason(job,device,before,plan,catalog,candidate,now);
+Check(WaveExecutionReason(waveJob,localWaveDevice,localWaveBefore,approvedWavePlan,firmwareReport,firmwareFixture,jobNow)==null,"matching approved wave manifest and identity");
+Check(WaveExecutionReason(waveJob,localWaveDevice,localWaveBefore,approvedWavePlan with{PackageSha256=new string('D',64)},firmwareReport,firmwareFixture,jobNow)!=null,"different manifest package blocked");
+Check(WaveExecutionReason(waveJob,localWaveDevice,localWaveBefore,approvedWavePlan with{SignerSha256=new string('D',64)},firmwareReport,firmwareFixture,jobNow)!=null,"different manifest signer blocked");
+Check(WaveExecutionReason(waveJob,localWaveDevice,localWaveBefore,approvedWavePlan with{InstalledBios="M3AKT18A"},firmwareReport,firmwareFixture,jobNow)!=null,"different approved source BIOS blocked");
+Check(WaveExecutionReason(waveJob,localWaveDevice,localWaveBefore,approvedWavePlan with{TargetVersion="M3AKT21A"},firmwareReport,firmwareFixture,jobNow)!=null,"different approved target BIOS blocked");
+Check(WaveExecutionReason(waveJob,localWaveDevice,localWaveBefore,approvedWavePlan,firmwareReport,firmwareFixture with{ReadmeUrl="https://download.lenovo.com/changed.txt"},jobNow)!=null,"changed package metadata blocked");
+Check(WaveExecutionReason(waveJob,localWaveDevice,localWaveBefore,approvedWavePlan,firmwareReport with{WindowsVersion="10"},firmwareFixture,jobNow)!=null,"different reviewed OS blocked");
+Check(WaveExecutionReason(waveJob,localWaveDevice,localWaveBefore,approvedWavePlan,firmwareReport with{Status="Partial"},firmwareFixture,jobNow)!=null,"partial reviewed catalog blocked");
+Check(WaveExecutionReason(waveJob,localWaveDevice,localWaveBefore with{DeviceHash=new string('F',64)},approvedWavePlan,firmwareReport,firmwareFixture,jobNow)!=null,"changed final physical identity blocked");
+Check(WaveExecutionReason(waveJob,QueueCurrent(queueNames[1]),QueueCurrent(queueNames[1]).Boot!,approvedWavePlan,firmwareReport,firmwareFixture,jobNow)!=null,"other wave cannot execute");
+Check(WaveExecutionReason(waveJob,QueueCurrent(queueNames[0],false,true),QueueCurrent(queueNames[0],false,true).Boot!,approvedWavePlan,firmwareReport,firmwareFixture,jobNow)!=null,"normal restart invalidates execution snapshot");
+Check(WaveExecutionReason(waveJob,localWaveDevice,localWaveBefore,approvedWavePlan,firmwareReport,firmwareFixture,jobNow.AddMinutes(3))!=null,"stale final boot observation blocked");
+Check(WaveExecutionReason(waveJob,localWaveDevice,localWaveBefore,approvedWavePlan,firmwareReport,firmwareFixture,jobNow.AddHours(25))!=null,"expired wave execution blocked");
+Check(FirmwareWaveExecution.AttemptName(cachePackagePin.ToLowerInvariant(),cacheSignerPin)==FirmwareWaveExecution.AttemptName(cachePackagePin,cacheSignerPin.ToLowerInvariant()),"attempt name stable across digest case");
+Check(FirmwareWaveExecution.AttemptName(cachePackagePin,cacheSignerPin)!=FirmwareWaveExecution.AttemptName(cachePackagePin,new string('D',64)),"different exact package has separate reservation");
+Check(FirmwareRejected(()=>FirmwareWaveExecution.AttemptName("invalid",cachePackagePin)),"invalid journal identity blocked");
+var reportingAccounts=new[]{new FirmwareReportingAccount(queueNames[0],"S-1-5-21-123-456-789-1001")};
+FirmwareReportingPlan MakeReportingPlan(FirmwareReportingAccount[] accounts,string share=@"\\server.example.org\Reports",
+    string exe=@"C:\Program Files\LenovoBIOSManager\LenovoBIOSManager.Cli.exe",FirmwareSilentPlan? manifest=null)=>
+    FirmwareReportingPlanner.Create(waveJob,verifyDigest,manifest??approvedWavePlan,cacheSignerPin,"dc.example.invalid",
+        "example.invalid",accounts,share,exe,@"C:\ProgramData\LenovoBIOSManager\Job.json",
+        @"C:\ProgramData\LenovoBIOSManager\ReportSpool",jobNow.AddDays(2));
+var reportPlan=MakeReportingPlan(reportingAccounts);
+Check(reportPlan.Folders.Length==1&&reportPlan.Folders[0].ComputerSid==reportingAccounts[0].Sid,"plan binds exact computer SID and wave");
+// Provisioning is deliberately limited to a server in the same domain.
+var infraPlan=MakeReportingPlan(reportingAccounts,@"\\files.example.invalid\Reports");
+FirmwareReportingInfrastructurePolicy.Validate(infraPlan,infraPlan.CreatedUtc);
+Check(FirmwareReportingInfrastructurePolicy.Server(infraPlan)=="files.example.invalid","explicit infrastructure server");
+Check(FirmwareReportingInfrastructurePolicy.Destination(@"D:\Protected",infraPlan)==@"D:\Protected\Reports","new dedicated share root");
+Check(FirmwareReportingInfrastructurePolicy.AccountsMatch(infraPlan,reportingAccounts),"fresh account matches reviewed SID");
+Check(!FirmwareReportingInfrastructurePolicy.AccountsMatch(infraPlan,[new(queueNames[0],"S-1-5-21-123-456-789-1002")]),"recreated account rejected");
+Check(FirmwareRejected(()=>FirmwareReportingInfrastructurePolicy.Validate(infraPlan,infraPlan.TaskEndUtc)),"expired infrastructure plan rejected");
+Check(FirmwareRejected(()=>FirmwareReportingInfrastructurePolicy.Validate(reportPlan,reportPlan.CreatedUtc)),"foreign reporting server rejected");
+Check(FirmwareRejected(()=>FirmwareReportingInfrastructurePolicy.Validate(infraPlan with{Folders=[infraPlan.Folders[0] with{FolderName="other"}]},infraPlan.CreatedUtc)),"changed folder name rejected");
+Check(FirmwareRejected(()=>FirmwareReportingInfrastructurePolicy.Destination(@"D:\Protected\..",infraPlan)),"invalid parent path rejected");
+var clientSetup=FirmwareClientSetupPolicy.Rebuild(infraPlan,infraPlan.CreatedUtc);
+Check(clientSetup.TaskName==infraPlan.TaskName&&clientSetup.TaskXml==infraPlan.TaskXml,"client setup reconstructs exact fixed task");
+Check(DeploymentHealthPolicy.TaskDifference(clientSetup,clientSetup.TaskXml)==null,"health task matches template");
+Check(DeploymentHealthPolicy.TaskDifference(clientSetup,clientSetup.TaskXml.Replace("firmware-publish-result","firmware-run-approved-wave"))!=null,"changed reporting action rejected");
+Check(DeploymentHealthPolicy.TaskDifference(clientSetup,clientSetup.TaskXml.Replace("IgnoreNew","Parallel"))!=null,"parallel task policy rejected");
+Check(DeploymentHealthPolicy.TaskDifference(clientSetup,clientSetup.TaskXml.Replace("PT2H","PT1H"))!=null,"changed interval rejected");
+Check(DeploymentHealthPolicy.TaskDifference(clientSetup,clientSetup.TaskXml.Replace("PT15M","PT1H"))!=null,"changed task limit rejected");
+Check(DeploymentHealthPolicy.TaskDifference(clientSetup,clientSetup.TaskXml.Replace("HighestAvailable","LeastPrivilege"))!=null,"changed run level rejected");
+Check(DeploymentHealthPolicy.TaskDifference(clientSetup,"<!DOCTYPE Task [<!ENTITY e SYSTEM 'file:///ignored'>]><Task>&e;</Task>")!=null,"DTD rejected");
+Check(DeploymentHealthPolicy.TaskDifference(clientSetup,clientSetup.TaskXml.Replace("PT2M","PT120S"))==null,"equivalent delay accepted");
+var healthFixture=new DeploymentHealthReport(jobNow,jobNow,"qa.example.invalid","LocalSystem",[new("DNS","Pass","fixture","fixture")],true);
+Check(healthFixture.Status=="ChecksPassed"&&healthFixture.ExitCode==0,"health passing observations");
+Check((healthFixture with{Completed=false}).ExitCode==2,"incomplete health blocked");
+Check((healthFixture with{Checks=[]}).ExitCode==3,"empty health not passing");
+Check((healthFixture with{Checks=[new("SMB","Review","fixture","fixture")]}).ExitCode==3,"uncertain health needs review");
+Check((healthFixture with{Checks=[new("AD","Error","fixture","fixture")]}).ExitCode==2,"failed health blocked");
+Check((healthFixture with{Cancelled=true}).ExitCode==130,"cancelled health");
+Check((healthFixture with{Completed=false,NotTargeted=true}).Status=="NotTargeted","non-target health");
+
+Check(clientSetup.JobPath==@"C:\ProgramData\LenovoBIOSManager\Job.json"&&clientSetup.Spool==@"C:\ProgramData\LenovoBIOSManager\ReportSpool","client setup extracts literal protected paths");
+Check(FirmwareRejected(()=>FirmwareClientSetupPolicy.Rebuild(infraPlan with{TaskXml="<Task/>"},infraPlan.CreatedUtc)),"arbitrary task XML blocked");
+Check(FirmwareRejected(()=>FirmwareClientSetupPolicy.Rebuild(infraPlan with{ClientArguments=infraPlan.ClientArguments.Replace("firmware-publish-result","firmware-run-approved-wave")},infraPlan.CreatedUtc)),"firmware execution not a reporting task");
+Check(FirmwareRejected(()=>FirmwareClientSetupPolicy.Rebuild(infraPlan with{TaskName="OtherTask"},infraPlan.CreatedUtc)),"arbitrary task name rejected");
+Check(FirmwareRejected(()=>FirmwareClientSetupPolicy.Rebuild(infraPlan with{ClientArguments=infraPlan.ClientArguments+" extra"},infraPlan.CreatedUtc)),"extra task argument rejected");
+Check(FirmwareRejected(()=>FirmwareClientSetupPolicy.Rebuild(infraPlan,infraPlan.TaskEndUtc)),"expired task setup rejected");
+Check(FirmwareClientSetupPolicy.Select(infraPlan,waveJob,QueueCurrent(queueNames[0]))?.Target==queueNames[0],"targeted client setup selected");
+Check(FirmwareClientSetupPolicy.Select(infraPlan,waveJob,QueueCurrent(queueNames[0],true,true))?.Target==queueNames[0],"updated client can still report");
+Check(FirmwareClientSetupPolicy.Select(infraPlan,waveJob,QueueCurrent(queueNames[1])) is null,"non-target client setup skipped");
+var wrongSetupDevice=QueueCurrent(queueNames[0]);
+Check(FirmwareRejected(()=>FirmwareClientSetupPolicy.Select(infraPlan,waveJob,wrongSetupDevice with{Boot=wrongSetupDevice.Boot! with{DeviceHash=new string('F',64)}})),"changed client hardware rejected");
+Check(FirmwareRejected(()=>FirmwareClientSetupPolicy.Select(infraPlan with{SourceBios="wrong"},waveJob,wrongSetupDevice)),"different job roster blocked");
+
+string infraFixturePath=Path.Combine(Path.GetTempPath(),"LBM-infra-"+Guid.NewGuid().ToString("N")+".json");
+try
+{
+    byte[] infraBytes=System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(infraPlan,Codec.Json);
+    File.WriteAllBytes(infraFixturePath,infraBytes);
+    string infraDigest=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(infraBytes));
+    var loadedInfrastructure=FirmwareReportingInfrastructurePolicy.Load(infraFixturePath,infraDigest,infraPlan.CreatedUtc);
+    Check(loadedInfrastructure.Folders.SequenceEqual(infraPlan.Folders)&&loadedInfrastructure.ReportShare==infraPlan.ReportShare,"pinned infrastructure plan round trip");
+    Check(FirmwareRejected(()=>FirmwareReportingInfrastructurePolicy.Load(infraFixturePath,new string('D',64),infraPlan.CreatedUtc)),"wrong infrastructure plan digest blocked");
+    Check(FirmwareRejected(()=>FirmwareReportingInfrastructurePolicy.Load(infraFixturePath,infraDigest,infraPlan.TaskEndUtc)),"historical infrastructure plan not applicable");
+}
+finally{if(File.Exists(infraFixturePath))File.Delete(infraFixturePath);}
+
+
+Check(reportPlan.Folders[0].UncPath==@"\\server.example.org\Reports\"+queueNames[0],"plan uses isolated computer report folder");
+Check(reportPlan.TaskEndUtc-reportPlan.CreatedUtc==TimeSpan.FromHours(72),"bounded reporting lifetime");
+var taskDoc=System.Xml.Linq.XDocument.Parse(reportPlan.TaskXml);
+System.Xml.Linq.XNamespace taskNs="http://schemas.microsoft.com/windows/2004/02/mit/task";
+Check(taskDoc.Descendants(taskNs+"UserId").Single().Value=="S-1-5-18","report task runs as SYSTEM");
+Check(taskDoc.Descendants(taskNs+"Command").Single().Value==reportPlan.ClientExe&&
+    taskDoc.Descendants(taskNs+"Arguments").Single().Value.StartsWith("firmware-publish-result ",StringComparison.Ordinal)&&
+    taskDoc.Descendants(taskNs+"Arguments").Single().Value.EndsWith(" --silent",StringComparison.Ordinal),"task action reporting only");
+Check(taskDoc.Descendants(taskNs+"MultipleInstancesPolicy").Single().Value=="IgnoreNew","task prevents overlapping runs");
+Check(taskDoc.Descendants(taskNs+"Interval").Single().Value=="PT2H","two-hour reporting schedule");
+Check(FirmwareRejected(()=>MakeReportingPlan([])),"missing AD account rejected");
+Check(FirmwareRejected(()=>MakeReportingPlan([new(queueNames[1],reportingAccounts[0].Sid)])),"wrong AD target rejected");
+Check(FirmwareRejected(()=>MakeReportingPlan([new(queueNames[0],"S-1-5-18")])),"non-domain SID rejected");
+Check(FirmwareRejected(()=>MakeReportingPlan(reportingAccounts,waveJob.ShareRoot)),"package share cannot be reporting share");
+Check(FirmwareRejected(()=>MakeReportingPlan(reportingAccounts,exe:@"%TEMP%\\LenovoBIOSManager.Cli.exe")),"expanded path rejected");
+Check(FirmwareRejected(()=>MakeReportingPlan(reportingAccounts,exe:@"C:\Tools\..\LenovoBIOSManager.Cli.exe")),"path traversal rejected");
+Check(FirmwareRejected(()=>MakeReportingPlan(reportingAccounts,manifest:approvedWavePlan with{InstalledBios="M3AKT18A"})),"wrong source-specific manifest rejected");
+Check(FirmwareRejected(()=>MakeReportingPlan(reportingAccounts,manifest:approvedWavePlan with{PackageSha256=new string('D',64)})),"wrong package manifest rejected");
+string reportingExport=Path.Combine(Path.GetTempPath(),"LBM-reporting-plan-"+Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(reportingExport);
+try
+{
+    FirmwareReportingPlanner.Export(reportingExport,reportPlan);
+    Check(File.ReadAllText(Path.Combine(reportingExport,"ReportingTask.xml"))==reportPlan.TaskXml&&
+        Directory.GetFiles(reportingExport).Length==3,"complete reporting bundle exported");
+    bool reportingOverwrite=false;
+    try{FirmwareReportingPlanner.Export(reportingExport,reportPlan);}catch(IOException){reportingOverwrite=true;}
+    Check(reportingOverwrite,"reporting bundle never overwrites");
+}
+finally{Directory.Delete(reportingExport,true);}
+
+var reservedWave=new FirmwareWaveAttempt(1,jobNow,queueNames[0],1,verifyDigest,verifyDigest,cachePackagePin,localWaveBefore,@"C:\Trusted\Package");
+var launchedWave=new FirmwareVerificationIntent(2,"Silent",jobNow.AddSeconds(10),verifyDigest,approvedWavePlan,
+    localWaveBefore with{ObservedUtc=jobNow.AddSeconds(5)});
+var resultBoot=localWaveBefore with{BiosVersion=approvedWavePlan.TargetVersion,LastBootUtc=jobNow.AddMinutes(2),ObservedUtc=jobNow.AddDays(2)};
+var resultDevice=localWaveDevice with{BiosVersion=resultBoot.BiosVersion,Boot=resultBoot};
+var resultTime=resultBoot.ObservedUtc;
+Check(FirmwareWaveResultPolicy.ReservationBlockReason(reservedWave,resultDevice,verifyDigest,cachePackagePin,verifyDigest,resultTime)==null,"wave result remains readable after job expiry");
+Check(FirmwareWaveResultPolicy.LaunchBlockReason(reservedWave,approvedWavePlan,launchedWave,resultBoot)==null,"launch and wave reservation match");
+Check(FirmwareWaveResultPolicy.ReservationBlockReason(reservedWave,resultDevice,new string('D',64),cachePackagePin,verifyDigest,resultTime)!=null,"wrong job digest blocked");
+Check(FirmwareWaveResultPolicy.ReservationBlockReason(reservedWave,resultDevice,verifyDigest,new string('D',64),verifyDigest,resultTime)!=null,"wrong package digest blocked");
+Check(FirmwareWaveResultPolicy.ReservationBlockReason(reservedWave,resultDevice,verifyDigest,cachePackagePin,new string('D',64),resultTime)!=null,"wrong manifest digest blocked");
+Check(FirmwareWaveResultPolicy.ReservationBlockReason(null,resultDevice,verifyDigest,cachePackagePin,verifyDigest,resultTime)!=null,"missing reservation cannot verify");
+Check(FirmwareWaveResultPolicy.ReservationBlockReason(reservedWave with{Schema=9},resultDevice,verifyDigest,cachePackagePin,verifyDigest,resultTime)!=null,"invalid reservation schema blocked");
+Check(FirmwareWaveResultPolicy.ReservationBlockReason(reservedWave,resultDevice with{Target=queueNames[1]},verifyDigest,cachePackagePin,verifyDigest,resultTime)!=null,"changed domain name blocks result");
+Check(FirmwareWaveResultPolicy.ReservationBlockReason(reservedWave,resultDevice with{Boot=resultBoot with{DeviceHash=new string('D',64)}},verifyDigest,cachePackagePin,verifyDigest,resultTime)!=null,"different physical device blocks result");
+Check(FirmwareWaveResultPolicy.LaunchBlockReason(reservedWave,approvedWavePlan with{PackageSha256=new string('D',64)},launchedWave,resultBoot)!=null,"different launch package blocked");
+Check(FirmwareWaveResultPolicy.LaunchBlockReason(reservedWave,approvedWavePlan,launchedWave with{PlanSha256=new string('D',64)},resultBoot)!=null,"different launch manifest blocked");
+Check(FirmwareWaveResultPolicy.LaunchBlockReason(reservedWave,approvedWavePlan,launchedWave with{Before=launchedWave.Before with{LastBootUtc=jobNow.AddSeconds(1)}},resultBoot)!=null,"different original boot blocked");
+Check(FirmwareWaveResultPolicy.LaunchBlockReason(reservedWave,approvedWavePlan,launchedWave with{CreatedUtc=jobNow.AddMinutes(6)},resultBoot)!=null,"unrelated delayed launch blocked");
+Check(FirmwareVerification.Evaluate(approvedWavePlan,verifyDigest,launchedWave,resultBoot).Status=="TargetVersionObserved","matching observed target version after restart");
+var dashVerification=FirmwareVerification.Evaluate(approvedWavePlan,verifyDigest,launchedWave,resultBoot);
+var dashReport=new FirmwareWaveResultReport("TargetVersionObserved","fixture",0,resultTime,queueNames[0],1,
+    verifyDigest,cachePackagePin,verifyDigest,dashVerification);
+Check(FirmwareDashboard.InvalidReason(dashReport,resultTime)==null,"valid dashboard observation");
+Check(FirmwareDashboard.InvalidReason(dashReport with{ExitCode=4},resultTime)!=null,"contradictory exit code blocked");
+Check(FirmwareDashboard.InvalidReason(dashReport with{Verification=dashVerification with{CurrentBios=approvedWavePlan.InstalledBios}},resultTime)!=null,"contradictory target version blocked");
+Check(FirmwareDashboard.InvalidReason(dashReport with{Verification=null},resultTime)!=null,"missing success evidence blocked");
+Check(FirmwareDashboard.InvalidReason(dashReport with{Target="localhost"},resultTime)!=null,"invalid report target blocked");
+Check(FirmwareDashboard.InvalidReason(dashReport with{CapturedUtc=resultTime.AddHours(1)},resultTime)!=null,"future report blocked");
+var dashEvent=new FirmwareDashboardEvent(cachePackagePin,"one.json",dashReport);
+var dashSnap=FirmwareDashboard.Summarize([dashEvent],[],0,false,resultTime);
+Check(dashSnap.Observed==1&&dashSnap.Devices.Length==1,"dashboard observed computer count");
+var dashConflict=FirmwareDashboard.Summarize([dashEvent,new(cacheSignerPin,"two.json",dashReport with{Status="ReviewRequired",ExitCode=3,Verification=null})],[],0,false,resultTime);
+Check(dashConflict.Review==1&&dashConflict.Observed==0,"conflicting latest reports need review");
+var dashMissing=FirmwareDashboard.Summarize([],[],0,false,resultTime,waveJob,verifyDigest);
+Check(dashMissing.Missing==1&&dashMissing.Devices.Single().Target==queueNames[0],"pinned roster reports missing computer");
+var dashFolder=Path.Combine(Path.GetTempPath(),"LBM-dash-"+Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(dashFolder);
+try
+{
+    var bytes=System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(dashReport,Codec.Json);
+    File.WriteAllBytes(Path.Combine(dashFolder,"one.json"),bytes);
+    File.WriteAllBytes(Path.Combine(dashFolder,"duplicate.json"),bytes);
+    File.WriteAllText(Path.Combine(dashFolder,"bad.json"),"{}");
+    var imported=FirmwareDashboard.Import(dashFolder,resultTime,waveJob,verifyDigest);
+    Check(imported.Observed==1&&imported.Duplicates==1&&imported.Issues.Length==1&&imported.History.Length==1,"folder import deduplicates and isolates invalid files");
+    Check(FirmwareDashboard.Summarize([dashEvent],[],0,false,resultTime.AddDays(2)).Devices.Single().Stale,"stale observation marked");
+    Check(FirmwareReportDelivery.DeviceFolder(@"\\server.example.org\Reports",queueNames[0])==
+        @"\\server.example.org\Reports\"+queueNames[0],"per-device report folder");
+    Check(FirmwareRejected(()=>FirmwareReportDelivery.DeviceFolder(@"\\server.example.org\Reports",@"..\other")),"unsafe target blocked");
+    Check(FirmwareReportDelivery.MatchesJob(dashReport,waveJob,verifyDigest),"historical report matches reviewed job");
+    Check(!FirmwareReportDelivery.MatchesJob(dashReport with{Target=queueNames[1]},waveJob,verifyDigest),"other wave rejected");
+    Check(!FirmwareReportDelivery.MatchesJob(dashReport with{PackageSha256=cacheSignerPin},waveJob,verifyDigest),"wrong package rejected");
+    string deviceDir=Path.Combine(dashFolder,queueNames[0]);Directory.CreateDirectory(deviceDir);
+    byte[] published=FirmwareReportDelivery.Encode(dashReport,resultTime);
+    string publishedName=FirmwareReportDelivery.FileName(FirmwareReportDelivery.Digest(published));
+    string savedReport=FirmwareReportDelivery.PublishBytes(deviceDir,published);
+    Check(Path.GetFileName(savedReport)==publishedName&&File.ReadAllBytes(savedReport).SequenceEqual(published),"atomic report publication");
+    Check(FirmwareReportDelivery.PublishBytes(deviceDir,published)==savedReport&&Directory.GetFiles(deviceDir).Length==1,"exact repeat publication idempotent");
+    Check(FirmwareReportDelivery.Decode(FirmwareReportDelivery.ReadBytes(savedReport),resultTime)==dashReport,"report round trip");
+    File.WriteAllText(Path.Combine(deviceDir,".pending-test.tmp"),"{}");
+    var delivered=FirmwareDashboard.Import(dashFolder,resultTime,waveJob,verifyDigest);
+    Check(delivered.Observed==1&&delivered.Duplicates==2&&delivered.Issues.Length==1,"published reports deduplicated and temporary files ignored");
+    string wrongDevice=Path.Combine(dashFolder,queueNames[1]);Directory.CreateDirectory(wrongDevice);
+    File.WriteAllBytes(Path.Combine(wrongDevice,publishedName),published);
+    File.WriteAllBytes(Path.Combine(deviceDir,FirmwareReportDelivery.FileName(cacheSignerPin)),published);
+    delivered=FirmwareDashboard.Import(dashFolder,resultTime,waveJob,verifyDigest);
+    Check(delivered.Observed==1&&delivered.Issues.Length==3,"wrong device folder and digest rejected even for duplicate bytes");
+    string spoolFixture=Path.Combine(dashFolder,"spool");Directory.CreateDirectory(spoolFixture);
+    string pendingFile=FirmwareReportDelivery.PublishBytes(spoolFixture,published,true);
+    Check(Path.GetFileName(pendingFile)==FirmwareReportDelivery.FileName(FirmwareReportDelivery.Digest(published),true),"durable pending name");
+    File.WriteAllText(pendingFile,"conflict");
+    Check(FirmwareRejected(()=>FirmwareReportDelivery.PublishBytes(spoolFixture,published,true))&&File.ReadAllText(pendingFile)=="conflict","conflicting existing pending file preserved");
+
+}
+finally{Directory.Delete(dashFolder,true);}
+
+
+
+Check(FirmwareWaveJobs.Select(waveJob,QueueCurrent(queueNames[0]),jobNow).Status=="SelectedForStaging","correct local pilot selected");
+Check(FirmwareWaveJobs.Select(waveJob,QueueCurrent(queueNames[1]),jobNow).Status=="NotTargeted","other wave not targeted");
+Check(FirmwareWaveJobs.Select(waveJob,QueueCurrent(queueNames[0],false,true),jobNow).Status=="SelectedForStaging","normal later boot permits staging only");
+Check(FirmwareWaveJobs.Select(waveJob,QueueCurrent(queueNames[0],true,true),jobNow).Status=="Blocked","changed BIOS blocks local staging");
+var wrongJobDevice=QueueCurrent(queueNames[0]);
+Check(FirmwareWaveJobs.Select(waveJob,wrongJobDevice with{Boot=wrongJobDevice.Boot! with{DeviceHash=new string('F',64)}},jobNow).Status=="Blocked","wrong UUID blocks staging");
+Check(FirmwareWaveJobs.Select(waveJob,wrongJobDevice with{WindowsVersion="10"},jobNow).Status=="Blocked","wrong OS blocks staging");
+Check(FirmwareWaveJobs.Select(waveJob,new FleetFirmwareDevice("elsewhere.example.invalid","NotLenovo","fixture"),jobNow).Status=="NotTargeted","non-target domain computer skipped");
+Check(FirmwareRejected(()=>FirmwareWaveJobs.Create(queuePlan,cachePackagePin,queueHold,@"\\server.example.org\BIOS",queueNow,jobNow)),"held queue cannot export job");
+Check(FirmwareRejected(()=>FirmwareWaveJobs.Create(queuePlan,cachePackagePin,queueInitial with{WaveForReview=2},@"\\server.example.org\BIOS",queueNow,jobNow)),"cannot skip pilot");
+Check(FirmwareRejected(()=>FirmwareWaveJobs.Create(queuePlan,cachePackagePin,queueInitial,@"\\server.example.org\BIOS",queueNow,queueNow.AddMinutes(16))),"stale check blocks job");
+Check(FirmwareRejected(()=>FirmwareWaveJobs.Validate(waveJob,jobNow.AddHours(25))),"expired job blocked");
+var secondWaveJob=FirmwareWaveJobs.Create(queuePlan,cachePackagePin,queueNext,@"\\server.example.org\BIOS",queueNow,jobNow);
+Check(secondWaveJob.Wave==2&&FirmwareWaveJobs.Select(secondWaveJob,QueueCurrent(queueNames[1]),jobNow).Status=="SelectedForStaging","second wave job only after verified pilot");
+string jobPath=Path.Combine(Path.GetTempPath(),"LBM-job-"+Guid.NewGuid().ToString("N")+".json");
+try
+{
+    string jobDigest=FirmwareWaveJobs.Export(jobPath,waveJob,jobNow);
+    var loadedJob=FirmwareWaveJobs.Load(jobPath,jobDigest,jobNow);
+    Check(loadedJob.Wave==waveJob.Wave&&loadedJob.Queue.Targets.SequenceEqual(waveJob.Queue.Targets),"pinned job round trip");
+    Check(FirmwareRejected(()=>FirmwareWaveJobs.Load(jobPath,new string('D',64),jobNow)),"incorrect job digest rejected");
+    bool overwriteBlocked=false;
+    try{FirmwareWaveJobs.Export(jobPath,waveJob,jobNow);}catch(IOException){overwriteBlocked=true;}
+    Check(overwriteBlocked,"job export never overwrites");
+}
+finally{if(File.Exists(jobPath))File.Delete(jobPath);}
+
+using(var queueCancel=new CancellationTokenSource())
+{
+    queueCancel.Cancel();
+    var cancelledQueue=await FirmwareQueue.CheckAsync(queuePlan,_=>throw new Exception("must not query"),queueNow,queueCancel.Token);
+    Check(cancelledQueue.ExitCode==130&&cancelledQueue.Results.All(r=>r.Status=="NotStarted"),"queue cancellation preserves targets");
 }
 if(OperatingSystem.IsWindows()){
     string dir=Path.Combine(Path.GetTempPath(),"LenovoBIOSManager-tests-"+Guid.NewGuid());

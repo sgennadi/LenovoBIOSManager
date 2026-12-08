@@ -52,7 +52,7 @@ internal sealed class WinPeIsoBuilderWindow:Window
         AddPath(common,"Windows ADK root (auto = standard installation)",adk,()=>PickFolder(adk));
         common.Children.Add(bootEx);
         common.Children.Add(new TextBlock{Text="Unchecked: standard ADK BIOS/UEFI media. Checked: requires ADK with /bootex; actual Secure Boot acceptance must be tested.",
-            TextWrapping=TextWrapping.Wrap,Foreground=System.Windows.Media.Brushes.DimGray,Margin=new Thickness(0,0,0,8)});
+            TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,8)});
         form.Children.Add(common);
         AddPath(prepareFields,"Source boot.wim",source,()=>PickFile(source,"WIM image (*.wim)|*.wim"));
         var standard=new Button{Content="Use standard ADK boot.wim",HorizontalAlignment=HorizontalAlignment.Left,

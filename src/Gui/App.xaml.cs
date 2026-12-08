@@ -1,3 +1,17 @@
 using System.Windows;
 namespace LenovoBiosManager.Gui;
-public partial class App : Application { }
+public partial class App : Application
+{
+    protected override void OnStartup(StartupEventArgs e)
+    {
+        DialogLayout.Register();
+        ApplyTheme(PreferenceStore.Theme);
+        base.OnStartup(e);
+    }
+    internal static void ApplyTheme(string theme)
+    {
+#pragma warning disable WPF0001
+        Current.ThemeMode=theme switch{"Light"=>ThemeMode.Light,"Dark"=>ThemeMode.Dark,_=>ThemeMode.System};
+#pragma warning restore WPF0001
+    }
+}

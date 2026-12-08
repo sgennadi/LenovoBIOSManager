@@ -29,6 +29,7 @@ internal sealed class FirmwareDownloadWindow:Window
         Width=760;Height=640;MinWidth=520;MinHeight=450;
         WindowStartupLocation=WindowStartupLocation.CenterOwner;
         var root=new DockPanel{Margin=new Thickness(16)};
+        fields.Children.Add(new TextBlock{Text="Download BIOS package",FontSize=22,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,0,0,6)});
         fields.Children.Add(new TextBlock{Text=$"Machine type {catalog.MachineType} | BIOS {catalog.InstalledBios}",FontWeight=FontWeights.SemiBold});
         fields.Children.Add(new TextBlock{Text="Select a package and enter its SHA-256 from an independently trusted source. The catalog is refreshed before download. No installer will be executed. Check the vendor's compatibility and release notes.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,6,0,8)});
         fields.Children.Add(new TextBlock{Text="Catalog package"});
@@ -42,7 +43,8 @@ internal sealed class FirmwareDownloadWindow:Window
         DockPanel.SetDock(browse,Dock.Right);row.Children.Add(browse);row.Children.Add(destination);
         browse.Click+=(_,_)=>{var picker=new OpenFolderDialog{Title="Choose a local NTFS folder"};if(picker.ShowDialog(this)==true)destination.Text=picker.FolderName;};
         fields.Children.Add(row);
-        DockPanel.SetDock(fields,Dock.Top);root.Children.Add(fields);
+        var formScroll=DialogLayout.TopForm(this,fields);
+        DockPanel.SetDock(formScroll,Dock.Top);root.Children.Add(formScroll);
         var footer=new StackPanel{Margin=new Thickness(0,8,0,0)};
         footer.Children.Add(status);footer.Children.Add(bar);
         var buttons=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,8,0,0)};
