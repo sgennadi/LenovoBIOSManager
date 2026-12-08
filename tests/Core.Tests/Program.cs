@@ -1313,6 +1313,7 @@ if(OperatingSystem.IsWindows()){
         }
     }finally{if(Directory.Exists(dir))Directory.Delete(dir,true);}
 }
+if(OperatingSystem.IsWindows())BiosSimulatorTests.Run(Check);
 Console.WriteLine($"{tests} tests passed (simulated provider; no actual BIOS access).");
 sealed class Fake(Inventory inventory,string[] choices):IBiosProvider
 {
