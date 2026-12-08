@@ -1,3 +1,4 @@
+param([switch]$SystemTaskFixture)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 $root = Join-Path ([IO.Path]::GetTempPath()) ('LenovoBIOSManager-Integration-' + [guid]::NewGuid().ToString('N'))
@@ -9,7 +10,12 @@ try {
     $dism = Join-Path $env:SystemRoot 'System32\dism.exe'
     & $dism /Capture-Image "/ImageFile:$wim" "/CaptureDir:$source" /Name:IntegrationFixture /Compress:fast /CheckIntegrity /Quiet
     if ($LASTEXITCODE -ne 0) { throw "DISM fixture capture failed: $LASTEXITCODE" }
-    & dotnet run --project (Join-Path $PSScriptRoot 'Windows.Integration\Windows.Integration.csproj') -c Release -- $wim
+    $fixtureArgs = @($wim)
+    if ($SystemTaskFixture) {
+        if ($env:GITHUB_ACTIONS -ne 'true') { throw 'SYSTEM task fixture is restricted to CI.' }
+        $fixtureArgs += '--system-task-fixture'
+    }
+    & dotnet run --project (Join-Path $PSScriptRoot 'Windows.Integration\Windows.Integration.csproj') -c Release -- @fixtureArgs
     if ($LASTEXITCODE -ne 0) { throw "Windows integration failed: $LASTEXITCODE" }
 } finally {
     $log = Join-Path $root 'BcdIntegration.log'
