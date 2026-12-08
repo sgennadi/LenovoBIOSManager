@@ -25,6 +25,11 @@ jobs:
       - name: Native Windows integration (DISM fixture and offline BCD)
         shell: pwsh
         run: ./tests/Run-WindowsIntegration.ps1
+      - name: Native WPF window and theme smoke tests
+        shell: pwsh
+        run: |
+          dotnet run --project tests/Gui.Integration/Gui.Integration.csproj -c Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Create and verify release-shaped ZIP
         shell: pwsh
         run: ./pack-release.ps1

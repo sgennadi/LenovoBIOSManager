@@ -141,7 +141,8 @@ public static class FirmwareClientSetup
     {
         object? existing=null;
         try{existing=folder.GetTask(name);}
-        catch(COMException ex)when(ex.HResult==unchecked((int)0x80070002)){return;}
+        // COM interop maps HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) to FileNotFoundException on .NET.
+        catch(Exception ex)when((ex is COMException or FileNotFoundException)&&ex.HResult==unchecked((int)0x80070002)){return;}
         finally{Release(existing);}
         throw new InvalidDataException("Existing task name; never replace or update.");
     }
