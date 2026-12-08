@@ -1,0 +1,94 @@
+name: Publish reviewed preview
+on:
+  push:
+    branches: [main]
+    paths: ['.github/release-requests/0.1.0-preview.1.json']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: publish-preview-0.1.0-preview.1
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main' && github.repository == 'sgennadi/LenovoBIOSManager'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Validate explicitly reviewed build
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          request=.github/release-requests/0.1.0-preview.1.json
+          version=$(jq -er .version "$request")
+          commit=$(jq -er .commit "$request")
+          run=$(jq -er .runId "$request")
+          test "$version" = '0.1.0-preview.1'
+          test "$commit" = '4b0adca3a5dab31591eb28bd9afff34fd78a54b9'
+          test "$run" = '47991064781'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" > "$RUNNER_TEMP/reviewed-run.json"
+          jq -e --arg sha "$commit" --arg repo "$GITHUB_REPOSITORY" '
+            .head_sha == $sha and .head_branch == "main" and
+            .event == "push" and .status == "completed" and .conclusion == "success" and
+            .path == ".github/workflows/build.yml" and .head_repository.full_name == $repo
+          ' "$RUNNER_TEMP/reviewed-run.json" >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts" > "$RUNNER_TEMP/reviewed-artifacts.json"
+          jq -e '[.artifacts[] | select(.name == "verified-application-package" and .expired == false)] | length == 1 and .[0].id == 16137176450' "$RUNNER_TEMP/reviewed-artifacts.json" >/dev/null
+          mkdir "$RUNNER_TEMP/release-package"
+          gh run download "$run" --repo "$GITHUB_REPOSITORY" --name verified-application-package --dir "$RUNNER_TEMP/release-package"
+          cd "$RUNNER_TEMP/release-package"
+          package="LenovoBIOSManager-$version-win-x64.zip"
+          test -f "$package" && test ! -L "$package"
+          test -f "$package.sha256" && test ! -L "$package.sha256"
+          test "$(find . -mindepth 1 -maxdepth 1 | wc -l)" -eq 2
+          python - "$package" <<'PY'
+          import hashlib, pathlib, re, sys
+          name = sys.argv[1]
+          p = pathlib.Path(name)
+          assert 0 < p.stat().st_size <= 1024**3
+          text = pathlib.Path(name + ".sha256").read_text(encoding="utf-8")
+          m = re.fullmatch(r"([0-9A-Fa-f]{64})  " + re.escape(name) + r"\r?\n?", text)
+          assert m, "Unexpected checksum format"
+          with p.open("rb") as f:
+              assert hashlib.file_digest(f, "sha256").hexdigest() == m[1].lower()
+          PY
+          echo "Verified ZIP and SHA-256 from reviewed main build."
+      - name: Publish prerelease without replacing existing releases
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=v0.1.0-preview.1
+          package=LenovoBIOSManager-0.1.0-preview.1-win-x64.zip
+          commit=4b0adca3a5dab31591eb28bd9afff34fd78a54b9
+          existing=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" --jq 'length')
+          test "$existing" = 0
+          gh api "repos/$GITHUB_REPOSITORY/releases" --paginate --jq '.[].tag_name' > "$RUNNER_TEMP/existing-tags"
+          if grep -Fxq "$tag" "$RUNNER_TEMP/existing-tags"; then echo "Existing release or draft; refusing replacement."; exit 1; fi
+          gh release create "$tag" \
+            "$RUNNER_TEMP/release-package/$package" \
+            "$RUNNER_TEMP/release-package/$package.sha256" \
+            --repo "$GITHUB_REPOSITORY" --target "$commit" \
+            --title 'Lenovo BIOS Manager 0.1.0-preview.1' \
+            --notes-file .github/release-requests/0.1.0-preview.1.md \
+            --draft --prerelease --latest=false
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,assets > "$RUNNER_TEMP/release.json"
+          jq -e --arg zip "$package" '
+            .isDraft and .isPrerelease and (.assets | length == 2) and
+            ([.assets[].name] | sort) == ([$zip, ($zip + ".sha256")] | sort) and
+            all(.assets[]; .size > 0)
+          ' "$RUNNER_TEMP/release.json" >/dev/null
+          mkdir "$RUNNER_TEMP/release-readback"
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "$package" --pattern "$package.sha256" --dir "$RUNNER_TEMP/release-readback"
+          cmp "$RUNNER_TEMP/release-package/$package" "$RUNNER_TEMP/release-readback/$package"
+          cmp "$RUNNER_TEMP/release-package/$package.sha256" "$RUNNER_TEMP/release-readback/$package.sha256"
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
