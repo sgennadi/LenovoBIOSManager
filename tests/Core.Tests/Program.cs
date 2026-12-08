@@ -1087,6 +1087,7 @@ var launchedWave=new FirmwareVerificationIntent(2,"Silent",jobNow.AddSeconds(10)
 var resultBoot=localWaveBefore with{BiosVersion=approvedWavePlan.TargetVersion,LastBootUtc=jobNow.AddMinutes(2),ObservedUtc=jobNow.AddDays(2)};
 var resultDevice=localWaveDevice with{BiosVersion=resultBoot.BiosVersion,Boot=resultBoot};
 var resultTime=resultBoot.ObservedUtc;
+await FirmwareUpdateSimulatorTests.RunAsync(Check,waveJob,approvedWavePlan,firmwareReport,firmwareFixture,localWaveDevice,verifyDigest,jobNow);
 Check(FirmwareWaveResultPolicy.ReservationBlockReason(reservedWave,resultDevice,verifyDigest,cachePackagePin,verifyDigest,resultTime)==null,"wave result remains readable after job expiry");
 Check(FirmwareWaveResultPolicy.LaunchBlockReason(reservedWave,approvedWavePlan,launchedWave,resultBoot)==null,"launch and wave reservation match");
 Check(FirmwareWaveResultPolicy.ReservationBlockReason(reservedWave,resultDevice,new string('D',64),cachePackagePin,verifyDigest,resultTime)!=null,"wrong job digest blocked");
