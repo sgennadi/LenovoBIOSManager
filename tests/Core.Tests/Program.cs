@@ -25,6 +25,46 @@ Check(BadAppRelease(AppReleaseFixture(AppRelease("v1.0.0"),AppRelease("1.0.0")))
 Check(BadAppRelease(AppReleaseFixture(AppRelease("v1.0.0",assets:[new{name=appAsset.name,browser_download_url="https://example.invalid/update.zip",state="uploaded",size=12345}]))),"foreign asset rejected");
 Check(BadAppRelease(AppReleaseFixture(AppRelease("v1.0.0",assets:[appAsset,appAsset]))),"duplicate asset rejected");
 Check(ApplicationUpdates.Review("0.1.0","stable",AppReleaseFixture(AppRelease("v1.0.0"))).Release?.AssetName is null,"missing package explicitly represented");
+Check(ApplicationUpdates.IsNewer("1.0.0","1.0.0-rc.2")&&!ApplicationUpdates.IsNewer("0.9.0","1.0.0"),"stage newer versions only");
+string[] appPackageNames=["GUI/LenovoBIOSManager.exe","CLI/LenovoBIOSManager.Cli.exe","CLI/WinPE/LenovoBIOSManager.WinPE.exe","README.md","LICENSE"];
+byte[] MakeAppZip(string[] names,bool link=false)
+{
+    using var output=new MemoryStream();
+    using(var zip=new System.IO.Compression.ZipArchive(output,System.IO.Compression.ZipArchiveMode.Create,true))
+        foreach(var name in names)
+        {
+            var e=zip.CreateEntry(name);if(link)e.ExternalAttributes=unchecked((int)0xA0000000);
+            using var writer=new StreamWriter(e.Open());writer.Write("fixture");
+        }
+    return output.ToArray();
+}
+ApplicationPackageReport ReviewAppZip(byte[] bytes,string? pin=null,string? folder=null)
+{
+    using var stream=new MemoryStream(bytes);
+    return ApplicationPackage.Inspect(stream,"1.0.0",pin??Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)),folder);
+}
+bool BadAppZip(byte[] bytes,string? pin=null)
+{try{_=ReviewAppZip(bytes,pin);return false;}catch(InvalidDataException){return true;}}
+var appZipFixture=MakeAppZip(appPackageNames);
+Check(ReviewAppZip(appZipFixture).Files.Length==5,"fixed application archive");
+Check(BadAppZip(appZipFixture,new string('A',64)),"wrong archive hash blocked");
+Check(BadAppZip(MakeAppZip([..appPackageNames,"../evil.exe"])),"archive traversal blocked");
+Check(BadAppZip(MakeAppZip([..appPackageNames,"GUI/lenovobiosmanager.exe"])),"case collision blocked");
+Check(BadAppZip(MakeAppZip([..appPackageNames,appPackageNames[0]])),"duplicate entry blocked");
+Check(BadAppZip(MakeAppZip(appPackageNames,true)),"symlink entries blocked");
+Check(BadAppZip(MakeAppZip(appPackageNames[..4])),"missing package file blocked");
+string appStageFixture=Path.Combine(Path.GetTempPath(),"LBM-app-"+Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(appStageFixture);
+try
+{
+    Check(ReviewAppZip(appZipFixture,folder:appStageFixture).Status=="StagedForReview"&&
+        File.Exists(Path.Combine(appStageFixture,"GUI","LenovoBIOSManager.exe")),"archive stages to empty directory");
+    bool appOverwrite=false;
+    try{_=ReviewAppZip(appZipFixture,folder:appStageFixture);}catch(InvalidDataException){appOverwrite=true;}
+    Check(appOverwrite,"existing extraction directory not overwritten");
+}
+finally{Directory.Delete(appStageFixture,true);}
+
 
 Check(Policy.Validate(valid,change,choices)==null,"valid pilot");
 Check(Policy.Validate(valid with{Manufacturer="Other"},change,choices)!=null,"reject non-Lenovo");

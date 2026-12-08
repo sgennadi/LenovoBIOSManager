@@ -25,6 +25,14 @@ jobs:
       - name: Native Windows integration (DISM fixture and offline BCD)
         shell: pwsh
         run: ./tests/Run-WindowsIntegration.ps1
+      - name: Create and verify release-shaped ZIP
+        shell: pwsh
+        run: ./pack-release.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-application-package
+          path: out/release/
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: LenovoBIOSManager-0.1.0-preview.1-win-x64

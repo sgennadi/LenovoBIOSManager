@@ -569,6 +569,15 @@ The Windows GUI remembers theme and normal main window size in HKCU. Dashboard c
 
 Open **Advanced → Application Updates**, or run `LenovoBIOSManager.Cli.exe app-update-check stable --silent` (or `preview`). Stable excludes prereleases; preview includes both. Uses the current assembly informational version and bounded HTTPS GitHub Releases metadata from this repository only, without redirects, cookies or credentials. Searches the first 30 entries, ignores unsupported tag formats, rejects duplicate versions and validates the exact versioned Windows x64 ZIP asset if present. The expected asset is LenovoBIOSManager-VERSION-win-x64.zip. The published SHA-256, if provided by GitHub, is informational, not an independent signature or authorization. A release may exist without a compatible asset. Opens only the constructed project release page on explicit request. No automatic background check, executable download, replacement, restart, rollback or firmware operation yet. No release has been published as part of this change. Core tests cover selection, channel ordering and asset validation.
 
+### Verified application ZIP staging
+
+CI also creates a release-shaped ZIP and SHA-256 file using pack-release.ps1, with an exact allowlisted GUI, CLI, WinPE executable, optional WinPE config, README and LICENSE. No release is automatically published. Download a reviewed release ZIP using its project release page and obtain its independently trusted SHA-256. The digest next to an archive is not a signature. Package check verifies the exact archive hash, bounded file count and expanded sizes, canonical names, absence of symlinks and all file digests.
+
+    LenovoBIOSManager.Cli.exe app-package-check ZIP VERSION APPROVED_SHA256 --silent
+    LenovoBIOSManager.Cli.exe app-update-stage ZIP VERSION APPROVED_SHA256 EXISTING_PROTECTED_PARENT --silent
+
+Stage runs elevated, requires a newer version label and existing protected fixed NTFS parent, validates the archive before creating a protected incomplete directory, extracts using exclusive new files, verifies path ACLs, and renames to a new version directory only after completion. The independently approved digest must correspond to the intended version; the supplied version label is not proof of binary identity. Incomplete folders must not be executed. No automatic execution, replacement, deletion, shortcut switching or rollback of settings/tasks. The previous installation is preserved and can be used manually after closing the newer version. Existing reporting tasks keep their original executable path; no migration occurs. Tests cover archive shape, digests, duplicate/traversal/symlink rejection and no overwrite. Native protected staging still needs Windows testing.
+
 ## Roadmap
 
 - Validate actual ThinkCentre M700/M900 and current M-series generations; add model-specific capability adapter using observed firmware results. No guessed aliases.

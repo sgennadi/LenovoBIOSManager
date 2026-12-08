@@ -62,6 +62,8 @@ static int Help()
     reporting-client-setup <ReportingPlan.json> <reviewed-plan-sha256> <approved-cli-sha256> <check|apply> --silent
     deployment-health <ReportingPlan.json> <reviewed-plan-sha256> <approved-cli-sha256> --silent
     app-update-check <stable|preview> --silent
+    app-package-check <zip> <version> <approved-sha256> --silent
+    app-update-stage <zip> <version> <approved-sha256> <protected-parent> --silent
     firmware-dashboard <report-folder> --silent
     firmware-dashboard <report-folder> <job.json> <reviewed-job-sha256> --silent
     auth-setting-status
@@ -84,6 +86,18 @@ try
 {
     var provider = new WmiProvider();
     if (args.Length == 0 || args is ["--help"] or ["-h"]) return Help();
+    if(args is ["app-package-check",var appZip,var appVersion,var appDigest,"--silent"])
+    {
+        using var input=new FileStream(appZip,FileMode.Open,FileAccess.Read,FileShare.Read);
+        var report=ApplicationPackage.Inspect(input,appVersion,appDigest);
+        Console.WriteLine(JsonSerializer.Serialize(report,Codec.Json));return 0;
+    }
+    if(args is ["app-update-stage",var stageZip,var stageVersion,var stageDigest,var stageParent,"--silent"])
+    {
+        var report=ApplicationPackageStage.Stage(stageZip,stageVersion,
+            ApplicationUpdates.CurrentVersion(System.Reflection.Assembly.GetExecutingAssembly()),stageDigest,stageParent);
+        Console.WriteLine(JsonSerializer.Serialize(report,Codec.Json));return 0;
+    }
     if(args is ["app-update-check",var appChannel,"--silent"]&&appChannel is ("stable" or "preview"))
     {
         using var cts=new CancellationTokenSource();

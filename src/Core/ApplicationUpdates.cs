@@ -40,6 +40,9 @@ public static class ApplicationUpdates
         int N(int i)=>int.Parse(m.Groups[i].Value,CultureInfo.InvariantCulture);
         return new(N(1),N(2),N(3),m.Groups[4].Value switch{"preview"=>0,"rc"=>1,_=>2},m.Groups[5].Success?N(5):0);
     }
+    public static bool ValidVersion(string? version)=>version is not null&&!version.StartsWith('v')&&Parse(version) is not null;
+    public static bool IsNewer(string candidate,string current)=>ValidVersion(candidate)&&ValidVersion(current)&&
+        Parse(candidate)!.CompareTo(Parse(current))>0;
     public static string CurrentVersion(Assembly assembly)
     {
         string? value=assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
