@@ -2,12 +2,12 @@ name: Publish reviewed preview
 on:
   push:
     branches: [main]
-    paths: ['.github/release-requests/0.1.0-preview.1.json']
+    paths: ['.github/release-requests/0.1.0-preview.2.json']
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: publish-preview-0.1.0-preview.1
+  group: publish-preview-0.1.0-preview.2
   cancel-in-progress: false
 jobs:
   publish:
@@ -27,13 +27,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          request=.github/release-requests/0.1.0-preview.1.json
+          request=.github/release-requests/0.1.0-preview.2.json
           version=$(jq -er .version "$request")
           commit=$(jq -er .commit "$request")
           run=$(jq -er .runId "$request")
-          test "$version" = '0.1.0-preview.1'
-          test "$commit" = '4b0adca3a5dab31591eb28bd9afff34fd78a54b9'
-          test "$run" = '47991064781'
+          test "$version" = '0.1.0-preview.2'
+          test "$commit" = 'a6201a612959b2e2e84d29ad71f652576474d7bd'
+          test "$run" = '48087584369'
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" > "$RUNNER_TEMP/reviewed-run.json"
           jq -e --arg sha "$commit" --arg repo "$GITHUB_REPOSITORY" '
             .head_sha == $sha and .head_branch == "main" and
@@ -41,7 +41,7 @@ jobs:
             .path == ".github/workflows/build.yml" and .head_repository.full_name == $repo
           ' "$RUNNER_TEMP/reviewed-run.json" >/dev/null
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts" > "$RUNNER_TEMP/reviewed-artifacts.json"
-          jq -e '[.artifacts[] | select(.name == "verified-application-package" and .expired == false)] | length == 1 and .[0].id == 16137176450' "$RUNNER_TEMP/reviewed-artifacts.json" >/dev/null
+          jq -e '[.artifacts[] | select(.name == "verified-application-package" and .expired == false)] | length == 1 and .[0].id == 16181035512' "$RUNNER_TEMP/reviewed-artifacts.json" >/dev/null
           mkdir "$RUNNER_TEMP/release-package"
           gh run download "$run" --repo "$GITHUB_REPOSITORY" --name verified-application-package --dir "$RUNNER_TEMP/release-package"
           cd "$RUNNER_TEMP/release-package"
@@ -67,9 +67,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag=v0.1.0-preview.1
-          package=LenovoBIOSManager-0.1.0-preview.1-win-x64.zip
-          commit=4b0adca3a5dab31591eb28bd9afff34fd78a54b9
+          tag=v0.1.0-preview.2
+          package=LenovoBIOSManager-0.1.0-preview.2-win-x64.zip
+          commit=a6201a612959b2e2e84d29ad71f652576474d7bd
           existing=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" --jq 'length')
           test "$existing" = 0
           gh api "repos/$GITHUB_REPOSITORY/releases" --paginate --jq '.[].tag_name' > "$RUNNER_TEMP/existing-tags"
@@ -78,8 +78,8 @@ jobs:
             "$RUNNER_TEMP/release-package/$package" \
             "$RUNNER_TEMP/release-package/$package.sha256" \
             --repo "$GITHUB_REPOSITORY" --target "$commit" \
-            --title 'Lenovo BIOS Manager 0.1.0-preview.1' \
-            --notes-file .github/release-requests/0.1.0-preview.1.md \
+            --title 'Lenovo BIOS Manager 0.1.0-preview.2' \
+            --notes-file .github/release-requests/0.1.0-preview.2.md \
             --draft --prerelease --latest=false
           gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,assets > "$RUNNER_TEMP/release.json"
           jq -e --arg zip "$package" '
