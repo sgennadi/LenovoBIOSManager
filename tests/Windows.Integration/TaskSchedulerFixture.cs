@@ -25,6 +25,13 @@ internal static class TaskSchedulerFixture
             @"C:\LBM-Validation\LenovoBIOSManager.Cli.exe",@"C:\LBM-ValidationData\Job.json",
             @"C:\LBM-ValidationData\Spool",now);
         var spec=FirmwareClientSetupPolicy.Rebuild(plan,now);
+        string nativeXml=FirmwareClientSetup.TaskXmlForCom(spec.TaskXml);
+        if(!spec.TaskXml.StartsWith("<?xml",StringComparison.Ordinal)||
+            nativeXml.StartsWith("<?xml",StringComparison.Ordinal)||
+            !System.Xml.Linq.XNode.DeepEquals(System.Xml.Linq.XDocument.Parse(spec.TaskXml).Root,
+                System.Xml.Linq.XDocument.Parse(nativeXml).Root))
+            throw new InvalidOperationException("FAIL: COM encoding conversion must preserve the approved task body.");
+        Console.WriteLine("PASS: COM encoding conversion preserves the approved task XML body");
         object? service=null,folder=null,validation=null;
         try
         {

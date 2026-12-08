@@ -82,7 +82,7 @@ public static class FirmwareClientSetup
             RequireLocalFile(spec.Executable);RequireLocalFile(spec.JobPath);
             // No CREATE_OR_UPDATE and no explicit Run. The reporting schedule
             // may become due immediately according to Task Scheduler settings.
-            registered=taskFolder.RegisterTask(spec.TaskName,spec.TaskXml,CreateOnly|IgnoreRegistrationTriggers,
+            registered=taskFolder.RegisterTask(spec.TaskName,TaskXmlForCom(spec.TaskXml),CreateOnly|IgnoreRegistrationTriggers,
                 "SYSTEM",null,ServiceAccount,TaskAcl);
             if(registered is null)throw new InvalidDataException("Task registration result missing.");
             dynamic actual=registered;
@@ -134,7 +134,14 @@ public static class FirmwareClientSetup
     {
         dynamic native=folder;
         RequireNewTask(native,spec.TaskName);
-        return native.RegisterTask(spec.TaskName,spec.TaskXml,ValidateOnly,"SYSTEM",null,ServiceAccount,null);
+        return native.RegisterTask(spec.TaskName,TaskXmlForCom(spec.TaskXml),ValidateOnly,"SYSTEM",null,ServiceAccount,null);
+    }
+
+    // RegisterTask receives Unicode BSTR, not the exported UTF-8 bytes.
+    internal static string TaskXmlForCom(string xml)
+    {
+        const string declaration="<?xml version=\"1.0\" encoding=\"utf-8\"?>\n";
+        return xml.StartsWith(declaration,StringComparison.Ordinal)?xml[declaration.Length..]:xml;
     }
 
     internal static void RequireNewTask(dynamic folder,string name)
