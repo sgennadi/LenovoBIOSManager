@@ -41,3 +41,7 @@ Preview.2 incorporates the native Task Scheduler fixes found in builds #73 and #
 ## Native SYSTEM task execution fixture
 
 Windows GitHub Actions CI explicitly opts in to a uniquely named, create-only temporary task. The fixture uses the production registration boundary and SYSTEM principal, removes all automatic triggers, runs only a fixed local identity command with a one-minute limit, checks the LocalSystem SID, and removes its own task and protected directory. Normal local integration runs remain validation-only. No production reporting task, AD/SMB access, BIOS change, or firmware execution occurs in this fixture. CI must pass before merging.
+
+## Native SMB loopback fixture
+
+Disposable Windows CI explicitly opts in to a uniquely named temporary encrypted share using production WMI share creation and ACL helpers. A synthetic SID roster checks descriptor structure; the elevated runner accesses the loopback UNC. Real SMB delivery, conflict preservation, share removal/recreation and pending-report recovery are exercised. No server service, firewall, authentication policy or existing share is changed. This does not establish AD computer-account authentication, per-client effective access or network-path encryption on a separate domain client. Default local integration remains nonmutating for SMB.
