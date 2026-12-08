@@ -62,6 +62,34 @@ public static class FirmwareReportDelivery
         return r!;
     }
 
+    // The caller must hold the protected spool lock and establish source,
+    // destination and device trust through both callbacks. Returning false
+    // retains a report belonging to another reviewed job/manifest.
+    public static bool DeliverPending(string path,string destination,string target,FirmwareWaveJob job,
+        string jobHash,string manifestHash,DateTimeOffset now,Action verifySource,Action verifyDestination)
+    {
+        verifySource();
+        byte[] bytes=ReadBytes(path);
+        if(Path.GetFileName(path)!=FileName(Digest(bytes),true))
+            throw new InvalidDataException("Pending filename digest mismatch; preserved.");
+        var queued=Decode(bytes,now);
+        if(!string.Equals(queued.JobSha256,jobHash,StringComparison.OrdinalIgnoreCase)||
+            !string.Equals(queued.ManifestSha256,manifestHash,StringComparison.OrdinalIgnoreCase))
+            return false;
+        if(!string.Equals(queued.Target,target,StringComparison.OrdinalIgnoreCase)||
+            !MatchesJob(queued,job,jobHash))
+            throw new InvalidDataException("Pending report differs from reviewed job or local device; preserved.");
+        verifyDestination();
+        PublishBytes(destination,bytes);
+        // Do not remove a pending source until the destination has been read
+        // back by PublishBytes and the protected source is revalidated.
+        verifySource();
+        if(!ReadBytes(path).AsSpan().SequenceEqual(bytes))
+            throw new InvalidDataException("Pending bytes changed; preserved.");
+        File.Delete(path);
+        return true;
+    }
+
     // Caller supplies an existing, access-controlled directory. No overwrite.
     // Exact existing bytes are an idempotent delivery acknowledgement, not attestation.
     public static string PublishBytes(string directory,byte[] bytes,bool pending=false)

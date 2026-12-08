@@ -25,3 +25,7 @@ Core.Tests includes test-only synthetic ThinkCentre, ThinkPad and ThinkStation p
 ## Firmware update simulator
 
 The stateful synthetic firmware workflow exercises the real wave eligibility, exact device/package reservation naming, vendor return interpretation, boot verification, reservation binding, queue and dashboard policies. It creates disposable local journals only. Scenarios include no attempt, acknowledged process exit, ongoing or missing response, partial reservation, repeat attempt, source/other/target version after simulated reboot, changed hardware, wrong package and changed prelaunch boot, plus all fixed silent adapters. No installer is started or stopped; no hardware, native WMI, BitLocker, actual power, live SMB or boot operation is performed. Simulated evidence does not authorize firmware execution or replace a hardware pilot.
+
+## Enterprise delivery simulator
+
+Core.Tests drives the actual production per-file delivery routine with protected-source and destination validation callbacks replaced by local test fixtures. It verifies an outage before publication, interruption after publication, idempotent recovery, independent job/manifest scope, wrong device and corrupted pending files, remote conflict preservation and dashboard folder identity validation. AD account matching and reporting-task policy are checked using synthetic SID and XML data. This is not a live SMB server, AD/Kerberos implementation, ACL access test or GPO deployment. Real authenticated destination and source validation remain in the native publisher.

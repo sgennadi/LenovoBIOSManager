@@ -1106,6 +1106,7 @@ var dashVerification=FirmwareVerification.Evaluate(approvedWavePlan,verifyDigest
 var dashReport=new FirmwareWaveResultReport("TargetVersionObserved","fixture",0,resultTime,queueNames[0],1,
     verifyDigest,cachePackagePin,verifyDigest,dashVerification);
 Check(FirmwareDashboard.InvalidReason(dashReport,resultTime)==null,"valid dashboard observation");
+EnterpriseSimulatorTests.Run(Check,waveJob,infraPlan,dashReport,resultTime);
 Check(FirmwareDashboard.InvalidReason(dashReport with{ExitCode=4},resultTime)!=null,"contradictory exit code blocked");
 Check(FirmwareDashboard.InvalidReason(dashReport with{Verification=dashVerification with{CurrentBios=approvedWavePlan.InstalledBios}},resultTime)!=null,"contradictory target version blocked");
 Check(FirmwareDashboard.InvalidReason(dashReport with{Verification=null},resultTime)!=null,"missing success evidence blocked");
