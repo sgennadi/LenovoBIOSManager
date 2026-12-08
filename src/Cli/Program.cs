@@ -64,6 +64,7 @@ static int Help()
     app-update-check <stable|preview> --silent
     app-package-check <zip> <version> <approved-sha256> --silent
     app-update-stage <zip> <version> <approved-sha256> <protected-parent> --silent
+    app-version-verify <zip> <version> <approved-sha256> <protected-parent> --silent
     firmware-dashboard <report-folder> --silent
     firmware-dashboard <report-folder> <job.json> <reviewed-job-sha256> --silent
     auth-setting-status
@@ -90,6 +91,11 @@ try
     {
         using var input=new FileStream(appZip,FileMode.Open,FileAccess.Read,FileShare.Read);
         var report=ApplicationPackage.Inspect(input,appVersion,appDigest);
+        Console.WriteLine(JsonSerializer.Serialize(report,Codec.Json));return 0;
+    }
+    if(args is ["app-version-verify",var verifyAppZip,var verifyAppVersion,var verifyAppPin,var verifyAppParent,"--silent"])
+    {
+        var report=ApplicationPackageStage.VerifyInstalled(verifyAppZip,verifyAppVersion,verifyAppPin,verifyAppParent);
         Console.WriteLine(JsonSerializer.Serialize(report,Codec.Json));return 0;
     }
     if(args is ["app-update-stage",var stageZip,var stageVersion,var stageDigest,var stageParent,"--silent"])

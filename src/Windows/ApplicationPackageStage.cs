@@ -4,6 +4,28 @@ namespace LenovoBiosManager.Windows;
 
 public static class ApplicationPackageStage
 {
+    public static ApplicationPackageReport VerifyInstalled(string zipPath,string version,string digest,
+        string existingParent,CancellationToken token=default)
+    {
+        existingParent=FirmwareReportingPlanner.ClientPath(existingParent);
+        if(!ApplicationUpdates.ValidVersion(version))throw new InvalidDataException("Invalid version label.");
+        var drive=new DriveInfo(Path.GetPathRoot(existingParent)!);
+        if(drive.DriveType!=DriveType.Fixed||!drive.DriveFormat.Equals("NTFS",StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Protected fixed NTFS destination required.");
+        BootPathTrust.RequireTrusted(existingParent);
+        string directory=Path.Combine(existingParent,"LenovoBIOSManager-"+version+"-win-x64");
+        BootPathTrust.RequireTrusted(directory);
+        using var zip=new FileStream(zipPath,FileMode.Open,FileAccess.Read,FileShare.Read);
+        var expected=ApplicationPackage.Inspect(zip,version,digest,token:token);
+        foreach(var file in expected.Files)
+        {
+            string path=Path.Combine(directory,file.Name.Replace('/',Path.DirectorySeparatorChar));
+            BootPathTrust.RequireTrusted(Path.GetDirectoryName(path)!,Path.GetFileName(path));
+        }
+        ApplicationPackage.VerifyExtracted(directory,expected,token);
+        return expected with{Status="VerifiedInstalledVersion",Directory=directory};
+    }
+
     public static ApplicationPackageReport Stage(string zipPath,string version,string currentVersion,
         string digest,string existingParent,CancellationToken token=default)
     {
@@ -32,6 +54,7 @@ public static class ApplicationPackageStage
                 var path=Path.Combine(stage,f.Name.Replace('/',Path.DirectorySeparatorChar));
                 BootPathTrust.RequireTrusted(Path.GetDirectoryName(path)!,Path.GetFileName(path));
             }
+            ApplicationPackage.VerifyExtracted(stage,result,token);
             token.ThrowIfCancellationRequested();
             BootPathTrust.RequireTrusted(existingParent);
             Directory.Move(stage,final);

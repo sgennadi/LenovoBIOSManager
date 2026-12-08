@@ -62,6 +62,20 @@ try
     bool appOverwrite=false;
     try{_=ReviewAppZip(appZipFixture,folder:appStageFixture);}catch(InvalidDataException){appOverwrite=true;}
     Check(appOverwrite,"existing extraction directory not overwritten");
+    var expectedApp=ReviewAppZip(appZipFixture);
+    ApplicationPackage.VerifyExtracted(appStageFixture,expectedApp);
+    Check(true,"verified extracted version matches approved ZIP");
+    string extraApp=Path.Combine(appStageFixture,"GUI","extra.dll");
+    File.WriteAllText(extraApp,"fixture");
+    bool extraRejected=false;try{ApplicationPackage.VerifyExtracted(appStageFixture,expectedApp);}catch(InvalidDataException){extraRejected=true;}
+    Check(extraRejected,"extra installed DLL rejected");File.Delete(extraApp);
+    string changedApp=Path.Combine(appStageFixture,"GUI","LenovoBIOSManager.exe");
+    File.WriteAllText(changedApp,"changed");
+    bool changedRejected=false;try{ApplicationPackage.VerifyExtracted(appStageFixture,expectedApp);}catch(InvalidDataException){changedRejected=true;}
+    Check(changedRejected,"changed installed bytes rejected");
+    File.Delete(changedApp);
+    bool missingApp=false;try{ApplicationPackage.VerifyExtracted(appStageFixture,expectedApp);}catch(InvalidDataException){missingApp=true;}
+    Check(missingApp,"missing installed executable rejected");
 }
 finally{Directory.Delete(appStageFixture,true);}
 

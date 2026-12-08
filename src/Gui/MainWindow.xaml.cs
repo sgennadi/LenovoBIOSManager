@@ -16,6 +16,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        Title="Lenovo BIOS Manager | "+ApplicationUpdates.CurrentVersion(System.Reflection.Assembly.GetExecutingAssembly());
         ThemePicker.SelectedIndex=PreferenceStore.Theme switch{"Light"=>1,"Dark"=>2,_=>0};
         if(PreferenceStore.MainSize is { } size){Width=size.Width;Height=size.Height;}
         Closing+=(_,_)=>{if(!busy)PreferenceStore.SaveSize(RestoreBounds.Width,RestoreBounds.Height);};
@@ -99,7 +100,10 @@ public partial class MainWindow : Window
     }
     private void AppUpdateClick(object sender,RoutedEventArgs e)
     {
-        if(!busy)new ApplicationUpdateWindow(){Owner=this}.ShowDialog();
+        if(busy)return;
+        var dialog=new ApplicationUpdateWindow(!writeAttempted){Owner=this};
+        dialog.ShowDialog();
+        if(dialog.VersionStarted)Close();
     }
     private void HealthClick(object sender,RoutedEventArgs e)
     {
