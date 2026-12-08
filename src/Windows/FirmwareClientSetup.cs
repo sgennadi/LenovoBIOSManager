@@ -82,8 +82,7 @@ public static class FirmwareClientSetup
             RequireLocalFile(spec.Executable);RequireLocalFile(spec.JobPath);
             // No CREATE_OR_UPDATE and no explicit Run. The reporting schedule
             // may become due immediately according to Task Scheduler settings.
-            registered=taskFolder.RegisterTask(spec.TaskName,TaskXmlForCom(spec.TaskXml),CreateOnly|IgnoreRegistrationTriggers,
-                "SYSTEM",null,ServiceAccount,TaskAcl);
+            registered=CreateNewReportingTask(folder!,spec);
             if(registered is null)throw new InvalidDataException("Task registration result missing.");
             dynamic actual=registered;
             if((string)actual.Path!="\\"+spec.TaskName||!(bool)actual.Enabled)
@@ -135,6 +134,15 @@ public static class FirmwareClientSetup
         dynamic native=folder;
         RequireNewTask(native,spec.TaskName);
         return native.RegisterTask(spec.TaskName,TaskXmlForCom(spec.TaskXml),ValidateOnly,"SYSTEM",null,ServiceAccount,null);
+    }
+
+    // Internal boundary. Production passes only a rebuilt reviewed spec.
+    internal static object? CreateNewReportingTask(object folder,FirmwareClientSetupSpec spec)
+    {
+        dynamic native=folder;
+        RequireNewTask(native,spec.TaskName);
+        return native.RegisterTask(spec.TaskName,TaskXmlForCom(spec.TaskXml),CreateOnly|IgnoreRegistrationTriggers,
+            "SYSTEM",null,ServiceAccount,TaskAcl);
     }
 
     // RegisterTask receives Unicode BSTR, not the exported UTF-8 bytes.

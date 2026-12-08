@@ -5,7 +5,7 @@ using LenovoBiosManager.Windows;
 
 internal static class TaskSchedulerFixture
 {
-    internal static void Test()
+    internal static void Test(bool systemExecution)
     {
         var now=DateTimeOffset.UtcNow;
         string target="native-ci.example.invalid";
@@ -54,6 +54,7 @@ internal static class TaskSchedulerFixture
             if(!rejected)throw new InvalidOperationException("FAIL: native Task Scheduler accepted malformed task XML.");
             FirmwareClientSetup.RequireNewTask(folder!,spec.TaskName);
             Console.WriteLine("PASS: native Task Scheduler rejects malformed XML without registering a task");
+            if(systemExecution)SystemTaskExecutionFixture.Test(folder!,spec);
         }
         finally{Release(validation);Release(folder);Release(service);}
     }
