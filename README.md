@@ -1,6 +1,16 @@
-# Lenovo BIOS Manager 0.1.0-preview.1
+# Lenovo BIOS Manager 0.1.0-preview.2
 
-Independent, unofficial C# implementation for local Lenovo firmware inventory. No Lenovo source code included. Source preview only; not a tested release. Windows 10/11 x64, .NET 10 SDK for build. The GUI uses WPF with PerMonitorV2 DPI awareness, the CLI uses native .NET and System.Management (no PowerShell runtime needed). Network access is used only for explicitly requested WinPE downloads and Lenovo firmware catalog checks.
+Independent, unofficial C# implementation for local Lenovo firmware inventory. No Lenovo source code included. Experimental preview; Windows CI and simulated tests are not production hardware acceptance. Windows 10/11 x64, .NET 10 SDK for build. The GUI uses WPF with PerMonitorV2 DPI awareness, the CLI uses native .NET and System.Management (no PowerShell runtime needed). Network access is used for explicitly requested catalog, media, application release, remote inventory and reporting workflows; read the relevant sections before use.
+
+## Changes in preview.2
+
+- Correct native Task Scheduler missing-task HRESULT handling and Unicode XML submission for reporting task validation and creation.
+- Shared per-file reporting delivery with preserved pending reports, identity and job scope checks, and idempotent recovery.
+- Stateful synthetic Lenovo BIOS, firmware and enterprise delivery tests.
+- Native Windows regression coverage for protected NTFS staging, report delivery, Task Scheduler validation-only and WPF window/theme smoke tests.
+- No changes to firmware write allow-lists or automatic reboot policy. English interface only.
+
+Preview.2 remains experimental. Real Lenovo firmware, live domain/SMB authorization, actual SYSTEM task execution and system DPI changes require separate pilot validation. See [pilot acceptance](docs/Preview-Pilot.md).
 
 ## Build on Windows
 

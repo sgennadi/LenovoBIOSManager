@@ -1,4 +1,4 @@
-<Window x:Class="LenovoBiosManager.Gui.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Lenovo BIOS Manager | 0.1.0-preview.1" Width="980" Height="690" MinWidth="640" MinHeight="480" WindowStartupLocation="CenterScreen" FontFamily="Segoe UI" FontSize="13" UseLayoutRounding="True">
+<Window x:Class="LenovoBiosManager.Gui.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Lenovo BIOS Manager" Width="980" Height="690" MinWidth="640" MinHeight="480" WindowStartupLocation="CenterScreen" FontFamily="Segoe UI" FontSize="13" UseLayoutRounding="True">
   <Grid Margin="16">
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <StackPanel Grid.Row="0" Margin="0,0,0,10">
