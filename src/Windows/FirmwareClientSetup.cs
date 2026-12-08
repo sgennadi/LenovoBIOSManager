@@ -64,8 +64,7 @@ public static class FirmwareClientSetup
             dynamic scheduler=service;scheduler.Connect();
             folder=scheduler.GetFolder(@"\");
             dynamic taskFolder=folder;
-            RequireNewTask(taskFolder,spec.TaskName);
-            validation=taskFolder.RegisterTask(spec.TaskName,spec.TaskXml,ValidateOnly,"SYSTEM",null,ServiceAccount,null);
+            validation=ValidateNewTask(folder!,spec);
             if(!apply)return Result("ReadyForReview","Pinned plan, executable, job, local hardware, AD SID, directory prerequisites and task syntax checked. No writes.",0);
             FirmwareReportingInfrastructurePolicy.Validate(plan,DateTimeOffset.UtcNow);
             var fresh=RemoteBiosInventory.ReadLocalFirmwareDevice();
@@ -129,7 +128,16 @@ public static class FirmwareClientSetup
         FirmwareReportingInfrastructure.VerifyAcl(dir,acl);
         BootPathTrust.RequireTrusted(path);
     }
-    private static void RequireNewTask(dynamic folder,string name)
+    // Shared by setup and native integration. Validation-only must never
+    // register, update, start, enable or remove a task.
+    internal static object? ValidateNewTask(object folder,FirmwareClientSetupSpec spec)
+    {
+        dynamic native=folder;
+        RequireNewTask(native,spec.TaskName);
+        return native.RegisterTask(spec.TaskName,spec.TaskXml,ValidateOnly,"SYSTEM",null,ServiceAccount,null);
+    }
+
+    internal static void RequireNewTask(dynamic folder,string name)
     {
         object? existing=null;
         try{existing=folder.GetTask(name);}

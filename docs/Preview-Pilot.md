@@ -29,3 +29,5 @@ The stateful synthetic firmware workflow exercises the real wave eligibility, ex
 ## Enterprise delivery simulator
 
 Core.Tests drives the actual production per-file delivery routine with protected-source and destination validation callbacks replaced by local test fixtures. It verifies an outage before publication, interruption after publication, idempotent recovery, independent job/manifest scope, wrong device and corrupted pending files, remote conflict preservation and dashboard folder identity validation. AD account matching and reporting-task policy are checked using synthetic SID and XML data. This is not a live SMB server, AD/Kerberos implementation, ACL access test or GPO deployment. Real authenticated destination and source validation remain in the native publisher.
+
+Native Windows CI also submits an actual generated reporting task to Task Scheduler COM with TASK_VALIDATE_ONLY. The random task name is checked for absence before and after validation, including a malformed XML rejection fixture. No task is registered, run, modified or deleted. This validates the Windows XML/API boundary, not live SYSTEM execution or domain deployment.
