@@ -1,6 +1,15 @@
-# Lenovo BIOS Manager 0.1.0-preview.2
+# Lenovo BIOS Manager 0.1.0-preview.3
 
 Independent, unofficial C# implementation for local Lenovo firmware inventory. No Lenovo source code included. Experimental preview; Windows CI and simulated tests are not production hardware acceptance. Windows 10/11 x64, .NET 10 SDK for build. The GUI uses WPF with PerMonitorV2 DPI awareness, the CLI uses native .NET and System.Management (no PowerShell runtime needed). Network access is used for explicitly requested catalog, media, application release, remote inventory and reporting workflows; read the relevant sections before use.
+
+## Changes in preview.3
+
+- Native Windows CI verifies a disposable LocalSystem task registration, execution and cleanup.
+- Native SMB fixtures verify encrypted temporary share creation, real UNC report delivery, conflict preservation and pending-report recovery after share recreation.
+- Effective NTFS and SMB isolation tests use two temporary unprivileged local accounts; server-side evidence checks the exact SMB client identity, open report path and encrypted SMB 3.x session.
+- English interface only. No new firmware write permissions or automatic reboot policy changes.
+
+Preview.3 remains experimental. The fixtures are isolated and do not establish real domain computer-account/Kerberos authorization, physical Lenovo firmware or actual system DPI transitions. See [pilot acceptance](docs/Preview-Pilot.md).
 
 ## Changes in preview.2
 
@@ -10,7 +19,7 @@ Independent, unofficial C# implementation for local Lenovo firmware inventory. N
 - Native Windows regression coverage for protected NTFS staging, report delivery, Task Scheduler validation-only and WPF window/theme smoke tests.
 - No changes to firmware write allow-lists or automatic reboot policy. English interface only.
 
-Preview.2 remains experimental. Real Lenovo firmware, live domain/SMB authorization, actual SYSTEM task execution and system DPI changes require separate pilot validation. See [pilot acceptance](docs/Preview-Pilot.md).
+At the time of preview.2, actual SYSTEM task execution and native SMB isolation were not yet covered by CI.
 
 ## Build on Windows
 
