@@ -578,6 +578,14 @@ Use the unexpired reviewed reporting plan, independently approved hash of the in
 
 The command reconstructs the fixed reporting-only task XML, rejects arbitrary commands or XML, verifies the local job roster and hardware identity and re-resolves the exact AD computer SID. Non-target clients skip changes. Check uses the local Task Scheduler COM validation-only flag. Apply repeats prerequisites and creates a new task as SYSTEM with a protected task ACL and create-only registration; no overwrite or explicit Run. The reporting schedule may run when due, possibly immediately. The GUI enables Apply after a successful check on the same inputs for five minutes and requests explicit confirmation; CLI apply remains silent. Task lifetime is the original plan's 72-hour window, not extended by setup. Failure after creation begins may leave partial resources; inspect them instead of automatically replacing or rolling back. The CLI is not copied or installed, and no firmware execution, stage job, reboot, GPO change or service installation is part of setup. Native Task Scheduler validation, actual SYSTEM report publication, directory ACLs and visual DPI testing must be tested on Windows before production.
 
+### Read-only domain pilot evidence (development)
+
+    LenovoBIOSManager.Cli.exe pilot-domain-evidence ReportingPlan.json REVIEWED_PLAN_SHA256 --silent
+
+Use an unexpired independently reviewed infrastructure plan. This smaller diagnostic requires neither a local firmware job nor a registered reporting task. It validates the plan and local domain/roster identity before network access, then re-resolves the exact enabled workstation account using the existing signed/sealed Kerberos LDAP connection and checks its SID against the reviewed plan. Under LocalSystem only, it checks read access to the exact own report directory. No other directory is probed, no file content is read and no files, credentials, tasks, firmware or directory objects are changed. A successful read is not proof of machine-account SMB authentication, encryption, write access or isolation. Confirm those separately on the file server. User-mode runs explicitly skip SMB. The JSON uses fixed statuses instead of account names, SIDs, paths and raw error messages. It is not signed acceptance evidence.
+
+Exit 0 = limited observations completed; 2 = blocked or not targeted; 3 = review required. Native network operations may wait on Windows timeouts. Use only dedicated pilot clients and server.
+
 ### Deployment Health Check
 
 Open **Advanced → Deployment Health** or run elevated on the intended Windows client:

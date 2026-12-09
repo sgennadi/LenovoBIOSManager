@@ -36,6 +36,7 @@ static int Help()
     boot-cancel <BootNNNN> --confirm
     capabilities
     pilot-evidence --silent
+    pilot-domain-evidence <ReportingPlan.json> <reviewed-plan-sha256> --silent
     password-status
     firmware-check
     firmware-preflight
@@ -607,6 +608,13 @@ try
         var result=PasswordManager.Inspect();
         Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));
         return result.Eligible?0:2;
+    }
+    if (args is ["pilot-domain-evidence",var pilotDomainPlan,var pilotDomainHash,"--silent"])
+    {
+        var report=DomainPilotInspection.Inspect(pilotDomainPlan,pilotDomainHash,
+            ApplicationUpdates.CurrentVersion(System.Reflection.Assembly.GetExecutingAssembly()));
+        Console.WriteLine(JsonSerializer.Serialize(report,Codec.Json));
+        return report.ExitCode;
     }
     if (args is ["pilot-evidence","--silent"])
     {
