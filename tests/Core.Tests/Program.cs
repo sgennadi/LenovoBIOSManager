@@ -7,6 +7,40 @@ int tests = 0;
 void Check(bool condition,string label){if(!condition)throw new Exception("FAIL: "+label);Console.WriteLine("PASS: "+label);tests++;}
 Check(Codec.ParseSetting("BootOrder,USB:HDD,other")?.Value=="USB:HDD,other","preserve comma-containing values");
 Check(Codec.ParseSetting("invalid")==null,"reject malformed row");
+
+var pilotInventory=valid with {Classes=[..valid.Classes,"Lenovo_BiosSetting","Lenovo_BiosPasswordSettings",
+    "Lenovo_PrivateFixture"],ProductName="ThinkCentre Test",Settings=[valid.Settings[0],
+    new("AssetTag","PrivateFixtureValue","AssetTag,PrivateFixtureValue")]};
+PilotEvidenceReport ObservePilot(PilotFixture fixture)=>PilotEvidence.Collect(fixture,"0.1.0-preview.3",new Version(10,0,26100),"X64",false);
+var pilotFixture=new PilotFixture(pilotInventory,choices);
+var pilot=ObservePilot(pilotFixture);
+Check(pilot.Status=="Observed"&&pilot.ExitCode==0&&pilot.Choices.Single().CurrentValueReported==true&&
+    pilotFixture.Calls.SequenceEqual(new[]{"scan","WakeOnLAN"}),"pilot observation reads fixed choices without writes");
+string pilotJson=System.Text.Json.JsonSerializer.Serialize(pilot,Codec.Json);
+Check(!pilotJson.Contains("PrivateFixture")&&!pilotJson.Contains("AssetTag")&&!pilotJson.Contains("Disable")&&
+    !pilotJson.Contains("Enable"),"pilot evidence excludes arbitrary setting values and classes");
+pilotFixture=new PilotFixture(pilotInventory with{Warnings=["PrivateFixture warning"]},choices);
+pilot=ObservePilot(pilotFixture);
+Check(pilot.Status=="ReviewRequired"&&pilot.ExitCode==3&&pilot.WarningCount==1&&
+    !System.Text.Json.JsonSerializer.Serialize(pilot).Contains("PrivateFixture"),"pilot warnings counted without raw text");
+pilotFixture=new PilotFixture(pilotInventory with{Manufacturer="Other"},choices);
+Check(ObservePilot(pilotFixture).Status=="NotLenovo"&&pilotFixture.Calls.SequenceEqual(new[]{"scan"}),"non-Lenovo does not query choices");
+pilotFixture=new PilotFixture(pilotInventory with{Manufacturer="Unknown"},choices);
+Check(ObservePilot(pilotFixture).IsLenovo is null&&pilotFixture.Calls.SequenceEqual(new[]{"scan"}),"unknown manufacturer is not confirmed non-Lenovo");
+pilotFixture=new PilotFixture(pilotInventory with{Classes=["Lenovo_BiosSetting"]},choices);
+Check(ObservePilot(pilotFixture).Choices.Single().Status=="NotTested"&&pilotFixture.Calls.SequenceEqual(new[]{"scan"}),"missing API stays not tested");
+pilotFixture=new PilotFixture(pilotInventory with{Settings=[valid.Settings[0],valid.Settings[0] with{Name="wakeonlan"}]},choices);
+Check(ObservePilot(pilotFixture).Choices.Single().Status=="Ambiguous"&&pilotFixture.Calls.SequenceEqual(new[]{"scan"}),"ambiguous names do not query choices");
+pilotFixture=new PilotFixture(pilotInventory,choices){ThrowChoice=true};
+pilot=ObservePilot(pilotFixture);
+Check(pilot.Choices.Single().Status=="Unavailable"&&pilot.Status=="ReviewRequired"&&
+    !System.Text.Json.JsonSerializer.Serialize(pilot).Contains("PrivateFixture"),"choice exceptions redacted");
+pilotFixture=new PilotFixture(pilotInventory,choices){ThrowScan=true};
+Check(ObservePilot(pilotFixture).Status=="Unavailable"&&pilotFixture.Calls.SequenceEqual(new[]{"scan"}),"scan failure explicitly unavailable");
+Check(ObservePilot(new PilotFixture(pilotInventory,["Enable"])).Status=="ReviewRequired","current value missing from choices needs review");
+Check(ObservePilot(new PilotFixture(pilotInventory,["Enable","Enable"])).Choices.Single().Status=="Unavailable","duplicate choices rejected");
+Check(ObservePilot(new PilotFixture(pilotInventory with{PasswordState=null},choices)).Status=="ReviewRequired","unknown password state requires review");
+
 byte[] AppReleaseFixture(params object[] releases)=>System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(releases);
 object AppRelease(string tag,bool prerelease=false,bool draft=false,object[]? assets=null)=>
     new{tag_name=tag,prerelease,draft,assets=assets??Array.Empty<object>()};
@@ -1357,4 +1391,15 @@ sealed class AuthSettingFixture:IAuthenticatedSettingSession
     public string Authenticate(string parameter)=>Call("auth:"+parameter);
     public string Save(string? parameter)=>Call("save:"+parameter);
     public void Dispose(){}
+}
+
+sealed class PilotFixture(Inventory inventory,string[] choices):IBiosProvider
+{
+    public List<string> Calls {get;}=[];
+    public bool ThrowScan {get;init;}
+    public bool ThrowChoice {get;init;}
+    public Inventory Scan(){Calls.Add("scan");if(ThrowScan)throw new IOException("PrivateFixture");return inventory;}
+    public string[] Selections(string name){Calls.Add(name);if(ThrowChoice)throw new IOException("PrivateFixture");return choices;}
+    public string Stage(string name,string value)=>throw new InvalidOperationException("Pilot must not stage.");
+    public string Save()=>throw new InvalidOperationException("Pilot must not save.");
 }

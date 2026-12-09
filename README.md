@@ -27,6 +27,12 @@ Install the .NET 10 SDK or Visual Studio with .NET desktop development. Run buil
 
 ## First pilot: read only
 
+The noninteractive local pilot collector is also available on the development branch:
+
+    LenovoBIOSManager.Cli.exe pilot-evidence --silent > Pilot-Standard.json
+
+It reports bounded read-only inventory and allow-listed selection observations without raw setting values or exception text. Review the firmware-reported identity fields before sharing. See [pilot acceptance](docs/Preview-Pilot.md); Observed is not permission to write or proof of hardware acceptance.
+
 1. Start out\GUI\LenovoBIOSManager.exe normally. It queries local WMI for hardware identity, BIOS version, Lenovo classes, settings, and password state. Non-Lenovo computers are not queried for vendor WMI.
 2. Search settings or export a new JSON inventory. Existing export files will not be overwritten.
 3. Open Diagnostics to see capabilities and WMI errors. Click a setting and Read choices to query firmware selections, if supported. Missing selections do not indicate lack of all BIOS support.

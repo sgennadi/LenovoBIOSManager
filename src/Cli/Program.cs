@@ -35,6 +35,7 @@ static int Help()
     boot-next <BootNNNN> --confirm [--recovery-ready]
     boot-cancel <BootNNNN> --confirm
     capabilities
+    pilot-evidence --silent
     password-status
     firmware-check
     firmware-preflight
@@ -606,6 +607,15 @@ try
         var result=PasswordManager.Inspect();
         Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));
         return result.Eligible?0:2;
+    }
+    if (args is ["pilot-evidence","--silent"])
+    {
+        var result=PilotEvidence.Collect(provider,
+            ApplicationUpdates.CurrentVersion(System.Reflection.Assembly.GetExecutingAssembly()),
+            Environment.OSVersion.Version,System.Runtime.InteropServices.RuntimeInformation.OSArchitecture.ToString(),
+            WmiProvider.IsAdministrator());
+        Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));
+        return result.ExitCode;
     }
     if (args is ["capabilities"])
     {

@@ -53,3 +53,16 @@ On a standalone disposable Windows CI runner only, the opt-in fixture creates tw
 ## Effective SMB client access integration
 
 The same CI-only client ACL fixture also runs with two new real local accounts and outbound credentials, against a uniquely named temporary encrypted loopback UNC share configured by the production WMI and ACL helpers. It repeats effective access and isolation checks through SMB. The server-side open-file record must match the exact test account and physical report path; the exact open-file record must report encryption and its matching SMB session must confirm the same account and SMB 3.x dialect. No domain accounts, persistent shares, authentication policy or firewall settings are changed. The fixture cleans up only its own accounts, share and folders. This does not prove remote-client Kerberos or Active Directory deployment behavior.
+
+## Read-only pilot evidence
+
+On each non-critical pilot Lenovo, run the CLI from CMD, initially without elevation:
+
+    LenovoBIOSManager.Cli.exe pilot-evidence --silent > Pilot-Standard.json
+    echo %ERRORLEVEL%
+
+Optionally repeat from an already elevated CMD into a different filename (redirection can overwrite an existing file). The command performs local WMI inventory and reads selections for exact, unambiguous pilot allow-listed names only. It never stages/saves BIOS settings, handles credentials, launches an installer, registers a task, changes boot configuration or contacts a domain or catalog. It does not elevate or prompt.
+
+Exit 0 (Observed) means the limited inventory and selection observations completed without the report's review flags, not that any write is authorized or any hardware acceptance test passed. Exit 2 (NotLenovo) means a non-Lenovo manufacturer was reported. Exit 3 (ReviewRequired/Unavailable) means incomplete or uncertain evidence. Unknown manufacturer is unavailable, not confirmed non-Lenovo. The report counts settings/warnings and records known class presence and selection counts/current-value match, not raw BIOS rows, selection values or exception messages. Firmware-reported model/product/family/version, OS version, capture time and password-state mask remain potentially identifying metadata; review before sharing. The report is not signed or anonymous.
+
+Record the remaining manual pilot results separately: real GUI scaling, controlled BIOS write and reboot verification, exact package review, live AD/Kerberos and machine-account SMB isolation, WinPE recovery, and application update/rollback. Do not infer success from a JSON report or a green CI run.

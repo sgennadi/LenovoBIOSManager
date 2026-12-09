@@ -23,6 +23,18 @@ jobs:
         run: |
           & .\out\CLI\LenovoBIOSManager.Cli.exe --help
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Read-only pilot evidence smoke test
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $raw = & .\out\CLI\LenovoBIOSManager.Cli.exe pilot-evidence --silent
+          $code = $LASTEXITCODE
+          $report = ($raw -join "`n") | ConvertFrom-Json
+          if ($report.SchemaVersion -ne 1 -or $report.ExitCode -ne $code) { throw 'Unexpected pilot report' }
+          if ($report.Status -notin @('Observed','NotLenovo','ReviewRequired','Unavailable')) { throw 'Unexpected pilot status' }
+          if ($code -notin @(0,2,3)) { throw "Pilot evidence failed: $code" }
+          if ($report.Status -eq 'NotLenovo' -and ($report.IsLenovo -ne $false -or $report.Choices.Count -ne 0)) { throw 'Unexpected non-Lenovo evidence' }
+          Write-Host "Read-only pilot evidence: $($report.Status)"
       - name: Native Windows integration (DISM fixture and offline BCD)
         shell: pwsh
         run: ./tests/Run-WindowsIntegration.ps1 -SystemTaskFixture -SmbFixture -ClientAclFixture
