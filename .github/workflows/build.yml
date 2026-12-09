@@ -31,10 +31,11 @@ jobs:
           $code = $LASTEXITCODE
           $report = ($raw -join "`n") | ConvertFrom-Json
           if ($report.SchemaVersion -ne 1 -or $report.ExitCode -ne $code) { throw 'Unexpected pilot report' }
-          if ($report.Status -notin @('Observed','NotLenovo','ReviewRequired','Unavailable')) { throw 'Unexpected pilot status' }
-          if ($code -notin @(0,2,3)) { throw "Pilot evidence failed: $code" }
-          if ($report.Status -eq 'NotLenovo' -and ($report.IsLenovo -ne $false -or $report.Choices.Count -ne 0)) { throw 'Unexpected non-Lenovo evidence' }
-          Write-Host "Read-only pilot evidence: $($report.Status)"
+          # This hosted VM is not Lenovo; an unknown/failed inventory must not pass.
+          if ($code -ne 2 -or $report.Status -ne 'NotLenovo' -or $report.IsLenovo -ne $false -or $report.Choices.Count -ne 0) { throw 'Unexpected non-Lenovo evidence' }
+          Write-Host "Read-only pilot evidence: $($report.Status) (expected exit 2)"
+          # GitHub's pwsh wrapper otherwise propagates the last native exit code.
+          exit 0
       - name: Native Windows integration (DISM fixture and offline BCD)
         shell: pwsh
         run: ./tests/Run-WindowsIntegration.ps1 -SystemTaskFixture -SmbFixture -ClientAclFixture
