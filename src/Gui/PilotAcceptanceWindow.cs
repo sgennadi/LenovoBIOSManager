@@ -10,6 +10,25 @@ using LenovoBiosManager.Core;
 
 namespace LenovoBiosManager.Gui;
 
+// File selection and the discard prompt alone may be substituted in GUI tests.
+internal sealed record PilotAcceptanceDialogs(
+    Func<Window,string?> PickManifest,Func<Window,string?> PickEvidence,
+    Func<Window,string?> PickFolder,Func<Window,string?> PickSave,Func<Window,bool> ConfirmDiscard)
+{
+    internal static PilotAcceptanceDialogs Interactive=>new(
+        owner=>{var picker=new OpenFileDialog{Filter="Acceptance manifest (*.json)|*.json",CheckFileExists=true};
+            return picker.ShowDialog(owner)==true?picker.FileName:null;},
+        owner=>{var picker=new OpenFileDialog{Title="Select already redacted evidence (max 8 MiB)",CheckFileExists=true};
+            return picker.ShowDialog(owner)==true?picker.FileName:null;},
+        owner=>{var picker=new OpenFolderDialog{Title="Choose existing trusted local evidence folder"};
+            return picker.ShowDialog(owner)==true?picker.FolderName:null;},
+        owner=>{var picker=new SaveFileDialog{Filter="Acceptance manifest (*.json)|*.json",AddExtension=true,
+            FileName="Pilot-Acceptance-"+DateTime.UtcNow.ToString("yyyyMMdd-HHmmss")+".json"};
+            return picker.ShowDialog(owner)==true?picker.FileName:null;},
+        owner=>MessageBox.Show(owner,"Discard the unsaved checklist changes? Evidence files are not deleted.",
+            "Pilot Acceptance",MessageBoxButton.YesNo,MessageBoxImage.Warning)==MessageBoxResult.Yes);
+}
+
 // The editor records human claims only. Neither creating a draft nor checking
 // local evidence can approve a release or execute any deployment action.
 internal sealed class PilotAcceptanceWindow:Window
@@ -18,6 +37,7 @@ internal sealed class PilotAcceptanceWindow:Window
     {
         internal CaseRow(PilotAcceptanceCase c,PilotAcceptanceItem item):base(c,item){}
     }
+    private readonly PilotAcceptanceDialogs dialogs;
     private PilotAcceptanceManifest? draft;
     private CaseRow[] rows=[];
     private string? savedPath,savedDigest;
@@ -38,8 +58,10 @@ internal sealed class PilotAcceptanceWindow:Window
         notes=new(){MaxLength=2048,TextWrapping=TextWrapping.Wrap,MinHeight=55,VerticalScrollBarVisibility=ScrollBarVisibility.Auto},
         digests=new(){MaxLength=200,TextWrapping=TextWrapping.Wrap,MinHeight=55,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
 
-    public PilotAcceptanceWindow()
+    public PilotAcceptanceWindow():this(PilotAcceptanceDialogs.Interactive){}
+    internal PilotAcceptanceWindow(PilotAcceptanceDialogs dialogs)
     {
+        this.dialogs=dialogs;
         Title="Pilot Acceptance";Width=1060;Height=780;MinWidth=600;MinHeight=480;
         WindowStartupLocation=WindowStartupLocation.CenterOwner;UseLayoutRounding=true;FontSize=13;
         var root=new Grid{Margin=new Thickness(14)};
@@ -76,11 +98,22 @@ internal sealed class PilotAcceptanceWindow:Window
         var actions=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right};foreach(var b in new[]{save,check,cancel,close})actions.Children.Add(b);
         footer.Children.Add(actions);Grid.SetRow(footer,2);root.Children.Add(footer);Content=root;
 
+        NameScope.SetNameScope(this,new NameScope());
+        foreach(var (name,control) in new (string,FrameworkElement)[]{
+            ("TestedVersion",version),("ZipPin",pin),("EvidenceFolder",folder),("NewChecklist",create),
+            ("OpenChecklist",open),("ClearDraft",reset),("BrowseEvidenceFolder",browse),("Cases",cases),
+            ("Outcome",outcome),("TestedTime",tested),("TestEnvironment",environment),("TestNotes",notes),
+            ("EvidenceDigests",digests),("AddEvidence",addEvidence),("ResetCase",clearCase),
+            ("SaveChecklist",save),("CheckEvidence",check),("CancelCheck",cancel),("CloseChecklist",close),
+            ("Summary",summary),("Status",status)})
+        {
+            control.Name=name;RegisterName(name,control);
+            System.Windows.Automation.AutomationProperties.SetAutomationId(control,name);
+        }
         create.Click+=(_,_)=>NewDraft();
         open.Click+=async(_,_)=>await OpenAsync();
         reset.Click+=(_,_)=>{if(!busy&&ConfirmDiscard())ClearDraft();};
-        browse.Click+=(_,_)=>{var picker=new OpenFolderDialog{Title="Choose existing trusted local evidence folder"};
-            if(picker.ShowDialog(this)==true)folder.Text=picker.FolderName;};
+        browse.Click+=(_,_)=>{if(dialogs.PickFolder(this) is string selected)folder.Text=selected;};
         cases.SelectionChanged+=(_,_)=>{editor.DataContext=cases.SelectedItem;Update();};
         version.TextChanged+=(_,_)=>Update();pin.TextChanged+=(_,_)=>Update();
         folder.TextChanged+=(_,_)=>{status.Text="Evidence location changed; run the check again.";Update();};
@@ -107,8 +140,7 @@ internal sealed class PilotAcceptanceWindow:Window
         new Binding(path){Mode=BindingMode.TwoWay,UpdateSourceTrigger=UpdateSourceTrigger.PropertyChanged});
     private void Col(string title,string path,double width)=>cases.Columns.Add(new DataGridTextColumn{
         Header=title,Binding=new Binding(path),Width=new DataGridLength(width,DataGridLengthUnitType.Star)});
-    private bool ConfirmDiscard()=>!dirty||MessageBox.Show(this,"Discard the unsaved checklist changes? Evidence files are not deleted.",
-        "Pilot Acceptance",MessageBoxButton.YesNo,MessageBoxImage.Warning)==MessageBoxResult.Yes;
+    private bool ConfirmDiscard()=>!dirty||dialogs.ConfirmDiscard(this);
     private void Update()
     {
         bool has=draft is not null,idle=!busy,validPins=ApplicationUpdates.ValidVersion(version.Text.Trim())&&WimReadiness.IsSha256(pin.Text.Trim());
@@ -156,9 +188,8 @@ internal sealed class PilotAcceptanceWindow:Window
     private async Task OpenAsync()
     {
         if(busy||draft is not null)return;
-        var picker=new OpenFileDialog{Filter="Acceptance manifest (*.json)|*.json",CheckFileExists=true};
-        if(picker.ShowDialog(this)!=true)return;
-        string v=version.Text.Trim(),p=pin.Text.Trim(),path=picker.FileName;
+        if(dialogs.PickManifest(this) is not string path)return;
+        string v=version.Text.Trim(),p=pin.Text.Trim();
         busy=true;Update();
         try
         {
@@ -175,12 +206,11 @@ internal sealed class PilotAcceptanceWindow:Window
         var existing=row.EvidenceDigests();
         if(existing.Length>=PilotAcceptance.MaxEvidencePerCase||existing.Any(d=>!WimReadiness.IsSha256(d)))
         {status.Text="Enter no more than three valid evidence digests; remove an old digest first.";return;}
-        var picker=new OpenFileDialog{Title="Select already redacted evidence (max 8 MiB)",CheckFileExists=true};
-        if(picker.ShowDialog(this)!=true)return;
+        if(dialogs.PickEvidence(this) is not string source)return;
         string target=folder.Text.Trim();busy=true;Update();
         try
         {
-            string digest=await Task.Run(()=>PilotAcceptance.StageEvidence(picker.FileName,target));
+            string digest=await Task.Run(()=>PilotAcceptance.StageEvidence(source,target));
             row.Digests=string.Join(" ",existing.Append(digest).Distinct(StringComparer.OrdinalIgnoreCase));
             status.Text="Evidence bytes copied or matched. Content and authenticity still require manual review.";
         }
@@ -197,14 +227,12 @@ internal sealed class PilotAcceptanceWindow:Window
             PilotAcceptance.Validate(manifest,manifest.TestedVersion,manifest.TestedZipSha256,DateTimeOffset.UtcNow);
         }
         catch(Exception ex){status.Text="Checklist incomplete: "+(ex is InvalidDataException?ex.Message:ex.GetType().Name);return;}
-        var picker=new SaveFileDialog{Filter="Acceptance manifest (*.json)|*.json",AddExtension=true,
-            FileName="Pilot-Acceptance-"+DateTime.UtcNow.ToString("yyyyMMdd-HHmmss")+".json"};
-        if(picker.ShowDialog(this)!=true)return;
+        if(dialogs.PickSave(this) is not string path)return;
         busy=true;Update();
         try
         {
-            string digest=await Task.Run(()=>PilotAcceptance.SaveNew(picker.FileName,manifest,DateTimeOffset.UtcNow));
-            draft=manifest;savedPath=picker.FileName;savedDigest=digest;dirty=false;
+            string digest=await Task.Run(()=>PilotAcceptance.SaveNew(path,manifest,DateTimeOffset.UtcNow));
+            draft=manifest;savedPath=path;savedDigest=digest;dirty=false;
             status.Text="Saved new checklist. Check evidence before manual review.";
         }
         catch(Exception ex){status.Text="Save failed ("+ex.GetType().Name+"). Existing files not overwritten.";}

@@ -1,3 +1,7 @@
+using System.Diagnostics;
+using System.IO;
+using System.Security.Cryptography;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
@@ -144,9 +148,118 @@ internal static class Program
                     finally{window.Close();}
                 }
             }
-            Console.WriteLine($"PASS: {factories.Length} window types, {layouts} logical layout measurements, {shown} native window/theme opens. No operational buttons clicked.");
+            App.ApplyTheme("System");
+            ExerciseAcceptanceEditor();
+            Console.WriteLine($"PASS: {factories.Length} window types, {layouts} logical layout measurements, {shown} native window/theme opens. Local acceptance editor workflow tested separately; no firmware or deployment buttons clicked.");
         }
         finally{app.Shutdown();}
+    }
+
+    private static void ExerciseAcceptanceEditor()
+    {
+        string root=Path.Combine(Path.GetTempPath(),"LBM-GuiAcceptance-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        string source=Path.Combine(root,"Redacted.txt"),first=Path.Combine(root,"First.json"),
+            second=Path.Combine(root,"Second.json");
+        byte[] evidence=System.Text.Encoding.UTF8.GetBytes("Synthetic local fixture; no hardware claim.");
+        File.WriteAllBytes(source,evidence);
+        string digest=Convert.ToHexString(SHA256.HashData(evidence)),pin=new string('A',64);
+        string staged=Path.Combine(root,digest+".evidence");
+        var saves=new Queue<string>(new[]{first,second});
+        int discardRequests=0;
+        var dialogs=new PilotAcceptanceDialogs(_=>first,_=>source,_=>root,
+            _=>saves.Dequeue(),_=>{discardRequests++;return true;});
+        var window=new PilotAcceptanceWindow(dialogs){ShowActivated=false,ShowInTaskbar=false,
+            WindowStartupLocation=WindowStartupLocation.Manual,Left=10,Top=10,Width=960,Height=700};
+        try
+        {
+            window.Show();Pump();window.UpdateLayout();
+            T Control<T>(string name) where T:FrameworkElement=>
+                window.FindName(name) as T??throw new InvalidOperationException("Missing acceptance control "+name);
+            Button B(string name)=>Control<Button>(name);
+            void Click(string name)
+            {
+                var button=B(name);Assert(button.IsEnabled,"acceptance action enabled: "+name);
+                button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent,button));Pump();
+            }
+            void Enter(string name,string value)
+            {
+                var box=Control<TextBox>(name);
+                Assert(box.IsEnabled,"acceptance input enabled: "+name);
+                box.SetCurrentValue(TextBox.TextProperty,value);Pump();
+            }
+            void WaitIdle(string label)=>WaitFor(()=>B("CloseChecklist").IsEnabled,label);
+            void HasStatus(string expected)=>Assert(Control<TextBlock>("Status").Text.Contains(expected,StringComparison.Ordinal),
+                "acceptance status "+expected);
+            const string testedVersion="0.1.0-preview.4";
+            Assert(!B("NewChecklist").IsEnabled&&!B("CheckEvidence").IsEnabled,"acceptance requires independent pins");
+            Enter("TestedVersion",testedVersion);Enter("ZipPin",pin);
+            Click("BrowseEvidenceFolder");Assert(Control<TextBox>("EvidenceFolder").Text==root,"selected evidence folder");
+            Click("NewChecklist");
+            var cases=Control<DataGrid>("Cases");
+            Assert(cases.Items.Count==15&&cases.SelectedIndex==0,"new GUI checklist selects first of 15 cases");
+            Assert(!Control<TextBox>("ZipPin").IsEnabled&&!B("CheckEvidence").IsEnabled,"draft pins locked; unsaved review disabled");
+            var choice=Control<ComboBox>("Outcome");
+            Assert((string?)choice.SelectedItem=="NotTested","new bound case initially NotTested");
+            choice.SetCurrentValue(ComboBox.SelectedItemProperty,"Pass");Pump();
+            Enter("TestedTime","2026-01-01T12:00:00+02:00");
+            Enter("TestEnvironment","Synthetic ThinkCentre / Windows fixture");
+            Enter("TestNotes","Fixture only; no physical hardware");
+            Click("AddEvidence");WaitIdle("stage evidence");HasStatus("Evidence bytes copied or matched");
+            Assert(Control<TextBox>("EvidenceDigests").Text==digest&&File.ReadAllBytes(staged).SequenceEqual(evidence),
+                "GUI evidence selection stages identical bytes and fills digest");
+            Click("SaveChecklist");WaitIdle("save first checklist");HasStatus("Saved new checklist");
+            byte[] original=File.ReadAllBytes(first);
+            var saved=PilotAcceptance.Load(first,testedVersion,pin,DateTimeOffset.UtcNow).Manifest;
+            var item=saved.Items.Single(i=>i.Id=="ThinkCentre");
+            Assert(item.Outcome=="Pass"&&item.TestedUtc?.Offset==TimeSpan.FromHours(2)&&
+                item.Environment=="Synthetic ThinkCentre / Windows fixture"&&item.Notes=="Fixture only; no physical hardware"&&
+                item.EvidenceSha256.SequenceEqual(new[]{digest})&&saved.Items.Count(i=>i.Outcome=="NotTested")==14,
+                "GUI bindings persisted exact claims; other cases unchanged");
+            Click("CheckEvidence");WaitIdle("check incomplete checklist");
+            HasStatus("Incomplete: 1/15");HasStatus("Manual review required");
+            Click("ClearDraft");
+            Assert(discardRequests==0&&!B("CheckEvidence").IsEnabled&&B("OpenChecklist").IsEnabled,"clean draft clears without prompt");
+            Click("OpenChecklist");WaitIdle("reopen saved checklist");HasStatus("Saved checklist loaded");
+            Assert((string?)choice.SelectedItem=="Pass"&&Control<TextBox>("EvidenceDigests").Text==digest&&
+                Control<TextBox>("TestNotes").Text==item.Notes,"reopened controls restore saved values");
+            File.WriteAllText(staged,"synthetic changed evidence");
+            Click("CheckEvidence");WaitIdle("check changed bytes");HasStatus("Incomplete: 0/15");HasStatus("Missing/changed: ThinkCentre");
+            File.WriteAllBytes(staged,evidence);
+            Enter("TestNotes","Edited synthetic result");
+            Assert(!B("CheckEvidence").IsEnabled,"editing invalidates saved check");
+            Click("SaveChecklist");WaitIdle("save edited checklist");
+            Assert(File.ReadAllBytes(first).SequenceEqual(original),"GUI create-only save preserves prior manifest");
+            var edited=PilotAcceptance.Load(second,testedVersion,pin,DateTimeOffset.UtcNow).Manifest;
+            Assert(edited.Items.Single(i=>i.Id=="ThinkCentre").Notes=="Edited synthetic result","edited claims persisted");
+            var changed=edited with{Items=edited.Items.Select(i=>i.Id=="ThinkCentre"?i with{Notes="Externally changed fixture"}:i).ToArray()};
+            File.WriteAllBytes(second,JsonSerializer.SerializeToUtf8Bytes(changed,Codec.Json));
+            Click("CheckEvidence");WaitIdle("check changed manifest");HasStatus("Saved manifest changed externally");
+            Assert(!B("CheckEvidence").IsEnabled,"external change invalidates saved identity");
+            Click("ClearDraft");
+            Assert(discardRequests==1&&saves.Count==0&&File.Exists(staged)&&File.Exists(first)&&File.Exists(second),
+                "discard prompt used; existing files retained");
+            Console.WriteLine("PASS: native acceptance editor create/edit/stage/save/reopen/check/tamper workflow.");
+        }
+        finally
+        {
+            try{WaitFor(()=>window.FindName("CloseChecklist") is Button{IsEnabled:true},"acceptance cleanup idle");}
+            finally{window.Close();Directory.Delete(root,true);}
+        }
+    }
+    private static void Pump()=>Dispatcher.CurrentDispatcher.Invoke(()=>{},DispatcherPriority.ApplicationIdle);
+    private static void WaitFor(Func<bool> condition,string label)
+    {
+        var elapsed=Stopwatch.StartNew();
+        while(!condition())
+        {
+            if(elapsed.Elapsed>TimeSpan.FromSeconds(30))throw new TimeoutException(label);
+            var frame=new DispatcherFrame();
+            var timer=new DispatcherTimer(DispatcherPriority.Background){Interval=TimeSpan.FromMilliseconds(15)};
+            timer.Tick+=(_,_)=>{timer.Stop();frame.Continue=false;};
+            timer.Start();Dispatcher.PushFrame(frame);timer.Stop();
+        }
+        Pump();
     }
 
     private static void Assert(bool condition,string label)
