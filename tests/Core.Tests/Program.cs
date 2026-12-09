@@ -1038,6 +1038,64 @@ Check(FirmwareRejected(()=>FirmwareReportingInfrastructurePolicy.Validate(infraP
 Check(FirmwareRejected(()=>FirmwareReportingInfrastructurePolicy.Validate(reportPlan,reportPlan.CreatedUtc)),"foreign reporting server rejected");
 Check(FirmwareRejected(()=>FirmwareReportingInfrastructurePolicy.Validate(infraPlan with{Folders=[infraPlan.Folders[0] with{FolderName="other"}]},infraPlan.CreatedUtc)),"changed folder name rejected");
 Check(FirmwareRejected(()=>FirmwareReportingInfrastructurePolicy.Destination(@"D:\Protected\..",infraPlan)),"invalid parent path rejected");
+
+var domainPilotCalls=new List<string>();
+var domainPilotIdentity=new DomainPilotIdentity(true,infraPlan.Folders[0].Target.Split('.')[0],infraPlan.Domain);
+DomainPilotReport RunDomainPilot(FirmwareReportingPlan plan,DomainPilotIdentity localIdentity,
+    bool system=true,FirmwareReportingAccount[]? accounts=null,bool failLdap=false,bool failSmb=false,bool failPlan=false)
+{
+    domainPilotCalls.Clear();
+    return DomainPilotEvidence.Collect("0.1.0-preview.3",infraPlan.CreatedUtc,system,
+        ()=>{domainPilotCalls.Add("plan");if(failPlan)throw new IOException("PrivateDomainFixture");return plan;},
+        ()=>{domainPilotCalls.Add("identity");return localIdentity;},
+        (controller,domain,target)=>{
+            domainPilotCalls.Add("ldap");
+            if(controller!=infraPlan.Controller||domain!=infraPlan.Domain||target!=infraPlan.Folders[0].Target)
+                throw new Exception("Unexpected target");
+            if(failLdap)throw new IOException("PrivateDomainFixture");
+            return accounts??reportingAccounts;
+        },
+        path=>{
+            domainPilotCalls.Add("smb");
+            if(path!=infraPlan.Folders[0].UncPath||failSmb)throw new IOException("PrivateDomainFixture");
+        });
+}
+var domainPilot=RunDomainPilot(infraPlan,domainPilotIdentity);
+Check(domainPilot.Status=="Observed"&&domainPilot.ExitCode==0&&domainPilot.IdentityContext=="LocalSystem"&&
+    domainPilot.Directory=="AccountMatched"&&domainPilot.SmbRead=="OwnFolderReadable"&&
+    domainPilotCalls.SequenceEqual(new[]{"plan","identity","ldap","smb"}),"domain pilot exact plan/account/own folder observations");
+Check(domainPilot.SmbAuthentication=="NotVerified"&&domainPilot.SmbEncryption=="NotVerified"&&domainPilot.SmbWriteAndIsolation=="NotTested",
+    "domain pilot never claims server-side authentication or write evidence");
+string domainPilotJson=System.Text.Json.JsonSerializer.Serialize(domainPilot,Codec.Json);
+Check(!domainPilotJson.Contains(infraPlan.Domain)&&!domainPilotJson.Contains(reportingAccounts[0].Sid),"domain pilot excludes domain and account identifiers");
+domainPilot=RunDomainPilot(infraPlan,domainPilotIdentity,false);
+Check(domainPilot.Status=="ReviewRequired"&&domainPilot.SmbRead=="RequiresLocalSystem"&&domainPilotCalls.SequenceEqual(new[]{"plan","identity","ldap"}),
+    "user mode does not access SMB as machine identity");
+Check(RunDomainPilot(infraPlan,domainPilotIdentity with{DomainJoined=false}).Status=="NotTargeted"&&
+    domainPilotCalls.SequenceEqual(new[]{"plan","identity"}),"workgroup does not access directory or share");
+Check(RunDomainPilot(infraPlan,domainPilotIdentity with{Domain="other.example.invalid"}).Status=="Blocked"&&
+    domainPilotCalls.SequenceEqual(new[]{"plan","identity"}),"different domain blocked before network access");
+Check(RunDomainPilot(infraPlan,domainPilotIdentity with{Host="unlisted-test-host"}).Status=="NotTargeted"&&
+    domainPilotCalls.SequenceEqual(new[]{"plan","identity"}),"non-target does not access directory or share");
+Check(RunDomainPilot(infraPlan,domainPilotIdentity with{Host="invalid/name"}).Status=="ReviewRequired"&&
+    domainPilotCalls.SequenceEqual(new[]{"plan","identity"}),"malformed identity does not access directory or share");
+Check(RunDomainPilot(infraPlan with{CreatedUtc=infraPlan.CreatedUtc.AddDays(-4),TaskEndUtc=infraPlan.TaskEndUtc.AddDays(-4)},domainPilotIdentity).Status=="Blocked"&&
+    domainPilotCalls.SequenceEqual(new[]{"plan"}),"expired domain pilot plan rejected before identity");
+Check(RunDomainPilot(infraPlan,domainPilotIdentity,failPlan:true).Plan=="Rejected"&&
+    domainPilotCalls.SequenceEqual(new[]{"plan"}),"failed plan digest/parse stops before native calls");
+Check(RunDomainPilot(infraPlan,domainPilotIdentity,accounts:[new(reportingAccounts[0].Target,"S-1-5-21-123-456-789-1002")]).Directory=="AccountMismatch"&&
+    domainPilotCalls.SequenceEqual(new[]{"plan","identity","ldap"}),"recreated computer SID blocks SMB");
+Check(RunDomainPilot(infraPlan,domainPilotIdentity,accounts:[]).Directory=="AccountMismatch"&&
+    domainPilotCalls.SequenceEqual(new[]{"plan","identity","ldap"}),"missing account blocks SMB");
+Check(RunDomainPilot(infraPlan,domainPilotIdentity,accounts:[reportingAccounts[0],reportingAccounts[0]]).Directory=="AccountMismatch"&&
+    domainPilotCalls.SequenceEqual(new[]{"plan","identity","ldap"}),"ambiguous account blocks SMB");
+domainPilot=RunDomainPilot(infraPlan,domainPilotIdentity,failLdap:true);
+Check(domainPilot.Directory=="Unavailable"&&domainPilot.SmbRead=="NotTested"&&domainPilot.Status=="ReviewRequired"&&
+    !System.Text.Json.JsonSerializer.Serialize(domainPilot).Contains("PrivateDomainFixture"),"LDAP failure redacted, no SMB attempt");
+domainPilot=RunDomainPilot(infraPlan,domainPilotIdentity,failSmb:true);
+Check(domainPilot.Directory=="AccountMatched"&&domainPilot.SmbRead=="Unavailable"&&domainPilot.Status=="ReviewRequired"&&
+    !System.Text.Json.JsonSerializer.Serialize(domainPilot).Contains("PrivateDomainFixture"),"SMB failure redacted, not success");
+
 var clientSetup=FirmwareClientSetupPolicy.Rebuild(infraPlan,infraPlan.CreatedUtc);
 Check(clientSetup.TaskName==infraPlan.TaskName&&clientSetup.TaskXml==infraPlan.TaskXml,"client setup reconstructs exact fixed task");
 Check(DeploymentHealthPolicy.TaskDifference(clientSetup,clientSetup.TaskXml)==null,"health task matches template");

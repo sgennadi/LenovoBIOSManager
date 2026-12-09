@@ -66,3 +66,13 @@ Optionally repeat from an already elevated CMD into a different filename (redire
 Exit 0 (Observed) means the limited inventory and selection observations completed without the report's review flags, not that any write is authorized or any hardware acceptance test passed. Exit 2 (NotLenovo) means a non-Lenovo manufacturer was reported. Exit 3 (ReviewRequired/Unavailable) means incomplete or uncertain evidence. Unknown manufacturer is unavailable, not confirmed non-Lenovo. The report counts settings/warnings and records known class presence and selection counts/current-value match, not raw BIOS rows, selection values or exception messages. Firmware-reported model/product/family/version, OS version, capture time and password-state mask remain potentially identifying metadata; review before sharing. The report is not signed or anonymous.
 
 Record the remaining manual pilot results separately: real GUI scaling, controlled BIOS write and reboot verification, exact package review, live AD/Kerberos and machine-account SMB isolation, WinPE recovery, and application update/rollback. Do not infer success from a JSON report or a green CI run.
+
+## Read-only domain pilot evidence
+
+Use the development CLI and the original, unexpired reviewed infrastructure plan:
+
+    LenovoBIOSManager.Cli.exe pilot-domain-evidence ReportingPlan.json REVIEWED_PLAN_SHA256 --silent
+
+This command does not require a local job file, catalog access, or an existing reporting task. It checks the pinned plan, local domain membership and exact roster target, then reuses the production signed/sealed Kerberos LDAP workstation-account resolution to check the computer SID. Mismatched or unresolved accounts prevent SMB access. A standard/elevated user run can observe LDAP but reports RequiresLocalSystem for SMB. Run the same command under an already authorized LocalSystem context on the dedicated pilot client to observe own-folder read access. It does not install a SYSTEM task or elevate itself. Do not use stored credentials or change the domain/firewall policy for this check.
+
+The report excludes raw identity strings, SIDs, share paths and exception details. Observed means only that these limited checks completed; the JSON is unsigned, not attestation. Confirm the client computer account, SMB 3.x encryption and exact open-file path independently on the isolated file server; a folder listing does not itself prove these. Actual delivery, denied sibling access, interruption/recovery and cleanup still require the separately documented pilot. No live domain is available in CI; core tests cover only synthetic identity/plan/LDAP/SMB callbacks.
