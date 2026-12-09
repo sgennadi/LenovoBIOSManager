@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.0-preview.4
+
+- Add bounded read-only hardware and domain pilot evidence commands.
+- Add Pilot Results Dashboard, including model/BIOS grouping, duplicate detection, filters, import diagnostics, JSON export and explicit manual acceptance checklist.
+- Exercise actual published CLI binaries with non-Lenovo inventory, rejected domain plan, duplicate evidence and dashboard import on Windows CI.
+- Expand WPF smoke coverage to 28 window types, five safe native window types across three themes.
+- No firmware write or reboot policy changes. Real Lenovo hardware, live domain Kerberos and server-side SMB verification still require a controlled pilot.
+
 ## 0.1.0-preview.3
 
 - Add disposable native Windows CI coverage for SYSTEM task registration, execution, identity verification and cleanup.
