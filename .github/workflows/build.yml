@@ -23,18 +23,40 @@ jobs:
         run: |
           & .\out\CLI\LenovoBIOSManager.Cli.exe --help
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Read-only pilot evidence smoke test
+      - name: Read-only pilot evidence and dashboard CLI integration
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $false
-          $raw = & .\out\CLI\LenovoBIOSManager.Cli.exe pilot-evidence --silent
-          $code = $LASTEXITCODE
-          $report = ($raw -join "`n") | ConvertFrom-Json
-          if ($report.SchemaVersion -ne 1 -or $report.ExitCode -ne $code) { throw 'Unexpected pilot report' }
-          # This hosted VM is not Lenovo; an unknown/failed inventory must not pass.
-          if ($code -ne 2 -or $report.Status -ne 'NotLenovo' -or $report.IsLenovo -ne $false -or $report.Choices.Count -ne 0) { throw 'Unexpected non-Lenovo evidence' }
-          Write-Host "Read-only pilot evidence: $($report.Status) (expected exit 2)"
-          # GitHub's pwsh wrapper otherwise propagates the last native exit code.
+          [xml]$props = Get-Content -LiteralPath 'Directory.Build.props' -Raw
+          $version = [string]$props.Project.PropertyGroup.Version
+          $folder = Join-Path ([IO.Path]::GetTempPath()) ('LBM-pilot-ci-' + [guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $folder -ErrorAction Stop | Out-Null
+          try {
+            $raw = & .\out\CLI\LenovoBIOSManager.Cli.exe pilot-evidence --silent
+            $code = $LASTEXITCODE
+            $json = $raw -join "`n"
+            $report = $json | ConvertFrom-Json
+            if ($report.SchemaVersion -ne 1 -or $report.ApplicationVersion -ne $version -or $report.ExitCode -ne $code) { throw 'Unexpected hardware report' }
+            # The hosted VM is not Lenovo. Unknown inventory must not pass.
+            if ($code -ne 2 -or $report.Status -ne 'NotLenovo' -or $report.IsLenovo -ne $false -or $report.Choices.Count -ne 0) { throw 'Unexpected non-Lenovo evidence' }
+            [IO.File]::WriteAllText((Join-Path $folder 'Hardware.json'),$json)
+            [IO.File]::WriteAllText((Join-Path $folder 'Duplicate.json'),$json)
+            # Missing plan must be rejected before identity or network access.
+            $raw = & .\out\CLI\LenovoBIOSManager.Cli.exe pilot-domain-evidence (Join-Path $folder 'MissingPlan.json') ('0' * 64) --silent
+            $code = $LASTEXITCODE
+            $json = $raw -join "`n"
+            $domain = $json | ConvertFrom-Json
+            if ($code -ne 2 -or $domain.ExitCode -ne 2 -or $domain.ApplicationVersion -ne $version -or $domain.Status -ne 'Blocked' -or $domain.Plan -ne 'Rejected' -or $domain.LocalIdentity -ne 'NotTested' -or $domain.Directory -ne 'NotTested' -or $domain.SmbRead -ne 'NotTested') { throw 'Unexpected rejected-plan report' }
+            [IO.File]::WriteAllText((Join-Path $folder 'Domain.json'),$json)
+            $raw = & .\out\CLI\LenovoBIOSManager.Cli.exe pilot-dashboard $folder --silent
+            $code = $LASTEXITCODE
+            $dashboard = ($raw -join "`n") | ConvertFrom-Json
+            if ($code -ne 3 -or $dashboard.ExitCode -ne 3 -or $dashboard.Reports.Count -ne 2 -or $dashboard.HardwareReports -ne 1 -or $dashboard.DomainReports -ne 1 -or $dashboard.Duplicates -ne 1 -or $dashboard.NeedsReview -ne 2 -or $dashboard.Observed -ne 0 -or $dashboard.Issues.Count -ne 0 -or $dashboard.Truncated -or $dashboard.Acceptance -ne 'ManualReviewRequired') { throw 'Unexpected pilot dashboard snapshot' }
+            Write-Host 'Pilot CLI integration passed: native non-Lenovo observation, rejected plan, duplicate report and dashboard import.'
+          } finally {
+            Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction Stop
+          }
+          # GitHub's pwsh wrapper otherwise propagates the expected last native exit code.
           exit 0
       - name: Native Windows integration (DISM fixture and offline BCD)
         shell: pwsh
@@ -55,7 +77,7 @@ jobs:
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: LenovoBIOSManager-0.1.0-preview.3-win-x64
+          name: LenovoBIOSManager-0.1.0-preview.4-win-x64
           path: |
             out/GUI/
             out/CLI/

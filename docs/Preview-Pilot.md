@@ -34,7 +34,7 @@ Native Windows CI also submits an actual generated reporting task to Task Schedu
 
 ## WPF smoke tests
 
-Windows CI runs an STA WPF integration executable against the actual GUI assembly. It constructs all 27 known window types using inert fixture inputs, verifies main menu controls, measures three logical work-area sizes with System/Light/Dark themes, and opens four safe windows through native HWNDs. The selected windows are also rendered to memory at 96 and 192 DPI; this is not actual operating-system DPI switching, visual clipping inspection or full UI automation. No operational button is clicked. Windows with automatic WMI/LDAP/boot reads are constructed without showing them. The disposable CI profile may load or save GUI preferences. No firmware actions, network discovery, task registration or boot changes are intended.
+Windows CI runs an STA WPF integration executable against the actual GUI assembly. It constructs all 28 known window types using inert fixture inputs, verifies main menu controls, measures three logical work-area sizes with System/Light/Dark themes, and opens five safe windows through native HWNDs. The selected windows are also rendered to memory at 96 and 192 DPI; this is not actual operating-system DPI switching, visual clipping inspection or full UI automation. No operational button is clicked. Windows with automatic WMI/LDAP/boot reads are constructed without showing them. The disposable CI profile may load or save GUI preferences. No firmware actions, network discovery, task registration or boot changes are intended.
 
 Preview.2 incorporates the native Task Scheduler fixes found in builds #73 and #74. Build #75 passed the corrected validation-only path, simulated tests and WPF smoke tests. This establishes neither actual task registration nor real hardware acceptance.
 
@@ -69,7 +69,7 @@ Record the remaining manual pilot results separately: real GUI scaling, controll
 
 ## Read-only domain pilot evidence
 
-Use the development CLI and the original, unexpired reviewed infrastructure plan:
+Use the preview.4 CLI and the original, unexpired reviewed infrastructure plan:
 
     LenovoBIOSManager.Cli.exe pilot-domain-evidence ReportingPlan.json REVIEWED_PLAN_SHA256 --silent
 
@@ -80,3 +80,7 @@ The report excludes raw identity strings, SIDs, share paths and exception detail
 ## Pilot Results Dashboard
 
 Collect original JSON outputs in one dedicated trusted local folder (do not mix exported dashboard snapshots or unrelated reports with original observations). Use Advanced → Pilot Results, or the silent pilot-dashboard command. The importer validates the report schema, required field sets, known statuses and selected consistency rules, bounds input size/count, excludes byte-identical duplicates, and reports rejected files. Model/BIOS groups count hardware reports, not distinct computers; repeated observations can belong to one machine. Domain observations contain no join key. Neither a valid schema nor the Observed status proves authenticity, real hardware, a successful update, or pilot acceptance. Stable acceptance is always ManualReviewRequired. The UI provides report details, model grouping, diagnostics and a manual checklist; export includes all imported rows regardless of filters. Store snapshots separately and review filenames and firmware metadata before sharing.
+
+## Preview.4 CLI integration
+
+The Windows workflow additionally runs the published self-contained CLI against the hosted non-Lenovo VM. It checks the actual hardware observation and application version, rejects a missing reporting plan without reaching identity/LDAP/SMB, then imports both original reports and a byte-identical duplicate. The resulting dashboard must show two non-observed reports, one duplicate, no import errors and ManualReviewRequired. This exercises the native CLI boundary, not live Kerberos, physical Lenovo or manual acceptance.

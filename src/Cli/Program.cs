@@ -4,8 +4,8 @@ using LenovoBiosManager.Windows;
 
 static int Help()
 {
-    Console.WriteLine("""
-    Lenovo BIOS Manager 0.1.0-preview.3 (unofficial)
+    Console.WriteLine($"""
+    Lenovo BIOS Manager {ApplicationUpdates.CurrentVersion(System.Reflection.Assembly.GetExecutingAssembly())} (unofficial)
     scan [--json]
     ad-discover [auto|DC-FQDN] --silent
     ad-ou <auto|DC-FQDN> [base-DN] --silent
