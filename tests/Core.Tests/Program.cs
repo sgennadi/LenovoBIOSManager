@@ -85,6 +85,66 @@ try
 }
 finally{Directory.Delete(pilotDashFolder,true);}
 
+
+var acceptanceNow=DateTimeOffset.UtcNow;
+string acceptanceZip=new string('A',64);
+var emptyAcceptance=PilotAcceptance.Create("0.1.0-preview.4",acceptanceZip,acceptanceNow);
+Check(emptyAcceptance.Items.Length==15&&emptyAcceptance.Items.All(i=>i.Outcome=="NotTested"),"acceptance template starts entirely untested");
+bool RejectAcceptance(PilotAcceptanceManifest candidate,string version="0.1.0-preview.4",string? hash=null)
+{
+    try{PilotAcceptance.Validate(candidate,version,hash??acceptanceZip,acceptanceNow);return false;}
+    catch(InvalidDataException){return true;}
+}
+Check(RejectAcceptance(emptyAcceptance,"0.1.0"),"preview evidence cannot be transferred to stable version");
+Check(RejectAcceptance(emptyAcceptance,hash:new string('B',64)),"different tested ZIP rejected");
+Check(RejectAcceptance(emptyAcceptance with{Items=emptyAcceptance.Items.Skip(1).ToArray()}),"missing acceptance case rejected");
+Check(RejectAcceptance(emptyAcceptance with{Items=emptyAcceptance.Items.Select(i=>i with{Id="ThinkCentre"}).ToArray()}),"duplicate acceptance case rejected");
+Check(RejectAcceptance(emptyAcceptance with{Items=emptyAcceptance.Items.Select(i=>i with{Outcome="Pass"}).ToArray()}),"bare pass rejected");
+Check(RejectAcceptance(emptyAcceptance with{Items=emptyAcceptance.Items.Select(i=>i with{Outcome="Skipped"}).ToArray()}),"skip not allowed");
+byte[] acceptanceEvidence=System.Text.Encoding.UTF8.GetBytes("Synthetic test only; no hardware acceptance.");
+string acceptanceDigest=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(acceptanceEvidence));
+var fullAcceptance=emptyAcceptance with{Items=emptyAcceptance.Items.Select(i=>i with{
+    Outcome="Pass",TestedUtc=acceptanceNow,Environment="Synthetic fixture",Notes="Synthetic fixture result",
+    EvidenceSha256=[acceptanceDigest]}).ToArray()};
+Check(!RejectAcceptance(fullAcceptance),"complete manual claim structure accepted");
+Check(RejectAcceptance(fullAcceptance with{Items=fullAcceptance.Items.Select(i=>i with{TestedUtc=acceptanceNow.AddMinutes(1)}).ToArray()}),"future claimed test rejected");
+Check(RejectAcceptance(fullAcceptance with{Items=fullAcceptance.Items.Select(i=>i with{EvidenceSha256=["../escape"]}).ToArray()}),"evidence traversal rejected");
+Check(RejectAcceptance(fullAcceptance with{Items=fullAcceptance.Items.Select(i=>i with{EvidenceSha256=[acceptanceDigest,acceptanceDigest.ToLowerInvariant()]}).ToArray()}),"duplicate case evidence digest rejected");
+string acceptanceRoot=Path.Combine(Path.GetTempPath(),"LBM-acceptance-"+Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(acceptanceRoot);
+try
+{
+    var templatePath=Path.Combine(acceptanceRoot,"Template.json");
+    PilotAcceptance.SaveNew(templatePath,emptyAcceptance,acceptanceNow);
+    var review=PilotAcceptance.Check(templatePath,emptyAcceptance.TestedVersion,acceptanceZip,acceptanceRoot,acceptanceNow);
+    Check(review.Status=="Incomplete"&&review.NotTested==15&&review.ExitCode==3,"untested manifest remains incomplete");
+    bool existingRejected=false;
+    try{PilotAcceptance.SaveNew(templatePath,emptyAcceptance,acceptanceNow);}catch(IOException){existingRejected=true;}
+    Check(existingRejected,"acceptance template never overwrites");
+    var completePath=Path.Combine(acceptanceRoot,"Complete.json");
+    PilotAcceptance.SaveNew(completePath,fullAcceptance,acceptanceNow);
+    review=PilotAcceptance.Check(completePath,fullAcceptance.TestedVersion,acceptanceZip,acceptanceRoot,acceptanceNow);
+    Check(review.Status=="EvidenceIncomplete"&&review.EvidenceVerified==0,"all claimed pass but missing files remains incomplete");
+    string evidencePath=Path.Combine(acceptanceRoot,acceptanceDigest+".evidence");
+    File.WriteAllBytes(evidencePath,acceptanceEvidence);
+    review=PilotAcceptance.Check(completePath,fullAcceptance.TestedVersion,acceptanceZip,acceptanceRoot,acceptanceNow);
+    Check(review.Status=="ReadyForManualReview"&&review.EvidenceVerified==15&&review.ExitCode==0&&
+        review.Acceptance=="ManualReviewRequired","matched bytes never auto-approve stable");
+    File.WriteAllText(evidencePath,"changed");
+    review=PilotAcceptance.Check(completePath,fullAcceptance.TestedVersion,acceptanceZip,acceptanceRoot,acceptanceNow);
+    Check(review.Status=="EvidenceIncomplete","tampered evidence detected");
+    File.WriteAllBytes(evidencePath,acceptanceEvidence);
+    var failPath=Path.Combine(acceptanceRoot,"Fail.json");
+    PilotAcceptance.SaveNew(failPath,fullAcceptance with{Items=fullAcceptance.Items.Select((i,n)=>n==0?i with{Outcome="Fail"}:i).ToArray()},acceptanceNow);
+    review=PilotAcceptance.Check(failPath,fullAcceptance.TestedVersion,acceptanceZip,acceptanceRoot,acceptanceNow);
+    Check(review.Status=="FailuresRecorded"&&review.Failed==1&&review.ExitCode==3,"manual failure blocks completeness");
+    bool duplicateFields=false;
+    try{_=PilotAcceptance.Decode(System.Text.Encoding.UTF8.GetBytes("{\"SchemaVersion\":1,\"SchemaVersion\":1}"),
+        fullAcceptance.TestedVersion,acceptanceZip,acceptanceNow);}catch(InvalidDataException){duplicateFields=true;}
+    Check(duplicateFields,"duplicate acceptance JSON fields rejected");
+}
+finally{Directory.Delete(acceptanceRoot,true);}
+
 byte[] AppReleaseFixture(params object[] releases)=>System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(releases);
 object AppRelease(string tag,bool prerelease=false,bool draft=false,object[]? assets=null)=>
     new{tag_name=tag,prerelease,draft,assets=assets??Array.Empty<object>()};

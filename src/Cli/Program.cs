@@ -37,6 +37,8 @@ static int Help()
     capabilities
     pilot-evidence --silent
     pilot-dashboard <report-folder> --silent
+    pilot-acceptance-template <tested-version> <reviewed-zip-sha256> <new-manifest.json> --silent
+    pilot-acceptance-check <manifest.json> <tested-version> <reviewed-zip-sha256> <evidence-folder> --silent
     pilot-domain-evidence <ReportingPlan.json> <reviewed-plan-sha256> --silent
     password-status
     firmware-check
@@ -609,6 +611,26 @@ try
         var result=PasswordManager.Inspect();
         Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));
         return result.Eligible?0:2;
+    }
+    if (args is ["pilot-acceptance-template",var acceptanceVersion,var acceptanceZip,var acceptancePath,"--silent"])
+    {
+        var now=DateTimeOffset.UtcNow;
+        var manifest=PilotAcceptance.Create(acceptanceVersion,acceptanceZip,now);
+        PilotAcceptance.SaveNew(acceptancePath,manifest,now);
+        Console.WriteLine(JsonSerializer.Serialize(manifest,Codec.Json));return 0;
+    }
+    if (args is ["pilot-acceptance-check",var reviewPath,var reviewVersion,var reviewZip,var evidenceFolder,"--silent"])
+    {
+        using var cts=new CancellationTokenSource();
+        ConsoleCancelEventHandler handler=(_,e)=>{e.Cancel=true;cts.Cancel();};
+        Console.CancelKeyPress+=handler;
+        try
+        {
+            var report=PilotAcceptance.Check(reviewPath,reviewVersion,reviewZip,evidenceFolder,DateTimeOffset.UtcNow,cts.Token);
+            Console.WriteLine(JsonSerializer.Serialize(report,Codec.Json));return report.ExitCode;
+        }
+        catch(OperationCanceledException){return 130;}
+        finally{Console.CancelKeyPress-=handler;}
     }
     if (args is ["pilot-dashboard",var pilotFolder,"--silent"])
     {
