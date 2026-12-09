@@ -16,6 +16,7 @@
       <Expander x:Name="AdvancedPanel" Header="Advanced" Margin="0,3,0,6">
         <WrapPanel Margin="0,6,0,0">
           <Button x:Name="AppUpdateButton" Content="Application Updates" Padding="10,4" Margin="0,0,6,4" Click="AppUpdateClick"/>
+          <Button x:Name="PilotDashboardButton" Content="Pilot Results" Padding="10,4" Margin="0,0,6,4" Click="PilotDashboardClick"/>
           <Button x:Name="HealthButton" Content="Deployment Health" Padding="10,4" Margin="0,0,6,4" Click="HealthClick"/>
           <Button x:Name="ClientSetupButton" Content="Client Setup" Padding="10,4" Margin="0,0,6,4" Click="ClientSetupClick"/>
           <Button x:Name="PasswordButton" Content="Passwords" Padding="10,4" Margin="0,0,6,4" Click="PasswordClick"/>

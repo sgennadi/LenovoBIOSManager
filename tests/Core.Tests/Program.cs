@@ -41,6 +41,50 @@ Check(ObservePilot(new PilotFixture(pilotInventory,["Enable"])).Status=="ReviewR
 Check(ObservePilot(new PilotFixture(pilotInventory,["Enable","Enable"])).Choices.Single().Status=="Unavailable","duplicate choices rejected");
 Check(ObservePilot(new PilotFixture(pilotInventory with{PasswordState=null},choices)).Status=="ReviewRequired","unknown password state requires review");
 
+
+var dashboardNow=DateTimeOffset.UtcNow;
+var dashboardHardware=ObservePilot(new PilotFixture(pilotInventory,choices)) with{CapturedAt=dashboardNow};
+var dashboardDomain=new DomainPilotReport(1,"0.1.0-preview.3",dashboardNow,"LocalSystem","Observed","Validated","MatchedRoster","AccountMatched","OwnFolderReadable");
+byte[] PilotBytes<T>(T value)=>System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(value,Codec.Json);
+bool BadPilotBytes(byte[] data)
+{
+    try{_=PilotDashboard.Decode(data,"fixture.json",dashboardNow);return false;}
+    catch(Exception ex) when(ex is InvalidDataException or System.Text.Json.JsonException or InvalidOperationException or FormatException){return true;}
+}
+Check(PilotDashboard.Decode(PilotBytes(dashboardHardware),"hardware.json",dashboardNow).Kind=="Hardware","dashboard decodes hardware observations");
+Check(PilotDashboard.Decode(PilotBytes(dashboardDomain),"domain.json",dashboardNow).Kind=="Domain","dashboard decodes domain observations");
+Check(BadPilotBytes(PilotBytes(dashboardHardware with{WarningCount=1})),"dashboard rejects contradictory observed hardware");
+Check(BadPilotBytes(PilotBytes(dashboardHardware with{SchemaVersion=2})),"dashboard rejects unsupported schema");
+Check(BadPilotBytes(PilotBytes(dashboardHardware with{CapturedAt=dashboardNow.AddHours(1)})),"dashboard rejects future capture");
+Check(BadPilotBytes(PilotBytes(dashboardDomain with{IdentityContext="CurrentWindowsIdentity"})),"dashboard rejects user-mode SMB success");
+Check(BadPilotBytes(PilotBytes(dashboardDomain with{Directory="AccountMismatch"})),"dashboard rejects contradictory domain result");
+Check(BadPilotBytes(System.Text.Encoding.UTF8.GetBytes("{\"SchemaVersion\":1,\"SchemaVersion\":1}")),"dashboard rejects duplicate fields");
+Check(BadPilotBytes(System.Text.Encoding.UTF8.GetBytes(System.Text.Encoding.UTF8.GetString(PilotBytes(dashboardDomain)).Replace("\"NotVerified\"","\"Verified\""))),"dashboard rejects claimed server-side SMB verification");
+string pilotDashFolder=Path.Combine(Path.GetTempPath(),"LBM-pilot-dashboard-"+Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(pilotDashFolder);
+try
+{
+    Check(PilotDashboard.Import(pilotDashFolder,dashboardNow).ExitCode==3,"empty pilot dashboard needs review");
+    File.WriteAllBytes(Path.Combine(pilotDashFolder,"Hardware.json"),PilotBytes(dashboardHardware));
+    File.WriteAllBytes(Path.Combine(pilotDashFolder,"Duplicate.json"),PilotBytes(dashboardHardware));
+    File.WriteAllBytes(Path.Combine(pilotDashFolder,"Domain.json"),PilotBytes(dashboardDomain));
+    var dash=PilotDashboard.Import(pilotDashFolder,dashboardNow);
+    Check(dash.Reports.Length==2&&dash.Duplicates==1&&dash.HardwareReports==1&&dash.DomainReports==1&&
+        dash.Models.Single().Reports==1&&dash.Observed==2&&dash.ExitCode==0&&dash.Acceptance=="ManualReviewRequired",
+        "dashboard counts reports not machines and never approves stable");
+    File.WriteAllBytes(Path.Combine(pilotDashFolder,"Review.json"),PilotBytes(dashboardHardware with{
+        Status="ReviewRequired",WarningCount=1,ReviewReasons=["InventoryWarnings"]}));
+    File.WriteAllText(Path.Combine(pilotDashFolder,"Bad.json"),"{");
+    File.WriteAllBytes(Path.Combine(pilotDashFolder,"Large.json"),new byte[PilotDashboard.MaxBytes+1]);
+    dash=PilotDashboard.Import(pilotDashFolder,dashboardNow);
+    Check(dash.Reports.Length==3&&dash.Models.Single().Reports==2&&dash.Models.Single().NeedsReview==1&&
+        dash.NeedsReview==1&&dash.Issues.Length==2&&dash.ExitCode==3,"dashboard preserves review observations and isolates malformed/oversized files");
+    using var stopped=new CancellationTokenSource();stopped.Cancel();bool cancelled=false;
+    try{_=PilotDashboard.Import(pilotDashFolder,dashboardNow,stopped.Token);}catch(OperationCanceledException){cancelled=true;}
+    Check(cancelled,"dashboard import cancellation");
+}
+finally{Directory.Delete(pilotDashFolder,true);}
+
 byte[] AppReleaseFixture(params object[] releases)=>System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(releases);
 object AppRelease(string tag,bool prerelease=false,bool draft=false,object[]? assets=null)=>
     new{tag_name=tag,prerelease,draft,assets=assets??Array.Empty<object>()};

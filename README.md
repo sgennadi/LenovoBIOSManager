@@ -578,6 +578,14 @@ Use the unexpired reviewed reporting plan, independently approved hash of the in
 
 The command reconstructs the fixed reporting-only task XML, rejects arbitrary commands or XML, verifies the local job roster and hardware identity and re-resolves the exact AD computer SID. Non-target clients skip changes. Check uses the local Task Scheduler COM validation-only flag. Apply repeats prerequisites and creates a new task as SYSTEM with a protected task ACL and create-only registration; no overwrite or explicit Run. The reporting schedule may run when due, possibly immediately. The GUI enables Apply after a successful check on the same inputs for five minutes and requests explicit confirmation; CLI apply remains silent. Task lifetime is the original plan's 72-hour window, not extended by setup. Failure after creation begins may leave partial resources; inspect them instead of automatically replacing or rolling back. The CLI is not copied or installed, and no firmware execution, stage job, reboot, GPO change or service installation is part of setup. Native Task Scheduler validation, actual SYSTEM report publication, directory ACLs and visual DPI testing must be tested on Windows before production.
 
+### Pilot Results Dashboard (development)
+
+Open **Advanced → Pilot Results** and select a dedicated folder containing only original hardware and domain pilot JSON reports. Or run:
+
+    LenovoBIOSManager.Cli.exe pilot-dashboard C:\PilotReports --silent
+
+The dashboard imports schema-1 observations, excludes byte-identical duplicates, checks field sets, timestamps and status consistency, groups hardware reports by exact model/BIOS, filters report types/statuses, and exports the entire imported snapshot to a new JSON file. It reads only top-level JSON files, at most 1,000 files of up to 64 KiB each. Invalid, oversized and redirected files are reported; import truncation is explicit. Exit 0 indicates a nonempty complete import of observed reports, not Stable approval; 3 indicates review, no reports or incomplete import. No unique device identity is recorded, so counts are reports, not computers. Hardware and domain results cannot be joined. All imported evidence is unsigned; the Stable review tab lists manual checks, never auto-approves. Review model metadata and filenames before sharing. Use a trusted local collection folder; no automatic network access.
+
 ### Read-only domain pilot evidence (development)
 
     LenovoBIOSManager.Cli.exe pilot-domain-evidence ReportingPlan.json REVIEWED_PLAN_SHA256 --silent
