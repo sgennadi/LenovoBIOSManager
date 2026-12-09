@@ -30,13 +30,14 @@ internal static class Program
         var boot=new FirmwareBootInventory("UEFI","Synthetic read-only fixture",[],null,null,null,null,[],[]);
         string[] devices=["qa.example.invalid","qb.example.invalid"];
         string folder=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        // The first five windows below have no startup native operations.
+        // The first six windows below have no startup native operations.
         // Other windows are constructed and measured without showing them;
         // in particular no initial main scan, password inspection, OU expansion
         // or live boot refresh is triggered.
         (Func<Window> Create,bool Show)[] factories=[
             (()=>new FirmwareDashboardWindow(),true),
             (()=>new PilotDashboardWindow(),true),
+            (()=>new PilotAcceptanceWindow(),true),
             (()=>new ApplicationUpdateWindow(false),true),
             (()=>new DeploymentHealthWindow(),true),
             (()=>new FirmwareInfrastructureWindow(),true),
@@ -64,6 +65,19 @@ internal static class Program
             (()=>new WimPreparationWindow(),false),
             (()=>new WinPeIsoBuilderWindow("",folder),false)
         ];
+        var acceptanceCase=PilotAcceptance.RequiredCases().First();
+        var acceptanceEditor=new PilotAcceptanceItemEditor(acceptanceCase,new(acceptanceCase.Id,"NotTested",null,null,null,[]));
+        Assert(acceptanceEditor.Build().Outcome=="NotTested","acceptance editor starts untested");
+        acceptanceEditor.Outcome="Pass";acceptanceEditor.Tested="2026-01-01T12:00:00+02:00";
+        acceptanceEditor.Environment="Synthetic";acceptanceEditor.Notes="Fixture only";acceptanceEditor.Digests=new string('A',64);
+        Assert(acceptanceEditor.Build().TestedUtc?.Offset==TimeSpan.FromHours(2)&&
+            acceptanceEditor.Build().EvidenceSha256.Length==1,"acceptance editor preserves actual offset and evidence digest");
+        acceptanceEditor.Tested="2026-01-01 12:00";bool ambiguousDate=false;
+        try{_=acceptanceEditor.Build();}catch(System.IO.InvalidDataException){ambiguousDate=true;}
+        Assert(ambiguousDate,"acceptance editor rejects ambiguous local time");
+        acceptanceEditor.Reset();
+        Assert(acceptanceEditor.Build().Outcome=="NotTested"&&acceptanceEditor.Build().TestedUtc is null&&
+            acceptanceEditor.Build().EvidenceSha256.Length==0,"explicit reset clears claims");
         int layouts=0,shown=0;
         try
         {
