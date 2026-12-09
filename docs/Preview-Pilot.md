@@ -49,3 +49,7 @@ Disposable Windows CI explicitly opts in to a uniquely named temporary encrypted
 ## Effective local client ACL integration
 
 On a standalone disposable Windows CI runner only, the opt-in fixture creates two unique temporary nonadministrator local accounts with random ephemeral passwords, obtains local network-logon tokens, and performs real NTFS file operations with each impersonated token. It checks own-folder delivery and readback, forbidden root enumeration/writes, subfolder creation and folder deletion, sibling directory and report access, and administrator readback. It removes its own directories and accounts. No domain identity, group membership or authentication policy is changed. This proves effective local NTFS isolation only, not domain machine-account or remote SMB authentication.
+
+## Effective SMB client access integration
+
+The same CI-only client ACL fixture also runs with two new real local accounts and outbound credentials, against a uniquely named temporary encrypted loopback UNC share configured by the production WMI and ACL helpers. It repeats effective access and isolation checks through SMB. The server-side open-file record must match the exact test account and physical report path; the matching SMB session must report encryption. No domain accounts, persistent shares, authentication policy or firewall settings are changed. The fixture cleans up only its own accounts, share and folders. This does not prove remote-client Kerberos or Active Directory deployment behavior.
