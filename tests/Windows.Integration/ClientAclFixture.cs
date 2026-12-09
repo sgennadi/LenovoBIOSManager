@@ -177,7 +177,7 @@ internal static class ClientAclFixture
                 {
                     AsClient(token,sid,()=>handle=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.Read));
                     string expected=Path.Combine(localFolder,Path.GetFileName(file));
-                    using var search=new ManagementObjectSearcher(scope,new ObjectQuery("SELECT Path,ClientUserName,SessionId FROM MSFT_SmbOpenFile"));
+                    using var search=new ManagementObjectSearcher(scope,new ObjectQuery("SELECT Path,ClientUserName,SessionId,Encrypted FROM MSFT_SmbOpenFile"));
                     using var rows=search.Get();
                     ulong? session=null;
                     int count=0;
@@ -189,10 +189,12 @@ internal static class ClientAclFixture
                         string actual=Convert.ToString(row["ClientUserName"])??"";
                         Assert(actual.Equals(Environment.MachineName+"\\"+account,StringComparison.OrdinalIgnoreCase),
                             "SMB server sees exact unprivileged fixture account");
+                        // Encryption is reported on the open file, not MSFT_SmbSession.
+                        Assert(row["Encrypted"] is true,"SMB open report handle is encrypted");
                         session=Convert.ToUInt64(row["SessionId"]);
                     }
                     Assert(count==1&&session.HasValue,"SMB server confirms actual open report handle");
-                    using var sessions=new ManagementObjectSearcher(scope,new ObjectQuery("SELECT SessionId,ClientUserName,Encrypted FROM MSFT_SmbSession"));
+                    using var sessions=new ManagementObjectSearcher(scope,new ObjectQuery("SELECT SessionId,ClientUserName,Dialect FROM MSFT_SmbSession"));
                     using var sessionRows=sessions.Get();
                     int matched=0;
                     foreach(ManagementObject row in sessionRows)
@@ -202,9 +204,10 @@ internal static class ClientAclFixture
                         matched++;
                         Assert(string.Equals(Convert.ToString(row["ClientUserName"]),Environment.MachineName+"\\"+account,StringComparison.OrdinalIgnoreCase),
                             "SMB session identity matches report client");
-                        Assert(row["Encrypted"] is true,"SMB session reports encryption");
+                        string dialect=Convert.ToString(row["Dialect"])??"";
+                        Assert(dialect.StartsWith("3",StringComparison.Ordinal),"SMB session negotiated SMB 3.x");
                     }
-                    Assert(matched==1,"one matching encrypted SMB session");
+                    Assert(matched==1,"one matching SMB session for encrypted report handle");
                 }
                 finally{handle?.Dispose();}
             }
