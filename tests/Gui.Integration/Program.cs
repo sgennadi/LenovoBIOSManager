@@ -149,7 +149,15 @@ internal static class Program
                 }
             }
             App.ApplyTheme("System");
-            ExerciseAcceptanceEditor();
+            // This console STA fixture does not call Application.Run. Install
+            // the same dispatcher synchronization context that normal WPF
+            // input callbacks have, so async event continuations return to the
+            // owning UI thread instead of the thread pool.
+            var previousContext=System.Threading.SynchronizationContext.Current;
+            System.Threading.SynchronizationContext.SetSynchronizationContext(
+                new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
+            try{ExerciseAcceptanceEditor();}
+            finally{System.Threading.SynchronizationContext.SetSynchronizationContext(previousContext);}
             Console.WriteLine($"PASS: {factories.Length} window types, {layouts} logical layout measurements, {shown} native window/theme opens. Local acceptance editor workflow tested separately; no firmware or deployment buttons clicked.");
         }
         finally{app.Shutdown();}
@@ -180,6 +188,9 @@ internal static class Program
             void Click(string name)
             {
                 var button=B(name);Assert(button.IsEnabled,"acceptance action enabled: "+name);
+                Assert(button.Dispatcher.CheckAccess()&&
+                    System.Threading.SynchronizationContext.Current is DispatcherSynchronizationContext,
+                    "acceptance action executes on dispatcher context");
                 button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent,button));Pump();
             }
             void Enter(string name,string value)
