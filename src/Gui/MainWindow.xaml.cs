@@ -34,6 +34,7 @@ public partial class MainWindow : Window
         DashboardButton.IsEnabled = !busy;
         ClientSetupButton.IsEnabled = !busy;
         HealthButton.IsEnabled = !busy;
+        PilotDashboardButton.IsEnabled = !busy;
         AppUpdateButton.IsEnabled = !busy;
         ThemePicker.IsEnabled = !busy;
         PasswordButton.IsEnabled = !busy && !writeAttempted;
@@ -104,6 +105,10 @@ public partial class MainWindow : Window
         var dialog=new ApplicationUpdateWindow(!writeAttempted){Owner=this};
         dialog.ShowDialog();
         if(dialog.VersionStarted)Close();
+    }
+    private void PilotDashboardClick(object sender,RoutedEventArgs e)
+    {
+        if(!busy)new PilotDashboardWindow(){Owner=this}.ShowDialog();
     }
     private void HealthClick(object sender,RoutedEventArgs e)
     {

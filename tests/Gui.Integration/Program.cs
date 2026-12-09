@@ -30,12 +30,13 @@ internal static class Program
         var boot=new FirmwareBootInventory("UEFI","Synthetic read-only fixture",[],null,null,null,null,[],[]);
         string[] devices=["qa.example.invalid","qb.example.invalid"];
         string folder=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        // The first four windows below have no startup native operations.
+        // The first five windows below have no startup native operations.
         // Other windows are constructed and measured without showing them;
         // in particular no initial main scan, password inspection, OU expansion
         // or live boot refresh is triggered.
         (Func<Window> Create,bool Show)[] factories=[
             (()=>new FirmwareDashboardWindow(),true),
+            (()=>new PilotDashboardWindow(),true),
             (()=>new ApplicationUpdateWindow(false),true),
             (()=>new DeploymentHealthWindow(),true),
             (()=>new FirmwareInfrastructureWindow(),true),
@@ -83,7 +84,7 @@ internal static class Program
                         if(window is MainWindow)
                         {
                             foreach(string key in new[]{"ScanButton","FirmwareButton","DirectoryButton","DashboardButton",
-                                "AppUpdateButton","HealthButton","ClientSetupButton","PasswordButton","WimButton","BootButton",
+                                "AppUpdateButton","HealthButton","PilotDashboardButton","ClientSetupButton","PasswordButton","WimButton","BootButton",
                                 "ProfileButton","CompareButton","ExportButton","ReadChoicesButton","ApplyButton"})
                                 Assert(window.FindName(key) is Button,"main menu control "+key);
                             Assert(window.FindName("ApplyButton") is Button{IsEnabled:false},"no BIOS apply before inventory");

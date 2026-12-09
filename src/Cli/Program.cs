@@ -36,6 +36,7 @@ static int Help()
     boot-cancel <BootNNNN> --confirm
     capabilities
     pilot-evidence --silent
+    pilot-dashboard <report-folder> --silent
     pilot-domain-evidence <ReportingPlan.json> <reviewed-plan-sha256> --silent
     password-status
     firmware-check
@@ -608,6 +609,19 @@ try
         var result=PasswordManager.Inspect();
         Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));
         return result.Eligible?0:2;
+    }
+    if (args is ["pilot-dashboard",var pilotFolder,"--silent"])
+    {
+        using var cts=new CancellationTokenSource();
+        ConsoleCancelEventHandler handler=(_,e)=>{e.Cancel=true;cts.Cancel();};
+        Console.CancelKeyPress+=handler;
+        try
+        {
+            var dashboard=PilotDashboard.Import(pilotFolder,DateTimeOffset.UtcNow,cts.Token);
+            Console.WriteLine(JsonSerializer.Serialize(dashboard,Codec.Json));return dashboard.ExitCode;
+        }
+        catch(OperationCanceledException){return 130;}
+        finally{Console.CancelKeyPress-=handler;}
     }
     if (args is ["pilot-domain-evidence",var pilotDomainPlan,var pilotDomainHash,"--silent"])
     {
