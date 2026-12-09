@@ -16,7 +16,7 @@ The preview releases are not production-approved stable releases. Use a non-crit
 | Dashboard | Verify missing, stale, conflicting and observed reports are distinguished, import limits disclosed, and exports accurate. |
 | Application updates | Check preview discovery; verify approved ZIP; stage to protected directory; test switch and manual rollback without changing existing tasks. |
 
-Record pass/fail/not-tested, exact application version, OS build, model, relevant error and reproduction steps. Remove credentials, serial numbers, recovery keys and domain-specific identifying data before sharing logs. Native CI uses inert local filesystem fixtures; it does not exercise a live domain, real firmware, SMB machine authentication, production task registration or actual GUI switching. Stable requires explicit review of pilot results, not simply successful compilation.
+Record pass/fail/not-tested, exact application version, OS build, model, relevant error and reproduction steps. Remove credentials, serial numbers, recovery keys and domain-specific identifying data before sharing logs. Native CI includes isolated filesystem, temporary SYSTEM task and encrypted loopback SMB fixtures. It does not exercise a live domain, real firmware, SMB machine-account authentication, production reporting task registration or actual OS DPI switching. Stable requires explicit review of pilot results, not simply successful compilation.
 
 ## Stateful BIOS simulator
 
