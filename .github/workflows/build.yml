@@ -58,6 +58,30 @@ jobs:
           }
           # GitHub's pwsh wrapper otherwise propagates the expected last native exit code.
           exit 0
+      - name: Manual acceptance CLI integration (local fixture only)
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $root = Join-Path ([IO.Path]::GetTempPath()) ('LBM-acceptance-ci-' + [guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $root -ErrorAction Stop | Out-Null
+          try {
+            $version = '0.1.0-preview.4'
+            $hash = 'A' * 64
+            $path = Join-Path $root 'Acceptance.json'
+            $raw = & .\out\CLI\LenovoBIOSManager.Cli.exe pilot-acceptance-template $version $hash $path --silent
+            $code = $LASTEXITCODE
+            $template = ($raw -join "`n") | ConvertFrom-Json
+            if ($code -ne 0 -or $template.TestedVersion -ne $version -or $template.TestedZipSha256 -ne $hash -or $template.Items.Count -ne 15 -or @($template.Items | Where-Object Outcome -ne 'NotTested').Count -ne 0 -or -not (Test-Path -LiteralPath $path -PathType Leaf)) { throw 'Unexpected acceptance template' }
+            $raw = & .\out\CLI\LenovoBIOSManager.Cli.exe pilot-acceptance-check $path $version $hash $root --silent
+            $code = $LASTEXITCODE
+            $review = ($raw -join "`n") | ConvertFrom-Json
+            if ($code -ne 3 -or $review.ExitCode -ne 3 -or $review.Status -ne 'Incomplete' -or $review.NotTested -ne 15 -or $review.Passed -ne 0 -or $review.EvidenceVerified -ne 0 -or $review.Acceptance -ne 'ManualReviewRequired') { throw 'Untested manifest must remain incomplete' }
+            if ($review.ManifestSha256 -ne (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash) { throw 'Acceptance manifest digest mismatch' }
+            Write-Host 'Acceptance CLI integration passed: exact tested pins, create-only template and incomplete manual review.'
+          } finally {
+            Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction Stop
+          }
+          exit 0
       - name: Native Windows integration (DISM fixture and offline BCD)
         shell: pwsh
         run: ./tests/Run-WindowsIntegration.ps1 -SystemTaskFixture -SmbFixture -ClientAclFixture
