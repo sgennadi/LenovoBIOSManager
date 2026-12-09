@@ -19,7 +19,7 @@ internal sealed class PilotDashboardWindow:Window
     private readonly TextBlock summary=new(){TextWrapping=TextWrapping.Wrap,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,5,0,6)},
         status=new(){TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,5,0,4)};
     private readonly Button browse=Btn("Browse..."),refresh=Btn("Import reports"),cancel=Btn("Cancel"),
-        export=Btn("Export JSON..."),close=Btn("Close");
+        export=Btn("Export JSON..."),acceptance=Btn("Pilot acceptance..."),close=Btn("Close");
     private readonly DataGrid reports=GridFor(),models=GridFor(),issues=GridFor();
     private readonly TextBox detail=new(){IsReadOnly=true,TextWrapping=TextWrapping.Wrap,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,MinHeight=55};
     public PilotDashboardWindow()
@@ -54,13 +54,14 @@ internal sealed class PilotDashboardWindow:Window
             Margin=new Thickness(10),TextWrapping=TextWrapping.Wrap,Text="Manual acceptance still required.\n\nPhysical Lenovo read/write and reboot verification\nActual 100/150/200% DPI\nExact package and recovery review\nWinPE, Secure Boot and BitLocker recovery\nLive AD/Kerberos and server-side SMB identity/encryption\nEffective client isolation and delivery recovery\nReporting task and application update/rollback\n\nThis dashboard cannot authenticate reports, correlate computers or approve a Stable release."}}});
         Grid.SetRow(tabs,2);root.Children.Add(tabs);
         var footer=new StackPanel();footer.Children.Add(status);
-        var actions=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right};actions.Children.Add(export);actions.Children.Add(close);footer.Children.Add(actions);
+        var actions=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right};actions.Children.Add(acceptance);actions.Children.Add(export);actions.Children.Add(close);footer.Children.Add(actions);
         Grid.SetRow(footer,3);root.Children.Add(footer);Content=root;
         browse.Click+=(_,_)=>{var picker=new OpenFolderDialog{Title="Choose dedicated pilot report folder"};if(picker.ShowDialog(this)==true)folder.Text=picker.FolderName;};
         folder.TextChanged+=(_,_)=>{snapshot=null;UpdateView();status.Text="Select Import reports.";Update();};
         refresh.Click+=async(_,_)=>await ImportAsync();
         cancel.Click+=(_,_)=>{operation?.Cancel();status.Text="Cancelling import...";Update();};
         export.Click+=async(_,_)=>await ExportAsync();
+        acceptance.Click+=(_,_)=>{if(!busy)new PilotAcceptanceWindow(){Owner=this}.ShowDialog();};
         close.Click+=(_,_)=>Close();
         kind.SelectionChanged+=(_,_)=>ApplyFilter();filter.SelectionChanged+=(_,_)=>ApplyFilter();search.TextChanged+=(_,_)=>ApplyFilter();
         reports.SelectionChanged+=(_,_)=>ShowDetails();
@@ -80,7 +81,7 @@ internal sealed class PilotDashboardWindow:Window
     }
     private void Update()
     {
-        browse.IsEnabled=folder.IsEnabled=close.IsEnabled=!busy;
+        browse.IsEnabled=folder.IsEnabled=close.IsEnabled=acceptance.IsEnabled=!busy;
         refresh.IsEnabled=!busy&&!string.IsNullOrWhiteSpace(folder.Text);
         export.IsEnabled=!busy&&snapshot is not null;
         cancel.IsEnabled=operation is not null&&!operation.IsCancellationRequested;

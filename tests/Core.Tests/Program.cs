@@ -121,6 +121,20 @@ try
     bool existingRejected=false;
     try{PilotAcceptance.SaveNew(templatePath,emptyAcceptance,acceptanceNow);}catch(IOException){existingRejected=true;}
     Check(existingRejected,"acceptance template never overwrites");
+    var loadedAcceptance=PilotAcceptance.Load(templatePath,emptyAcceptance.TestedVersion,acceptanceZip,acceptanceNow);
+    Check(loadedAcceptance.Manifest.Items.Length==15&&WimReadiness.IsSha256(loadedAcceptance.Sha256),"load template with exact digest");
+    string originalEvidence=Path.Combine(acceptanceRoot,"Redacted.txt");
+    File.WriteAllBytes(originalEvidence,acceptanceEvidence);
+    string staged=PilotAcceptance.StageEvidence(originalEvidence,acceptanceRoot);
+    Check(staged==acceptanceDigest&&File.ReadAllBytes(Path.Combine(acceptanceRoot,staged+".evidence")).SequenceEqual(acceptanceEvidence),
+        "stage exact local evidence bytes by digest");
+    Check(PilotAcceptance.StageEvidence(originalEvidence,acceptanceRoot)==staged,"identical evidence reused without replacement");
+    string conflictPath=Path.Combine(acceptanceRoot,staged+".evidence");
+    File.WriteAllText(conflictPath,"conflict");
+    bool conflictRejected=false;
+    try{_=PilotAcceptance.StageEvidence(originalEvidence,acceptanceRoot);}catch(InvalidDataException){conflictRejected=true;}
+    Check(conflictRejected&&File.ReadAllText(conflictPath)=="conflict","staging refuses replacement of existing conflicting evidence");
+    File.Delete(conflictPath);
     var completePath=Path.Combine(acceptanceRoot,"Complete.json");
     PilotAcceptance.SaveNew(completePath,fullAcceptance,acceptanceNow);
     review=PilotAcceptance.Check(completePath,fullAcceptance.TestedVersion,acceptanceZip,acceptanceRoot,acceptanceNow);

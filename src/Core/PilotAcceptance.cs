@@ -112,13 +112,15 @@ public static class PilotAcceptance
         Validate(manifest,version,zip,now);
         return manifest;
     }
-    public static void SaveNew(string path,PilotAcceptanceManifest manifest,DateTimeOffset now)
+    public static string SaveNew(string path,PilotAcceptanceManifest manifest,DateTimeOffset now)
     {
         Validate(manifest,manifest.TestedVersion,manifest.TestedZipSha256,now);
         byte[] bytes=JsonSerializer.SerializeToUtf8Bytes(manifest,Codec.Json);
         Require(bytes.Length<=MaxManifestBytes,"Acceptance manifest size outside limit.");
-        using var output=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None);
+        var file=new FileInfo(Path.GetFullPath(path));RequireFolder(file.Directory!);
+        using var output=new FileStream(file.FullName,FileMode.CreateNew,FileAccess.Write,FileShare.None);
         output.Write(bytes);output.Flush(true);
+        return Convert.ToHexString(SHA256.HashData(bytes));
     }
     private static void RequireRegular(FileSystemInfo info)
     {
@@ -127,24 +129,55 @@ public static class PilotAcceptance
     }
     private static void RequireFolder(DirectoryInfo folder)
     {
-        // Inspect each existing ancestor; trusted local workspace only.
+        // Reject remote/device paths before touching the filesystem. The local
+        // workspace must be trusted; this is not a sandbox against concurrent changes.
+        if(OperatingSystem.IsWindows())
+        {
+            string root=folder.Root.FullName;
+            if(root.Length!=3||!char.IsAsciiLetter(root[0])||root[1]!=':'||root[2]!='\\'||
+                new DriveInfo(root).DriveType!=DriveType.Fixed)
+                throw new InvalidDataException("Fixed local evidence workspace required.");
+        }
         for(DirectoryInfo? d=folder;d is not null;d=d.Parent)RequireRegular(d);
-        if(OperatingSystem.IsWindows()&&new DriveInfo(folder.Root.FullName).DriveType!=DriveType.Fixed)
-            throw new InvalidDataException("Fixed local evidence workspace required.");
+    }
+    private static byte[] ReadLocal(string path,long max)
+    {
+        var file=new FileInfo(Path.GetFullPath(path));
+        RequireFolder(file.Directory!);RequireRegular(file);
+        using var input=new FileStream(file.FullName,FileMode.Open,FileAccess.Read,FileShare.Read);
+        Require(input.Length>0&&input.Length<=max,"Local evidence or manifest size outside limit.");
+        byte[] bytes=new byte[(int)input.Length];input.ReadExactly(bytes);
+        Require(input.ReadByte()==-1,"Local file grew while reading.");
+        return bytes;
+    }
+    public static (PilotAcceptanceManifest Manifest,string Sha256) Load(string manifestPath,string version,string zip,DateTimeOffset now)
+    {
+        byte[] bytes=ReadLocal(manifestPath,MaxManifestBytes);
+        return (Decode(bytes,version,zip,now),Convert.ToHexString(SHA256.HashData(bytes)));
+    }
+    // Explicitly selected, already redacted local evidence only. The same
+    // bytes are hashed and copied; existing content is never replaced.
+    public static string StageEvidence(string source,string evidenceDirectory)
+    {
+        byte[] bytes=ReadLocal(source,MaxEvidenceBytes);
+        string digest=Convert.ToHexString(SHA256.HashData(bytes));
+        var folder=new DirectoryInfo(Path.GetFullPath(evidenceDirectory));RequireFolder(folder);
+        string path=Path.Combine(folder.FullName,digest+".evidence");
+        if(File.Exists(path))
+        {
+            if(!bytes.AsSpan().SequenceEqual(ReadLocal(path,MaxEvidenceBytes)))
+                throw new InvalidDataException("Existing evidence differs; no replacement attempted.");
+            return digest;
+        }
+        using var output=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None);
+        output.Write(bytes);output.Flush(true);
+        return digest;
     }
     public static PilotAcceptanceReview Check(string manifestPath,string version,string zip,string evidenceDirectory,
         DateTimeOffset now,CancellationToken token=default)
     {
-        var file=new FileInfo(Path.GetFullPath(manifestPath));
-        RequireFolder(file.Directory!);RequireRegular(file);
-        byte[] bytes;
-        using(var input=new FileStream(file.FullName,FileMode.Open,FileAccess.Read,FileShare.Read))
-        {
-            Require(input.Length is >0 and <=MaxManifestBytes,"Acceptance manifest size outside limit.");
-            bytes=new byte[(int)input.Length];input.ReadExactly(bytes);
-            Require(input.ReadByte()==-1,"Acceptance manifest grew while reading.");
-        }
-        var manifest=Decode(bytes,version,zip,now);
+        var loaded=Load(manifestPath,version,zip,now);
+        var manifest=loaded.Manifest;
         var folder=new DirectoryInfo(Path.GetFullPath(evidenceDirectory));RequireFolder(folder);
         var checkedEvidence=new Dictionary<string,bool>(StringComparer.Ordinal);
         bool Verify(string digest)
@@ -180,6 +213,6 @@ public static class PilotAcceptance
                 verified?"BytesMatched":"MissingOrChanged"));
         }
         return new(manifest.TestedVersion,manifest.TestedZipSha256.ToUpperInvariant(),
-            Convert.ToHexString(SHA256.HashData(bytes)),rows.ToArray());
+            loaded.Sha256,rows.ToArray());
     }
 }
