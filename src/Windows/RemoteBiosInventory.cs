@@ -55,9 +55,29 @@ public static partial class RemoteBiosInventory
     }
     public static RemoteInventoryReport Scan(string target)
     {
+        using var credential=RemoteDomainSession.Acquire();
+        return ScanCore(target,credential);
+    }
+
+    // The manually entered address is resolved before any credential use.
+    // WMI always connects to and authenticates a domain computer FQDN.
+    public static RemoteInventoryReport ScanManual(string requested,string? domainHint=null)
+    {
+        using var credential=RemoteDomainSession.Acquire();
+        var resolved=ManualRemoteTarget.Resolve(requested,
+            domainHint??Environment.GetEnvironmentVariable("USERDNSDOMAIN"),credential?.Account.Domain,
+            address=>System.Net.Dns.GetHostEntry(address).HostName,host=>System.Net.Dns.GetHostAddresses(host));
+        if(resolved.Target is not string target||resolved.Status!="Ready")
+            return new(resolved.Status,resolved.Message,resolved.Requested);
+        var result=ScanCore(target,credential);
+        return resolved.Requested.Equals(target,StringComparison.OrdinalIgnoreCase)?result:
+            result with{Message="Requested "+resolved.Requested+"; Kerberos target "+target+". "+result.Message};
+    }
+
+    private static RemoteInventoryReport ScanCore(string target,RemoteDomainCredential? credential)
+    {
         if(!DirectoryInventoryPolicy.ValidFqdn(target))
             return new("Blocked","A domain computer FQDN is required; no IP, UNC path or arbitrary WMI namespace.",target);
-        using var credential=RemoteDomainSession.Acquire();
         if(credential is not null&&!credential.Account.Allows(target))
             return new("Blocked","Target is outside the selected domain session. No credential sent.",target);
         string stage=@"root\cimv2: connect (DCOM/Kerberos)";

@@ -11,7 +11,9 @@ namespace LenovoBiosManager.Gui;
 
 internal sealed class DirectoryInventoryWindow:Window
 {
-    private readonly TextBox controller=new(){Text="auto"},prefix=new(),baseDn=new(),host=new();
+    private readonly TextBox controller=new(){Text="auto"},prefix=new(),baseDn=new(),host=new(){MaxLength=253};
+    private readonly Func<string,string?,RemoteInventoryReport> scanManual;
+    private bool synchronizingSelection;
     private readonly TextBlock status=new(){TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,6,0,6)};
     private readonly DataGrid computers=new(){AutoGenerateColumns=false,IsReadOnly=true,CanUserAddRows=false,
         SelectionMode=DataGridSelectionMode.Extended,EnableRowVirtualization=true,MinHeight=100};
@@ -31,8 +33,10 @@ internal sealed class DirectoryInventoryWindow:Window
     private bool busy;
     private DirectoryInventoryReport? directory;
 
-    public DirectoryInventoryWindow()
+    public DirectoryInventoryWindow():this(RemoteBiosInventory.ScanManual){}
+    internal DirectoryInventoryWindow(Func<string,string?,RemoteInventoryReport> scanManual)
     {
+        this.scanManual=scanManual;
         Title="Remote / Active Directory — inventory";
         Width=920;Height=690;MinWidth=500;MinHeight=450;
         WindowStartupLocation=WindowStartupLocation.CenterOwner;UseLayoutRounding=true;FontSize=13;
@@ -42,7 +46,7 @@ internal sealed class DirectoryInventoryWindow:Window
             root.RowDefinitions.Add(new RowDefinition{Height=height});
         var heading=new StackPanel();
         heading.Children.Add(new TextBlock{Text="Remote BIOS inventory",FontSize=22,FontWeight=FontWeights.SemiBold});
-        heading.Children.Add(new TextBlock{Text="Select computers and scope first. Search AD and Read BIOS are separate explicit read actions.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,3,0,8)});
+        heading.Children.Add(new TextBlock{Text="Enter a computer name or IP directly, or select computers from AD. Only Read BIOS starts inventory.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,3,0,8)});
         sessionInfo.Text=RemoteDomainSession.Description;
         heading.Children.Add(sessionInfo);root.Children.Add(heading);
         AddField("Domain controller (auto or FQDN)",controller);
@@ -66,6 +70,10 @@ internal sealed class DirectoryInventoryWindow:Window
         Grid.SetRow(computers,2);root.Children.Add(computers);
         var scanArea=new StackPanel{Margin=new Thickness(0,8,0,6)};
         scanArea.Children.Add(targetInfo);
+        System.Windows.Automation.AutomationProperties.SetAutomationId(host,"ManualComputerTarget");
+        System.Windows.Automation.AutomationProperties.SetName(host,"Computer name, FQDN or IP address");
+        System.Windows.Automation.AutomationProperties.SetAutomationId(scan,"ReadRemoteBios");
+        host.ToolTip="Computer name, FQDN, IPv4 or IPv6. IP requires matching reverse/forward DNS for Kerberos.";
         var scanRow=new DockPanel();
         DockPanel.SetDock(scan,Dock.Right);scanRow.Children.Add(scan);scanRow.Children.Add(host);
         parallelOptions.Children.Add(new TextBlock{Text="Parallel queries",VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,3,8,3)});
@@ -78,11 +86,26 @@ internal sealed class DirectoryInventoryWindow:Window
         Grid.SetRow(actions,5);root.Children.Add(actions);Content=root;
         foreach(var input in new[]{controller,prefix,baseDn})
             input.TextChanged+=(_,_)=>{directory=null;computers.ItemsSource=null;host.Clear();Update();};
-        host.TextChanged+=(_,_)=>Update();
+        host.TextChanged+=(_,_)=>{
+            // Editing the manual target must not leave an unrelated AD
+            // selection eligible for fleet operations.
+            if(!synchronizingSelection&&computers.SelectedItems.Count>0)
+            {
+                synchronizingSelection=true;
+                try{computers.UnselectAll();}finally{synchronizingSelection=false;}
+            }
+            Update();
+        };
         computers.SelectionChanged+=(_,_)=>{
-            if(computers.SelectedItems.Count==1&&computers.SelectedItem is DirectoryComputer item&&directory?.Domain is string domain&&
-                DirectoryInventoryPolicy.Eligible(item,domain))host.Text=item.DnsHostName;
-            else host.Clear();
+            if(synchronizingSelection)return;
+            synchronizingSelection=true;
+            try
+            {
+                if(computers.SelectedItems.Count==1&&computers.SelectedItem is DirectoryComputer item&&directory?.Domain is string domain&&
+                    DirectoryInventoryPolicy.Eligible(item,domain))host.Text=item.DnsHostName;
+                else host.Clear();
+            }
+            finally{synchronizingSelection=false;}
             Update();
         };
         session.Click+=(_,_)=>{
@@ -113,7 +136,7 @@ internal sealed class DirectoryInventoryWindow:Window
         compliance.Click+=(_,_)=>{if(!busy)new FleetComplianceWindow(){Owner=this}.ShowDialog();};
         close.Click+=(_,_)=>Close();
         Closing+=(_,e)=>{if(busy){e.Cancel=true;status.Text="A network query is still running."; }};
-        status.Text="Discover the current domain, browse an OU, or enter a target FQDN. No automatic host scans.";
+        status.Text="Enter a computer name or IP, or search AD. No automatic DNS or BIOS scan while typing.";
         Update();
     }
 
@@ -131,7 +154,7 @@ internal sealed class DirectoryInventoryWindow:Window
     private void Update()
     {
         fields.IsEnabled=computers.IsEnabled=!busy;
-        host.IsEnabled=!busy&&computers.SelectedItems.Count<=1;
+        host.IsEnabled=!busy;
         bool validController=controller.Text.Trim().Equals("auto",StringComparison.OrdinalIgnoreCase)||
             DirectoryInventoryPolicy.ValidFqdn(controller.Text.Trim());
         discover.IsEnabled=browse.IsEnabled=!busy&&validController;
@@ -140,7 +163,7 @@ internal sealed class DirectoryInventoryWindow:Window
         bool multiple=computers.SelectedItems.Count>1;
         var readTargets=ReadTargets(selected,multiple);
         targetInfo.Text=multiple?$"{selected.Length} eligible selected computers. No read until you click Read BIOS.":
-            "Selected computer or explicit FQDN";
+            "Computer name / FQDN / IP address (manual entry or AD selection)";
         string label=multiple?$"Read BIOS ({selected.Length})":"Read BIOS";
         if(!Equals(System.Windows.Automation.AutomationProperties.GetName(scan),label))
             UiBrand.IconButton(scan,"\uE9F9",label);
@@ -164,7 +187,7 @@ internal sealed class DirectoryInventoryWindow:Window
     {
         if(multiple)return selected;
         string target=host.Text.Trim();
-        return DirectoryInventoryPolicy.ValidFqdn(target)?[target]:[];
+        return ManualRemoteTarget.ValidInput(target)?[target]:[];
     }
     private void Begin(string message){busy=true;report.Clear();status.Text=message;Update();}
     private void ShowReport(object value)=>report.Text=JsonSerializer.Serialize(value,Codec.Json);
@@ -239,10 +262,11 @@ internal sealed class DirectoryInventoryWindow:Window
             return;
         }
         string target=targets[0];
-        Begin("Reading remote hardware identity and Lenovo BIOS settings: "+target);
+        string? domainHint=directory?.Domain??authenticatedContext?.Domain??Environment.GetEnvironmentVariable("USERDNSDOMAIN");
+        Begin("Resolving target and reading BIOS: "+target);
         try
         {
-            var result=await Task.Run(()=>RemoteBiosInventory.Scan(target));
+            var result=await Task.Run(()=>scanManual(target,domainHint));
             ShowReport(result);
             status.Text=result.Status+": "+result.Message;
         }

@@ -2,6 +2,7 @@
 
 ## 0.1.0-preview.6
 
+- Accept manual remote name/FQDN/IP entry in GUI and single-target silent CLI; validate DNS identity and preserve Kerberos without implicit scans or authentication fallback.
 - Add session-only global and local-device SVP selection to protected local GUI operations; prompt for an individual candidate on authorization rejection without retrying firmware.
 - Add session-only alternate domain credentials for Kerberos AD and remote inventory.
 - Diagnose WMI failures by namespace, stage and HRESULT; normalize single-line diagnostics.

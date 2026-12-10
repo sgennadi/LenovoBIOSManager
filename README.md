@@ -4,6 +4,7 @@ Independent, unofficial C# implementation for local Lenovo firmware inventory. N
 
 ## Changes in preview.6
 
+- Manual remote computer entry by short name, FQDN, IPv4 or IPv6, without AD search. Short names use a known AD DNS domain; IPs require a reverse name that resolves back to the input address. Preserve explicit Kerberos and remote identity verification; no scan while editing or selecting.
 - Shared GUI BIOS Password session, independent of Windows domain credentials: global default and this-computer override for supported local single-setting, profile and existing-SVP rotation operations. Individual password requested after a firmware authorization rejection; no automatic second attempt.
 - Global GUI Domain Session: one validated domain account for AD discovery, OU navigation, search and remote WMI inventory. Session-only password, exact DNS domain scope, signed/sealed Kerberos LDAP and WMI packet privacy; no authentication downgrade or persisted password.
 - Remote WMI diagnostics identify the failed stage, namespace and HRESULT without raw credential-bearing error text.
@@ -424,12 +425,18 @@ Open **Remote / AD** on the main window, or use:
 
     LenovoBIOSManager.Cli.exe ad-search dc.example.invalid PC- "OU=Clients,DC=example,DC=invalid" --silent
     LenovoBIOSManager.Cli.exe remote-scan pc01.example.invalid --silent
+    LenovoBIOSManager.Cli.exe remote-scan pc01 --silent
+    LenovoBIOSManager.Cli.exe remote-scan 192.0.2.10 --silent
 
-The directory lookup uses the current Windows credentials, explicit Kerberos on LDAP port 389 with signing and sealing, and no referrals or anonymous/NTLM fallback. Specify the actual DC FQDN and a nonempty literal computer-name prefix; optional base DN must be within the server's default naming context. Search is bounded to 200 objects; limited, duplicate or ambiguous results are flagged Partial. Disabled accounts, missing FQDNs and inconsistent names cannot be selected from the table for a remote query. Explicit target FQDN entry remains available. AD inventory is not a live hardware or availability test.
+The directory lookup uses the current Windows credentials, explicit Kerberos on LDAP port 389 with signing and sealing, and no referrals or anonymous/NTLM fallback. Specify the actual DC FQDN and a nonempty literal computer-name prefix; optional base DN must be within the server's default naming context. Search is bounded to 200 objects; limited, duplicate or ambiguous results are flagged Partial. Disabled accounts, missing FQDNs and inconsistent names cannot be selected from the table for a remote query. Direct computer name, FQDN or IP entry is available without AD search. AD inventory is not a live hardware or availability test.
 
 Remote inventory connects to the requested computer with WMI/DCOM Packet Privacy and explicit Kerberos authority. It reads Windows identity first and requires a domain-joined host name matching the selected FQDN. Only identified Lenovo devices receive fixed read queries in root\wmi. The report contains model, product family, BIOS version, WMI classes, settings and password state; unavailable fields are marked partial. No remote method invocation, BIOS write, process launch, reboot, firewall or service changes; no local fallback. Requires existing authorized WMI/DCOM permissions, DNS/Kerberos and domain firewall configuration. WMI/DCOM timeouts are best effort, not a guaranteed whole-query deadline. Optional session-only domain credentials are available through Domain Session in the GUI; no password is persisted. Separate CLI invocations and local/SYSTEM operations still use their existing Windows identity. Scan operates one target at a time and never automatically scans the discovered list. JSON output can be copied or exported without overwriting existing files. Directory and BIOS reports may contain internal infrastructure details.
 
 Exit codes: 0 complete, 2 unavailable/blocked or non-Lenovo, 3 partial. The CLI is noninteractive. CI tests input and identity policies, but an actual domain and remote Lenovo WMI connection are not yet validated. This is not remote BIOS mutation support.
+
+### Manual remote computer entry
+
+Use the computer field in Remote / AD and click Read BIOS. The same single-target input forms are supported by remote-scan --silent. No AD search is needed. A short name is qualified with the selected domain session, authenticated AD context or Windows USERDNSDOMAIN; if none is known, use the full name. An IPv4 or IPv6 address requires reverse DNS to return a valid computer FQDN and forward DNS to include the requested IP. The report names the actual authenticated FQDN and, when different, the requested input. DNS agreement is a prerequisite, not a guarantee of an immutable address binding: WMI connects by name and independently authenticates the Kerberos HOST principal and reported Windows identity. Incorrect/missing PTR, scope mismatch or failed identity validation blocks inventory. No direct-IP WMI, NTLM fallback, workgroup authentication, subnet/range scanning, remote firmware write or local fallback. Batch/deployment inputs still require their existing explicit FQDN/AD selection policies. Changing the manual target clears old AD selection; typing and selecting never start a read.
 
 ### Domain Session (GUI)
 

@@ -10,7 +10,7 @@ static int Help()
     ad-discover [auto|DC-FQDN] --silent
     ad-ou <auto|DC-FQDN> [base-DN] --silent
     ad-search <auto|DC-FQDN> <computer-prefix> [base-DN] --silent
-    remote-scan <computer-FQDN> --silent
+    remote-scan <computer-name|FQDN|IP> --silent
     remote-scan-batch <targets.json> [--parallel <1-8>] --silent
     fleet-profile-plan <targets.json> <profile.json> <new-manifest.json> [--existing-svp] --silent
     fleet-profile-apply <manifest.json> <approved-sha256> <local-journal-parent> [--stdin] --silent
@@ -296,7 +296,7 @@ try
     }
     if(args is ["remote-scan",var remoteTarget,"--silent"])
     {
-        var result=RemoteBiosInventory.Scan(remoteTarget);
+        var result=RemoteBiosInventory.ScanManual(remoteTarget);
         Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));
         return result.Status=="Complete"?0:result.Status=="Partial"?3:2;
     }
