@@ -8,6 +8,11 @@ public partial class App : Application
         ApplyTheme(PreferenceStore.Theme);
         base.OnStartup(e);
     }
+    protected override void OnExit(ExitEventArgs e)
+    {
+        LenovoBiosManager.Windows.RemoteDomainSession.Clear();
+        base.OnExit(e);
+    }
     internal static void ApplyTheme(string theme)
     {
 #pragma warning disable WPF0001

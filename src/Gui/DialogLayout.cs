@@ -25,6 +25,9 @@ internal static class DialogLayout
         if(sender is not Window window||!ReferenceEquals(e.OriginalSource,window)||
             (bool)window.GetValue(InitializedProperty))return;
         window.SetValue(InitializedProperty,true);
+        if(window.Icon is null)window.Icon=UiBrand.Icon;
+        string suffix=" | "+UiBrand.Version;
+        if(!window.Title.EndsWith(suffix,StringComparison.Ordinal))window.Title+=suffix;
         if(window.ReadLocalValue(Control.FontFamilyProperty)==DependencyProperty.UnsetValue)
             window.SetCurrentValue(Control.FontFamilyProperty,UiFont);
         if(window.ReadLocalValue(Control.FontSizeProperty)==DependencyProperty.UnsetValue)
