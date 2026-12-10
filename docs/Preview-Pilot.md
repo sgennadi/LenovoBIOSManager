@@ -34,7 +34,7 @@ Native Windows CI also submits an actual generated reporting task to Task Schedu
 
 ## WPF smoke tests
 
-Windows CI runs an STA WPF integration executable against the actual GUI assembly. It constructs all 29 known window types using inert fixture inputs, verifies main menu controls, measures three logical work-area sizes with System/Light/Dark themes, and opens six safe windows through native HWNDs. The selected windows are also rendered to memory at 96 and 192 DPI; this is not actual operating-system DPI switching, visual clipping inspection or full UI automation. No operational button is clicked. Windows with automatic WMI/LDAP/boot reads are constructed without showing them. The disposable CI profile may load or save GUI preferences. No firmware actions, network discovery, task registration or boot changes are intended.
+Windows CI runs an STA WPF integration executable against the actual GUI assembly. It constructs all 29 known window types using inert fixture inputs, verifies main menu controls, measures three logical work-area sizes with System/Light/Dark themes, and opens six safe windows through native HWNDs. The selected windows are also rendered to memory at 96 and 192 DPI; this is not actual operating-system DPI switching, visual clipping inspection or full UI automation. No firmware or deployment action is clicked; the local acceptance workflow is exercised separately. Windows with automatic WMI/LDAP/boot reads are constructed without showing them. The disposable CI profile may load or save GUI preferences. No firmware actions, network discovery, task registration or boot changes are intended.
 
 Preview.2 incorporates the native Task Scheduler fixes found in builds #73 and #74. Build #75 passed the corrected validation-only path, simulated tests and WPF smoke tests. This establishes neither actual task registration nor real hardware acceptance.
 
@@ -69,7 +69,7 @@ Record the remaining manual pilot results separately: real GUI scaling, controll
 
 ## Read-only domain pilot evidence
 
-Use the preview.4 CLI and the original, unexpired reviewed infrastructure plan:
+Use the preview.4 or later CLI and the original, unexpired reviewed infrastructure plan:
 
     LenovoBIOSManager.Cli.exe pilot-domain-evidence ReportingPlan.json REVIEWED_PLAN_SHA256 --silent
 
@@ -85,7 +85,7 @@ Collect original JSON outputs in one dedicated trusted local folder (do not mix 
 
 The Windows workflow additionally runs the published self-contained CLI against the hosted non-Lenovo VM. It checks the actual hardware observation and application version, rejects a missing reporting plan without reaching identity/LDAP/SMB, then imports both original reports and a byte-identical duplicate. The resulting dashboard must show two non-observed reports, one duplicate, no import errors and ManualReviewRequired. This exercises the native CLI boundary, not live Kerberos, physical Lenovo or manual acceptance.
 
-## Manual pilot acceptance manifest (development)
+## Manual pilot acceptance manifest (preview.5)
 
 Use an independently reviewed ZIP hash for the exact tested version (not the currently running checker version). Generate a new template with pilot-acceptance-template; it starts with 15 NotTested cases. After testing on the dedicated pilot equipment, edit Outcome to Pass or Fail, set TestedUtc to the actual test time in ISO 8601 with offset, Environment to the model/OS/build or relevant server/client environment, Notes to redacted results and reproduction details, and EvidenceSha256 to one to three exact SHA-256 digests. Leave untested entries unchanged. No skip or automatic pass is supported. Record real evidence separately; do not insert secrets, recovery keys, domain identifiers or serials. Evidence can predate template creation but must not be dated in the future.
 
@@ -98,3 +98,7 @@ The graphical editor is accessible from Pilot Results → Pilot acceptance. It p
 ## Local acceptance editor integration
 
 Windows WPF CI exercises the actual Pilot Acceptance window, control bindings and click handlers, with only file selection and discard confirmation substituted by disposable fixture paths. It creates, edits, stages evidence, saves, reopens, detects changed bytes, preserves the previous manifest and rejects an externally changed manifest. The CLI integration checks an all-NotTested template, exact manifest digest and ManualReviewRequired. These local synthetic fixtures do not establish hardware acceptance, live domain, production deployment or real OS DPI transitions.
+
+## Preview.5 release scope
+
+The manual acceptance editor and CLI are included in preview.5. Build #106 validated the feature branch's native WPF local workflow and CLI after restoring the dispatcher context for the console test. The release requires its own successful main build. No physical or live-domain result is implied by these checks. All 15 new acceptance cases remain NotTested until actual tests are recorded; no evidence can automatically authorize Stable.

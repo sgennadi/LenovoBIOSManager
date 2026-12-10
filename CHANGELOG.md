@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.0-preview.5
+
+- Add the version- and ZIP-digest-bound 15-case manual pilot acceptance manifest and local evidence verification.
+- Add WPF acceptance editor with explicit case outcomes, exact tested timestamps, redacted evidence staging, create-only saves and checks of the exact saved manifest.
+- Exercise native WPF controls, bindings and local click handlers with disposable fixtures; correct the console STA fixture dispatcher synchronization context.
+- Add published CLI template and incomplete acceptance integration; retain all existing native and simulated firmware checks.
+- Expand WPF coverage to 29 window types. Keep manual Stable approval mandatory; no firmware authorization or reboot changes.
+
 ## 0.1.0-preview.4
 
 - Add bounded read-only hardware and domain pilot evidence commands.
