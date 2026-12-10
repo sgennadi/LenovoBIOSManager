@@ -5,6 +5,8 @@ namespace LenovoBiosManager.Core;
 public sealed record ProfileApplyResult(string Status,string Message,int StagedCount,
     bool SaveAcknowledged,string? BackupPath=null)
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool AuthenticationRejected{get;init;}
     public bool RequiresReview=>Status is "StageFailed" or "AuthenticationFailed" or "SaveFailed" or "UnknownWriteState" or "SavedPendingReboot";
 }
 public static class ProfileApplyPolicy
@@ -78,7 +80,8 @@ public sealed class ProfileApplyService(IBiosProvider provider)
         int staged=0;
         bool attempted=false,saveAcknowledged=false,owned=false;
         using var mutex=new Mutex(false,@"Global\LenovoBiosManager_Preview_Write");
-        ProfileApplyResult Result(string status,string message)=>new(status,message,staged,saveAcknowledged,backup);
+        ProfileApplyResult Result(string status,string message,bool rejected=false)=>
+            new ProfileApplyResult(status,message,staged,saveAcknowledged,backup){AuthenticationRejected=rejected};
         try
         {
             try{owned=mutex.WaitOne(TimeSpan.Zero);}
@@ -127,18 +130,24 @@ public sealed class ProfileApplyService(IBiosProvider provider)
                     session.Stage(capability!.Mode=="Opcode"?$"{change.Name},{change.Desired}":
                         $"{change.Name},{change.Desired},{password},ascii,us");
                 if(!Policy.Success(stageResult))
-                    return Record(Result("StageFailed","Firmware did not acknowledge a stage. Save was not called. Pending settings may remain; inspect before restart/retry."));
+                    return Record(Result("StageFailed","Firmware did not acknowledge a stage. Save was not called. Pending settings may remain; inspect before restart/retry.",
+                        protectedWrite&&FirmwareAuthentication.IsAccessDenied(stageResult)));
                 staged++;
             }
             // Lenovo recommends a single Save at the end of a multi-setting
             // session. This is NOT an atomic transaction or guaranteed rollback.
-            if(session is not null&&capability!.Mode=="Opcode"&&
-                !Policy.Success(session.Authenticate($"WmiOpcodePasswordAdmin:{password};")))
-                return Record(Result("AuthenticationFailed","Firmware did not acknowledge SVP authorization. Save was not called; inspect pending state."));
+            if(session is not null&&capability!.Mode=="Opcode")
+            {
+                string auth=session.Authenticate($"WmiOpcodePasswordAdmin:{password};");
+                if(!Policy.Success(auth))
+                    return Record(Result("AuthenticationFailed","Firmware did not acknowledge SVP authorization. Save was not called; inspect pending state.",
+                        FirmwareAuthentication.IsAccessDenied(auth)));
+            }
             string saveResult=session is null?provider.Save():
                 session.Save(capability!.Mode=="Opcode"?null:$"{password},ascii,us");
             if(!Policy.Success(saveResult))
-                return Record(Result("SaveFailed","Firmware did not acknowledge Save. Do not retry automatically."));
+                return Record(Result("SaveFailed","Firmware did not acknowledge Save. Do not retry automatically.",
+                    protectedWrite&&FirmwareAuthentication.IsAccessDenied(saveResult)));
             saveAcknowledged=true;
             return Record(Result("SavedPendingReboot","All stages and one Save acknowledged. Restart manually and verify the profile."));
         }

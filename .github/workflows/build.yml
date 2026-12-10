@@ -23,6 +23,16 @@ jobs:
         run: |
           & .\out\CLI\LenovoBIOSManager.Cli.exe --help
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Manual remote target invalid input (no network)
+        shell: pwsh
+        run: |
+          $raw = & .\out\CLI\LenovoBIOSManager.Cli.exe remote-scan '192.0.2.0/24' --silent
+          if ($LASTEXITCODE -ne 2) { throw 'Expected blocked manual target exit code 2' }
+          $report = $raw | ConvertFrom-Json
+          if ($report.Status -ne 'Blocked' -or $report.Target -ne '192.0.2.0/24' -or $null -ne $report.Inventory) {
+            throw 'Manual remote target must fail before any network access'
+          }
+          exit 0
       - name: Read-only pilot evidence and dashboard CLI integration
         shell: pwsh
         run: |
@@ -102,7 +112,7 @@ jobs:
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: LenovoBIOSManager-0.1.0-preview.5-win-x64
+          name: LenovoBIOSManager-0.1.0-preview.6-win-x64
           path: |
             out/GUI/
             out/CLI/

@@ -49,17 +49,24 @@ public static class AuthenticatedSettings
             !Policy.IsSafeToken(change.Name)||!Policy.IsSafeToken(change.Expected)||!Policy.IsSafeToken(change.Desired)||
             change.Name.Contains(':')||change.Desired.Contains(':')||change.Expected==change.Desired)
             return new("Blocked","Invalid authenticated change or password format.",backup);
-        ApplyResult Stop(string status,string message)=>new(status,message+" No automatic retry, fallback or reboot.",backup);
+        ApplyResult Stop(string status,string message,bool rejected=false)=>
+            new ApplyResult(status,message+" No automatic retry, fallback or reboot.",backup){AuthenticationRejected=rejected};
         try
         {
             bool modern=capability.Mode=="Opcode";
-            if(!Policy.Success(session.Stage(modern?$"{change.Name},{change.Desired}":
-                $"{change.Name},{change.Desired},{password},ascii,us")))
-                return Stop("StageFailed","Firmware did not acknowledge staging. Save was not called; pending state is possible.");
-            if(modern&&!Policy.Success(session.Authenticate($"WmiOpcodePasswordAdmin:{password};")))
-                return Stop("AuthenticationFailed","Firmware did not acknowledge authentication. Save was not called; inspect pending settings.");
-            if(!Policy.Success(session.Save(modern?null:$"{password},ascii,us")))
-                return Stop("SaveFailed","Firmware did not acknowledge Save; state may be pending.");
+            string stage=session.Stage(modern?$"{change.Name},{change.Desired}":
+                $"{change.Name},{change.Desired},{password},ascii,us");
+            if(!Policy.Success(stage))
+                return Stop("StageFailed","Firmware did not acknowledge staging. Save was not called; pending state is possible.",FirmwareAuthentication.IsAccessDenied(stage));
+            if(modern)
+            {
+                string auth=session.Authenticate($"WmiOpcodePasswordAdmin:{password};");
+                if(!Policy.Success(auth))
+                    return Stop("AuthenticationFailed","Firmware did not acknowledge authentication. Save was not called; inspect pending settings.",FirmwareAuthentication.IsAccessDenied(auth));
+            }
+            string save=session.Save(modern?null:$"{password},ascii,us");
+            if(!Policy.Success(save))
+                return Stop("SaveFailed","Firmware did not acknowledge Save; state may be pending.",FirmwareAuthentication.IsAccessDenied(save));
             return new("SavedPendingReboot","Firmware acknowledged Save. Restart manually, then verify the setting.",backup);
         }
         catch(Exception)

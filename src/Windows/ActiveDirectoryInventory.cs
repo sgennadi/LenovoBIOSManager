@@ -57,6 +57,89 @@ public static partial class ActiveDirectoryInventory
         catch(Exception ex){return new("Unavailable",DirectoryFailure(ex,credential)+" No directory changes attempted.",controller,domain,scope,[]);}
     }
 
+
+    // Explicit connection or refresh in the GUI. Page the authenticated
+    // default naming context only; do not follow referrals or enumerate a forest.
+    public static DirectoryInventoryReport ListComputers(string controller,string prefix="",string? baseDn=null)
+    {
+        using var credential=RemoteDomainSession.Acquire();
+        string? domain=null,scope=null;
+        var rows=new List<DirectoryComputer>();
+        bool partial=false;
+        try
+        {
+            if(!controller.Equals("auto",StringComparison.OrdinalIgnoreCase)&&!DirectoryInventoryPolicy.ValidFqdn(controller))
+                return new("Blocked","Enter the domain controller's actual DNS FQDN.");
+            string filter=DirectoryInventoryPolicy.RosterFilter(prefix);
+            if(controller.Equals("auto",StringComparison.OrdinalIgnoreCase))
+                controller=LocateController(credential?.Account.Domain,false).Controller;
+            using var ldap=Connect(controller,out string nc,out string actualDomain,credential);
+            domain=actualDomain;scope=string.IsNullOrWhiteSpace(baseDn)?nc:baseDn;
+            if(!DirectoryInventoryPolicy.ValidSearchBase(scope,nc))
+                return new("Blocked","Search base must be in the authenticated domain.",controller,domain,scope,[]);
+            var request=new SearchRequest(scope,filter,SearchScope.Subtree,
+                "name","dNSHostName","operatingSystem","userAccountControl"){TimeLimit=TimeSpan.FromSeconds(20)};
+            var paging=new PageResultRequestControl(DirectoryInventoryPolicy.RosterLdapPageSize){IsCritical=true};
+            request.Controls.Add(paging);
+            var deadline=System.Diagnostics.Stopwatch.StartNew();
+            int observed=0;
+            var dnsSeen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var duplicates=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var dnSeen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            // Bound by entries, time and number of pages even if a DC returns
+            // repeated/malformed pages or undersized pages with a cookie.
+            for(int page=0;page<100;page++)
+            {
+                if(deadline.Elapsed>=TimeSpan.FromSeconds(90)){partial=true;break;}
+                SearchResponse response;
+                bool terminalError=false;
+                try{response=(SearchResponse)ldap.SendRequest(request);}
+                catch(DirectoryOperationException ex) when(ex.Response is SearchResponse&&
+                    ex.Response.ResultCode is ResultCode.SizeLimitExceeded or ResultCode.TimeLimitExceeded or ResultCode.AdminLimitExceeded)
+                {response=(SearchResponse)ex.Response!;partial=true;terminalError=true;}
+                partial|=response.References.Count!=0;
+                foreach(SearchResultEntry entry in response.Entries)
+                {
+                    if(observed>=DirectoryInventoryPolicy.MaxRosterComputers){partial=true;break;}
+                    observed++;
+                    string name=Value(entry,"name"),dns=Value(entry,"dNSHostName"),os=Value(entry,"operatingSystem"),dn=entry.DistinguishedName;
+                    if(!DirectoryInventoryPolicy.ValidSearchBase(dn,nc)||!name.StartsWith(prefix,StringComparison.OrdinalIgnoreCase))
+                    {partial=true;continue;}
+                    if(!dnSeen.Add(dn))
+                    {
+                        partial=true;
+                        if(DirectoryInventoryPolicy.ValidFqdn(dns))duplicates.Add(dns);
+                        continue;
+                    }
+                    if(DirectoryInventoryPolicy.ValidFqdn(dns)&&!dnsSeen.Add(dns))
+                    {partial=true;duplicates.Add(dns);}
+                    bool? enabled=uint.TryParse(Value(entry,"userAccountControl"),NumberStyles.None,CultureInfo.InvariantCulture,out uint flags)
+                        ?(flags&2)==0:null;
+                    rows.Add(new(name,dns,dn,os,enabled));
+                }
+                if(terminalError)break;
+                var controls=response.Controls.OfType<PageResultResponseControl>().ToArray();
+                if(controls.Length!=1){partial=true;break;}
+                byte[] cookie=controls[0].Cookie;
+                if(cookie.Length==0)break;
+                if(observed>=DirectoryInventoryPolicy.MaxRosterComputers||page==99||cookie.Length>65536)
+                {partial=true;break;}
+                paging.Cookie=cookie;
+            }
+            rows.RemoveAll(r=>duplicates.Contains(r.DnsHostName));
+            return new(partial?"Partial":"Complete",partial?
+                "Paged AD list incomplete or limited. Narrow OU or optional prefix; displayed accounts are not the entire domain.":
+                "Paged AD list loaded. Directory accounts alone do not prove online status or firmware access.",
+                controller,domain,scope,rows.OrderBy(r=>r.Name,StringComparer.OrdinalIgnoreCase).ThenBy(r=>r.DistinguishedName,StringComparer.OrdinalIgnoreCase).ToArray());
+        }
+        catch(Exception ex)
+        {
+            // A later-page failure must not silently present a partial list as complete.
+            // Do not use partially validated accounts from a failed authentication.
+            return new("Unavailable",DirectoryFailure(ex,credential)+" No directory changes attempted.",controller,domain,scope,[]);
+        }
+    }
+
     private static string Value(SearchResultEntry entry,string name)
     {
         if(!entry.Attributes.Contains(name))return "";

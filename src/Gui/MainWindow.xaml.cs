@@ -33,11 +33,16 @@ public partial class MainWindow : Window
         SetBusy(false); // Opening and selecting are not inventory requests.
         Closing += (_,e) => { if (busy) { e.Cancel = true; Status.Text = "A WMI operation is running. Do not terminate during a write."; } };
     }
-    private void RefreshSessionInfo()=>SessionInfo.Text=RemoteDomainSession.Description+" | Version "+UiBrand.Version;
+    private void RefreshSessionInfo()=>SessionInfo.Text=RemoteDomainSession.Description+" | "+BiosPasswordSession.Description+" | Version "+UiBrand.Version;
     private void DomainSessionClick(object sender,RoutedEventArgs e)
     {
         if(busy)return;
-        new RemoteDomainSessionWindow(){Owner=this}.ShowDialog();
+        var session=new RemoteDomainSessionWindow(){Owner=this};
+        if(session.ShowDialog()==true&&session.ConnectedController is string dc)
+        {
+            RefreshSessionInfo();
+            new DirectoryInventoryWindow(dc){Owner=this}.ShowDialog();
+        }
         RefreshSessionInfo();
     }
     private void SetBusy(bool value)
@@ -55,7 +60,7 @@ public partial class MainWindow : Window
         PilotDashboardButton.IsEnabled = !busy;
         AppUpdateButton.IsEnabled = !busy;
         ThemePicker.IsEnabled = !busy;
-        PasswordButton.IsEnabled = !busy && !writeAttempted;
+        PasswordButton.IsEnabled = !busy;
         ExportButton.IsEnabled = !busy && inventory?.Settings.Length > 0;
         CompareButton.IsEnabled = !busy && inventory?.Settings.Length > 0;
         ProfileButton.IsEnabled = !busy && inventory?.IsLenovo == true && inventory.Settings.Length > 0;
@@ -113,9 +118,10 @@ public partial class MainWindow : Window
     }
     private async void PasswordClick(object sender,RoutedEventArgs e)
     {
-        if(busy||writeAttempted)return;
-        var dialog=new PasswordManagerWindow(){Owner=this};
+        if(busy)return;
+        var dialog=new BiosPasswordSessionWindow(allowRotation:!writeAttempted){Owner=this};
         dialog.ShowDialog();
+        RefreshSessionInfo();
         if(dialog.WriteAttempted){writeAttempted=true;await ScanAsync();Status.Text="Password operation attempted. Verify BIOS before further writes.";}
     }
     private async void ProfileClick(object sender,RoutedEventArgs e)

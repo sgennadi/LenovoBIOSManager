@@ -11,6 +11,7 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         LenovoBiosManager.Windows.RemoteDomainSession.Clear();
+        BiosPasswordSession.ClearAll();
         base.OnExit(e);
     }
     internal static void ApplyTheme(string theme)

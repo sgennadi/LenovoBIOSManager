@@ -53,11 +53,80 @@ public static partial class RemoteBiosInventory
         int code=exception is ManagementException management?(int)management.ErrorCode:exception.HResult;
         return RemoteWmiDiagnostics.Describe(stage,code)+" ("+exception.GetType().Name+")";
     }
+    // A lightweight status observation: authenticate, verify Windows identity,
+    // and open the Lenovo namespace. No settings/password-state read or method call.
+    public static DirectoryAccessObservation ProbeAccess(string target)
+    {
+        using var credential=RemoteDomainSession.Acquire();
+        return ProbeAccessCore(target,credential);
+    }
+    public static async Task CheckAccessPageAsync(IEnumerable<string> targets,Action<DirectoryAccessObservation> report,CancellationToken cancellationToken)
+    {
+        // Snapshot the chosen domain credentials before starting the page.
+        // A cancelled/closed window never acquires a newer session account.
+        using var credential=RemoteDomainSession.Acquire();
+        await DirectoryAccess.CheckPageAsync(targets,target=>{
+            using var copy=credential?.Copy();
+            return ProbeAccessCore(target,copy);
+        },report,cancellationToken).ConfigureAwait(false);
+    }
+    private static DirectoryAccessObservation ProbeAccessCore(string target,RemoteDomainCredential? credential)
+    {
+        DirectoryAccessObservation Result(string state,string detail)=>new(target,state,detail,DateTimeOffset.UtcNow);
+        if(!DirectoryInventoryPolicy.ValidFqdn(target)||credential is not null&&!credential.Account.Allows(target))
+            return Result("Not eligible","Target outside the selected credential scope. No WMI query attempted.");
+        string stage=@"root\cimv2: connect";
+        bool identityVerified=false;
+        try
+        {
+            var cim=Scope(target,@"root\cimv2",credential);
+            stage=@"root\cimv2: query Windows identity";
+            var identity=Read(cim,"SELECT Manufacturer,DNSHostName,Domain,PartOfDomain FROM Win32_ComputerSystem",1,
+                x=>(Manufacturer:Text(x,"Manufacturer"),Host:Text(x,"DNSHostName"),Domain:Text(x,"Domain"),
+                    Joined:Text(x,"PartOfDomain").Equals("True",StringComparison.OrdinalIgnoreCase))).Single();
+            if(!DirectoryInventoryPolicy.IdentityMatches(target,identity.Host,identity.Domain,identity.Joined))
+                return Result("Identity mismatch","Windows identity differs from the selected FQDN. No Lenovo namespace access attempted.");
+            identityVerified=true;
+            if(string.IsNullOrWhiteSpace(identity.Manufacturer)||identity.Manufacturer.Equals("Unknown",StringComparison.OrdinalIgnoreCase))
+                return Result("Unknown","Windows identity authenticated, but manufacturer unavailable.");
+            if(!identity.Manufacturer.Trim().Equals("LENOVO",StringComparison.OrdinalIgnoreCase))
+                return Result("Not Lenovo","Authenticated Windows identity; non-Lenovo manufacturer.");
+            stage=@"root\wmi: connect";
+            _=Scope(target,@"root\wmi",credential);
+            return Result("Online","Authenticated Windows identity and Lenovo WMI namespace opened. Full BIOS read not tested.");
+        }
+        catch(Exception ex)
+        {
+            int code=ex is ManagementException management?(int)management.ErrorCode:ex.HResult;
+            return Result(DirectoryAccess.ClassifyFailure(code,identityVerified),Failure(stage,ex));
+        }
+    }
+
     public static RemoteInventoryReport Scan(string target)
+    {
+        using var credential=RemoteDomainSession.Acquire();
+        return ScanCore(target,credential);
+    }
+
+    // The manually entered address is resolved before any credential use.
+    // WMI always connects to and authenticates a domain computer FQDN.
+    public static RemoteInventoryReport ScanManual(string requested,string? domainHint=null)
+    {
+        using var credential=RemoteDomainSession.Acquire();
+        var resolved=ManualRemoteTarget.Resolve(requested,
+            domainHint??Environment.GetEnvironmentVariable("USERDNSDOMAIN"),credential?.Account.Domain,
+            address=>System.Net.Dns.GetHostEntry(address).HostName,host=>System.Net.Dns.GetHostAddresses(host));
+        if(resolved.Target is not string target||resolved.Status!="Ready")
+            return new(resolved.Status,resolved.Message,resolved.Requested);
+        var result=ScanCore(target,credential);
+        return resolved.Requested.Equals(target,StringComparison.OrdinalIgnoreCase)?result:
+            result with{Message="Requested "+resolved.Requested+"; Kerberos target "+target+". "+result.Message};
+    }
+
+    private static RemoteInventoryReport ScanCore(string target,RemoteDomainCredential? credential)
     {
         if(!DirectoryInventoryPolicy.ValidFqdn(target))
             return new("Blocked","A domain computer FQDN is required; no IP, UNC path or arbitrary WMI namespace.",target);
-        using var credential=RemoteDomainSession.Acquire();
         if(credential is not null&&!credential.Account.Allows(target))
             return new("Blocked","Target is outside the selected domain session. No credential sent.",target);
         string stage=@"root\cimv2: connect (DCOM/Kerberos)";

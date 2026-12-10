@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.IO;
 using System.Text.Json;
 using System.Windows;
@@ -9,17 +10,53 @@ using LenovoBiosManager.Windows;
 
 namespace LenovoBiosManager.Gui;
 
+internal sealed class DirectoryComputerView:INotifyPropertyChanged
+{
+    internal DirectoryComputer Computer{get;}
+    internal DirectoryAccessObservation? Observation{get;private set;}
+    private readonly string initial;
+    public string Name=>Computer.Name;
+    public string DnsHostName=>Computer.DnsHostName;
+    public string OperatingSystem=>Computer.OperatingSystem;
+    public string Account=>Computer.State;
+    public string Access=>Observation?.State??initial;
+    public string Checked=>Observation?.CheckedUtc.ToLocalTime().ToString("HH:mm:ss")??"";
+    public string Detail=>Observation?.Detail??"No access observation yet.";
+    internal DirectoryComputerView(DirectoryComputer computer,string? domain)
+    {Computer=computer;initial=DirectoryAccess.InitialState(computer,domain);}
+    internal void Observe(DirectoryAccessObservation observation)
+    {
+        Observation=observation;
+        foreach(var name in new[]{nameof(Access),nameof(Checked),nameof(Detail)})
+            PropertyChanged?.Invoke(this,new PropertyChangedEventArgs(name));
+    }
+    public event PropertyChangedEventHandler? PropertyChanged;
+}
+
 internal sealed class DirectoryInventoryWindow:Window
 {
-    private readonly TextBox controller=new(){Text="auto"},prefix=new(),baseDn=new(),host=new();
+    private readonly TextBox controller=new(){Text="auto"},prefix=new(),baseDn=new(),host=new(){MaxLength=253},
+        filter=new(){MinWidth=150,MaxLength=256};
+    private readonly ComboBox osFilter=new(){MinWidth=110,ItemsSource=new[]{"All OS","Windows 11","Windows 10","Windows Server","Windows","Linux"},SelectedIndex=0},
+        accountFilter=new(){MinWidth=100,ItemsSource=new[]{"All accounts","Enabled","Disabled","Unknown"},SelectedIndex=0},
+        accessFilter=new(){MinWidth=120,ItemsSource=new[]{"All statuses","Online","No access","No response","WMI unavailable","Authentication issue","Identity mismatch","Not Lenovo","Not checked","Not eligible","Disabled","Unknown"},SelectedIndex=0};
+    private readonly CheckBox autoCheck=new(){Content="Auto-check page",IsChecked=true,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(8,0,4,0)};
+    private readonly Func<string,string?,RemoteInventoryReport> scanManual;
+    private readonly Func<string,string,string?,DirectoryInventoryReport> listComputers;
+    private readonly Func<IEnumerable<string>,Action<DirectoryAccessObservation>,CancellationToken,Task> checkPage;
+    private readonly bool autoLoad;
+    private bool synchronizingSelection,updatingScope,closed;
     private readonly TextBlock status=new(){TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,6,0,6)};
+    private readonly TextBlock rosterInfo=new(){TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,3,0,3)};
+    private readonly TextBlock checkInfo=new(){TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,3,0,3)};
     private readonly DataGrid computers=new(){AutoGenerateColumns=false,IsReadOnly=true,CanUserAddRows=false,
-        SelectionMode=DataGridSelectionMode.Extended,EnableRowVirtualization=true,MinHeight=100};
+        SelectionMode=DataGridSelectionMode.Extended,EnableRowVirtualization=true,MinHeight=80};
     private readonly TextBox report=new(){IsReadOnly=true,TextWrapping=TextWrapping.Wrap,
         VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
-    private readonly Button search=MakeButton("Search AD"),scan=MakeButton("Read BIOS"),
+    private readonly Button search=MakeButton("Refresh AD"),scan=MakeButton("Read BIOS"),
         copy=MakeButton("Copy JSON"),export=MakeButton("Export JSON..."),close=MakeButton("Close"),
-        discover=MakeButton("Discover domain"),browse=MakeButton("Select OU..."),compliance=MakeButton("Compliance..."),deployment=MakeButton("Plan deployment..."),firmware=MakeButton("Smart BIOS Update...");
+        discover=MakeButton("Select DC..."),browse=MakeButton("Select OU..."),compliance=MakeButton("Compliance..."),deployment=MakeButton("Plan deployment..."),firmware=MakeButton("Smart BIOS Update..."),
+        previous=MakeButton("Previous"),next=MakeButton("Next"),check=MakeButton("Check status");
     private readonly Button session=MakeButton("Domain Session");
     private readonly TextBlock sessionInfo=new(){TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,3,0,5)};
     private readonly TextBlock targetInfo=new(){TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,3)};
@@ -29,46 +66,102 @@ internal sealed class DirectoryInventoryWindow:Window
     private readonly ProgressBar progress=new(){Height=6};
     private readonly StackPanel fields=new();
     private bool busy;
+    private CancellationTokenSource? checkCancellation;
     private DirectoryInventoryReport? directory;
+    private DirectoryComputerView[] roster=[],pageRows=[];
+    private int page,filteredCount;
+    private object? reportValue;
+    private bool Checking=>checkCancellation is not null;
 
-    public DirectoryInventoryWindow()
+    public DirectoryInventoryWindow():this(RemoteDomainSession.Controller??"auto"){}
+    internal DirectoryInventoryWindow(string dc):this(RemoteBiosInventory.ScanManual,ActiveDirectoryInventory.ListComputers,
+        RemoteBiosInventory.CheckAccessPageAsync,true,dc){}
+    internal DirectoryInventoryWindow(Func<string,string?,RemoteInventoryReport> scanManual):this(scanManual,
+        (_,_,_)=>throw new InvalidOperationException("Unexpected directory read."),
+        (_,_,_)=>throw new InvalidOperationException("Unexpected access check."),false,"auto"){}
+    internal DirectoryInventoryWindow(Func<string,string?,RemoteInventoryReport> scanManual,
+        Func<string,string,string?,DirectoryInventoryReport> listComputers,
+        Func<IEnumerable<string>,Action<DirectoryAccessObservation>,CancellationToken,Task> checkPage,
+        bool autoLoad,string initialController="auto")
     {
+        this.scanManual=scanManual;this.listComputers=listComputers;this.checkPage=checkPage;this.autoLoad=autoLoad;
+        controller.Text=initialController;
         Title="Remote / Active Directory — inventory";
-        Width=920;Height=690;MinWidth=500;MinHeight=450;
+        Width=1080;Height=760;MinWidth=640;MinHeight=480;
         WindowStartupLocation=WindowStartupLocation.CenterOwner;UseLayoutRounding=true;FontSize=13;
         var root=new Grid{Margin=new Thickness(14)};
         foreach(var height in new[]{GridLength.Auto,GridLength.Auto,new GridLength(1,GridUnitType.Star),
-            GridLength.Auto,new GridLength(1,GridUnitType.Star),GridLength.Auto})
+            GridLength.Auto,new GridLength(0.45,GridUnitType.Star),GridLength.Auto})
             root.RowDefinitions.Add(new RowDefinition{Height=height});
         var heading=new StackPanel();
         heading.Children.Add(new TextBlock{Text="Remote BIOS inventory",FontSize=22,FontWeight=FontWeights.SemiBold});
-        heading.Children.Add(new TextBlock{Text="Select computers and scope first. Search AD and Read BIOS are separate explicit read actions.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,3,0,8)});
+        heading.Children.Add(new TextBlock{Text="AD accounts load when connecting. Status checks verify Windows identity and namespace access; only Read BIOS reads settings.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,3,0,5)});
         sessionInfo.Text=RemoteDomainSession.Description;
         heading.Children.Add(sessionInfo);root.Children.Add(heading);
-        AddField("Domain controller (auto or FQDN)",controller);
-        AddField("Computer name prefix",prefix);
-        AddField("Search base DN (optional; default domain)",baseDn);
         var searchRow=new WrapPanel();
         UiBrand.IconButton(session,"\uE77B");
-        foreach(var (button,glyph) in new (Button,string)[]{(discover,"\uE968"),(browse,"\uE8B7"),(search,"\uE721"),
-            (compliance,"\uE9F9"),(deployment,"\uE8A5"),(firmware,"\uE896")})UiBrand.IconButton(button,glyph);
-        searchRow.Children.Add(session);searchRow.Children.Add(discover);searchRow.Children.Add(browse);searchRow.Children.Add(search);
-        var more=new Expander{Header="Fleet actions",Margin=new Thickness(0,3,0,3)};
+        foreach(var (button,glyph) in new (Button,string)[]{(discover,"\uE968"),(browse,"\uE8B7"),(search,"\uE72C"),
+            (compliance,"\uE9F9"),(deployment,"\uE8A5"),(firmware,"\uE896"),(previous,"\uE76B"),(next,"\uE76C")})UiBrand.IconButton(button,glyph);
+        searchRow.Children.Add(session);searchRow.Children.Add(search);
+        fields.Children.Add(searchRow);
+        var scope=new StackPanel();
+        AddField(scope,"Domain controller (auto or FQDN)",controller);
+        AddField(scope,"Optional server-side computer prefix",prefix);
+        AddField(scope,"Search base DN (optional; default domain)",baseDn);
+        var scopeActions=new WrapPanel();
+        scopeActions.Children.Add(discover);scopeActions.Children.Add(browse);scope.Children.Add(scopeActions);
+        fields.Children.Add(new Expander{Header="Directory scope",Content=scope,Margin=new Thickness(0,3,0,3)});
         var fleetActions=new WrapPanel();
         foreach(var b in new[]{compliance,deployment,firmware})fleetActions.Children.Add(b);
-        more.Content=fleetActions;fields.Children.Add(searchRow);fields.Children.Add(more);
+        fields.Children.Add(new Expander{Header="Fleet actions",Content=fleetActions,Margin=new Thickness(0,3,0,3)});
         var scroll=new ScrollViewer{Content=fields,MaxHeight=200,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
         Grid.SetRow(scroll,1);root.Children.Add(scroll);
-        Column("Computer","Name",1);
-        Column("DNS hostname","DnsHostName",2);
-        Column("Operating system","OperatingSystem",1.5);
-        Column("Account","State",0.7);
-        Grid.SetRow(computers,2);root.Children.Add(computers);
+
+        var rosterPanel=new DockPanel();
+        var filters=new StackPanel();
+        var filterRow=new WrapPanel();
+        SetId(filter,"RosterFilter","Filter computer, DNS, OS or OU");
+        SetId(osFilter,"OsFilter","Operating system filter");
+        SetId(accountFilter,"AccountFilter","AD account filter");
+        SetId(accessFilter,"AccessFilter","Access status filter");
+        SetId(autoCheck,"AutoCheckPage","Automatically check first or explicitly selected page");
+        foreach(var (label,element) in new (string,FrameworkElement)[]{("Search",filter),("OS",osFilter),("Account",accountFilter),("Status",accessFilter)})
+        {
+            var item=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(0,0,8,4)};
+            item.Children.Add(new TextBlock{Text=label,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,5,0)});
+            item.Children.Add(element);filterRow.Children.Add(item);
+        }
+        filters.Children.Add(filterRow);
+        var paging=new WrapPanel();
+        SetId(search,"RefreshDirectory","Refresh directory accounts");
+        SetId(previous,"PreviousRosterPage","Previous page");
+        SetId(next,"NextRosterPage","Next page");
+        SetId(check,"CheckRosterStatus","Check or stop current page");
+        SetId(rosterInfo,"RosterInfo","Directory list summary");
+        SetId(checkInfo,"CheckInfo","Access check summary");
+        foreach(var b in new[]{previous,next,check})paging.Children.Add(b);
+        paging.Children.Add(autoCheck);filters.Children.Add(paging);
+        filters.Children.Add(rosterInfo);filters.Children.Add(checkInfo);
+        DockPanel.SetDock(filters,Dock.Top);rosterPanel.Children.Add(filters);
+        SetId(computers,"DirectoryComputers","Directory computers");
+        Column("Computer","Name",1.1);
+        Column("DNS hostname","DnsHostName",1.7);
+        Column("OS","OperatingSystem",1.3);
+        Column("Account","Account",0.8);
+        Column("Access","Access",1);
+        Column("Checked","Checked",0.65);
+        var rowStyle=new Style(typeof(DataGridRow));
+        rowStyle.Setters.Add(new Setter(FrameworkElement.ToolTipProperty,new Binding("Detail")));
+        computers.RowStyle=rowStyle;
+        rosterPanel.Children.Add(computers);Grid.SetRow(rosterPanel,2);root.Children.Add(rosterPanel);
         var scanArea=new StackPanel{Margin=new Thickness(0,8,0,6)};
         scanArea.Children.Add(targetInfo);
+        SetId(host,"ManualComputerTarget","Computer name, FQDN or IP address");
+        SetId(scan,"ReadRemoteBios","Read BIOS");
+        host.ToolTip="Computer name, FQDN, IPv4 or IPv6. IP requires matching reverse/forward DNS for Kerberos.";
         var scanRow=new DockPanel();
         DockPanel.SetDock(scan,Dock.Right);scanRow.Children.Add(scan);scanRow.Children.Add(host);
-        parallelOptions.Children.Add(new TextBlock{Text="Parallel queries",VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,3,8,3)});
+        parallelOptions.Children.Add(new TextBlock{Text="Parallel BIOS reads",VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,3,8,3)});
         parallelOptions.Children.Add(degree);
         scanArea.Children.Add(scanRow);scanArea.Children.Add(parallelOptions);scanArea.Children.Add(status);scanArea.Children.Add(progress);
         Grid.SetRow(scanArea,3);root.Children.Add(scanArea);
@@ -77,21 +170,47 @@ internal sealed class DirectoryInventoryWindow:Window
         foreach(var button in new[]{copy,export,close})actions.Children.Add(button);
         Grid.SetRow(actions,5);root.Children.Add(actions);Content=root;
         foreach(var input in new[]{controller,prefix,baseDn})
-            input.TextChanged+=(_,_)=>{directory=null;computers.ItemsSource=null;host.Clear();Update();};
-        host.TextChanged+=(_,_)=>Update();
-        computers.SelectionChanged+=(_,_)=>{
-            if(computers.SelectedItems.Count==1&&computers.SelectedItem is DirectoryComputer item&&directory?.Domain is string domain&&
-                DirectoryInventoryPolicy.Eligible(item,domain))host.Text=item.DnsHostName;
-            else host.Clear();
+            input.TextChanged+=(_,_)=>{if(!updatingScope){ClearDirectory();Update();}};
+        host.TextChanged+=(_,_)=>{
+            if(!synchronizingSelection&&computers.SelectedItems.Count>0)
+            {
+                synchronizingSelection=true;
+                try{computers.UnselectAll();}finally{synchronizingSelection=false;}
+            }
             Update();
         };
-        session.Click+=(_,_)=>{
-            if(busy)return;
-            if(new RemoteDomainSessionWindow(){Owner=this}.ShowDialog()==true)
+        computers.SelectionChanged+=(_,_)=>{
+            if(synchronizingSelection)return;
+            synchronizingSelection=true;
+            try
             {
-                authenticatedContext=null;directory=null;computers.ItemsSource=null;host.Clear();report.Clear();
-                controller.Text="auto";baseDn.Clear();sessionInfo.Text=RemoteDomainSession.Description;
-                status.Text="Domain session changed. Select scope or search again.";Update();
+                if(computers.SelectedItems.Count==1&&computers.SelectedItem is DirectoryComputerView row&&directory?.Domain is string domain&&
+                    DirectoryAccess.Eligible(row.Computer,domain))
+                    host.Text=row.DnsHostName;
+                else host.Clear();
+            }
+            finally{synchronizingSelection=false;}
+            Update();
+        };
+        filter.TextChanged+=(_,_)=>FilterChanged();
+        foreach(var picker in new[]{osFilter,accountFilter,accessFilter})picker.SelectionChanged+=(_,_)=>FilterChanged();
+        previous.Click+=async(_,_)=>{if(previous.IsEnabled){page--;RenderPage();await AutoCheckAsync();}};
+        next.Click+=async(_,_)=>{if(next.IsEnabled){page++;RenderPage();await AutoCheckAsync();}};
+        check.Click+=async(_,_)=>{
+            if(Checking){checkCancellation?.Cancel();checkInfo.Text="Stopping queued checks; active WMI calls must return.";Update();return;}
+            await CheckCurrentPageAsync(false);
+        };
+        session.Click+=async(_,_)=>{
+            if(busy||Checking)return;
+            var dialog=new RemoteDomainSessionWindow(){Owner=this};
+            if(dialog.ShowDialog()==true)
+            {
+                authenticatedContext=null;
+                updatingScope=true;
+                try{controller.Text=dialog.ConnectedController??"auto";baseDn.Clear();prefix.Clear();}
+                finally{updatingScope=false;}
+                sessionInfo.Text=RemoteDomainSession.Description;
+                await SearchAsync();
             }
         };
         discover.Click+=async(_,_)=>await DiscoverAsync();
@@ -99,64 +218,86 @@ internal sealed class DirectoryInventoryWindow:Window
         search.Click+=async(_,_)=>await SearchAsync();
         scan.Click+=async(_,_)=>await ScanAsync();
         firmware.Click+=(_,_)=>{
-            if(busy)return;
+            if(busy||Checking)return;
             var targets=SelectedTargets();
             if(targets.Length>0)new FleetFirmwareWindow(targets){Owner=this}.ShowDialog();
         };
         deployment.Click+=(_,_)=>{
-            if(busy)return;
+            if(busy||Checking)return;
             var targets=SelectedTargets();
             if(targets.Length>0)new FleetDeploymentWindow(targets){Owner=this}.ShowDialog();
         };
-        copy.Click+=(_,_)=>{try{if(report.Text.Length>0)Clipboard.SetText(report.Text);}catch(Exception ex){status.Text=ex.Message;}};
+        copy.Click+=(_,_)=>{try{if(reportValue is not null)Clipboard.SetText(JsonSerializer.Serialize(reportValue,Codec.Json));}catch(Exception ex){status.Text=ex.Message;}};
         export.Click+=(_,_)=>Export();
-        compliance.Click+=(_,_)=>{if(!busy)new FleetComplianceWindow(){Owner=this}.ShowDialog();};
+        compliance.Click+=(_,_)=>{if(!busy&&!Checking)new FleetComplianceWindow(){Owner=this}.ShowDialog();};
         close.Click+=(_,_)=>Close();
         Closing+=(_,e)=>{if(busy){e.Cancel=true;status.Text="A network query is still running."; }};
-        status.Text="Discover the current domain, browse an OU, or enter a target FQDN. No automatic host scans.";
+        Closed+=(_,_)=>{closed=true;checkCancellation?.Cancel();};
+        status.Text="Enter a computer name or IP, or connect to AD. No BIOS reads while typing or selecting.";
+        if(autoLoad)
+        {
+            bool started=false;
+            Loaded+=async(_,_)=>{if(started)return;started=true;await SearchAsync();};
+        }
         Update();
     }
 
     private static Button MakeButton(string text)=>new(){Content=text,Padding=new Thickness(10,4,10,4),
         Margin=new Thickness(5,0,0,4),MinHeight=28};
-    private void AddField(string label,TextBox input)
+    private static void SetId(DependencyObject item,string id,string label)
     {
-        fields.Children.Add(new TextBlock{Text=label,TextWrapping=TextWrapping.Wrap});
+        System.Windows.Automation.AutomationProperties.SetAutomationId(item,id);
+        System.Windows.Automation.AutomationProperties.SetName(item,label);
+    }
+    private static void AddField(Panel panel,string label,TextBox input)
+    {
+        panel.Children.Add(new TextBlock{Text=label,TextWrapping=TextWrapping.Wrap});
         input.Margin=new Thickness(0,2,0,5);
         System.Windows.Automation.AutomationProperties.SetName(input,label);
-        fields.Children.Add(input);
+        panel.Children.Add(input);
     }
     private void Column(string title,string binding,double size)=>computers.Columns.Add(new DataGridTextColumn{
         Header=title,Binding=new Binding(binding),Width=new DataGridLength(size,DataGridLengthUnitType.Star)});
     private void Update()
     {
-        fields.IsEnabled=computers.IsEnabled=!busy;
-        host.IsEnabled=!busy&&computers.SelectedItems.Count<=1;
+        bool idle=!busy&&!Checking;
+        fields.IsEnabled=idle;
+        computers.IsEnabled=!busy;
+        host.IsEnabled=!busy;
+        foreach(var control in new Control[]{filter,osFilter,accountFilter,accessFilter})control.IsEnabled=!busy;
+        autoCheck.IsEnabled=idle;
         bool validController=controller.Text.Trim().Equals("auto",StringComparison.OrdinalIgnoreCase)||
             DirectoryInventoryPolicy.ValidFqdn(controller.Text.Trim());
-        discover.IsEnabled=browse.IsEnabled=!busy&&validController;
-        search.IsEnabled=!busy&&validController&&DirectoryInventoryPolicy.ValidPrefix(prefix.Text.Trim());
+        discover.IsEnabled=browse.IsEnabled=idle&&validController;
+        search.IsEnabled=idle&&validController&&(prefix.Text.Trim().Length==0||DirectoryInventoryPolicy.ValidPrefix(prefix.Text.Trim()));
+        previous.IsEnabled=idle&&page>0;
+        next.IsEnabled=idle&&(page+1)*DirectoryInventoryPolicy.RosterViewPageSize<filteredCount;
+        check.IsEnabled=!busy&&(Checking?checkCancellation?.IsCancellationRequested==false:EligiblePage().Length>0);
+        string checkLabel=Checking?"Stop check":"Check status";
+        if(!Equals(System.Windows.Automation.AutomationProperties.GetName(check),checkLabel))
+            UiBrand.IconButton(check,Checking?"\uE71A":"\uE9F9",checkLabel);
         string[] selected=SelectedTargets();
         bool multiple=computers.SelectedItems.Count>1;
         var readTargets=ReadTargets(selected,multiple);
-        targetInfo.Text=multiple?$"{selected.Length} eligible selected computers. No read until you click Read BIOS.":
-            "Selected computer or explicit FQDN";
+        targetInfo.Text=multiple?$"{selected.Length} eligible selected computers. No BIOS read until you click Read BIOS.":
+            "Computer name / FQDN / IP address (manual entry or AD selection)";
         string label=multiple?$"Read BIOS ({selected.Length})":"Read BIOS";
-        if(!Equals(System.Windows.Automation.AutomationProperties.GetName(scan),label))
+        if(!Equals(System.Windows.Automation.AutomationProperties.GetName(scan),label)||scan.Content is string)
             UiBrand.IconButton(scan,"\uE9F9",label);
-        scan.IsEnabled=!busy&&readTargets.Length>0;
+        scan.IsEnabled=idle&&readTargets.Length>0;
         parallelOptions.Visibility=multiple?Visibility.Visible:Visibility.Collapsed;
-        degree.IsEnabled=!busy;
-        deployment.IsEnabled=firmware.IsEnabled=!busy&&selected.Length>0;
-        compliance.IsEnabled=!busy;
-        copy.IsEnabled=export.IsEnabled=!busy&&report.Text.Length>0;
-        session.IsEnabled=close.IsEnabled=!busy;progress.IsIndeterminate=busy;
+        degree.IsEnabled=idle;
+        deployment.IsEnabled=firmware.IsEnabled=idle&&selected.Length>0;
+        compliance.IsEnabled=idle;
+        copy.IsEnabled=export.IsEnabled=!busy&&reportValue is not null;
+        session.IsEnabled=idle;close.IsEnabled=!busy;progress.IsIndeterminate=busy||Checking;
+        UpdateCounts();
     }
     private string[] SelectedTargets()
     {
         if(directory?.Domain is not string domain||computers.SelectedItems.Count==0)return [];
-        var rows=computers.SelectedItems.OfType<DirectoryComputer>().ToArray();
-        if(rows.Length!=computers.SelectedItems.Count||rows.Any(r=>!DirectoryInventoryPolicy.Eligible(r,domain)))
+        var rows=computers.SelectedItems.OfType<DirectoryComputerView>().ToArray();
+        if(rows.Length!=computers.SelectedItems.Count||rows.Any(r=>!DirectoryAccess.Eligible(r.Computer,domain)))
             return [];
         return RemoteBatchInventory.Targets(rows.Select(r=>r.DnsHostName));
     }
@@ -164,13 +305,57 @@ internal sealed class DirectoryInventoryWindow:Window
     {
         if(multiple)return selected;
         string target=host.Text.Trim();
-        return DirectoryInventoryPolicy.ValidFqdn(target)?[target]:[];
+        return ManualRemoteTarget.ValidInput(target)?[target]:[];
     }
-    private void Begin(string message){busy=true;report.Clear();status.Text=message;Update();}
-    private void ShowReport(object value)=>report.Text=JsonSerializer.Serialize(value,Codec.Json);
+    private DirectoryComputerView[] EligiblePage()=>directory?.Domain is string domain?
+        pageRows.Where(row=>DirectoryAccess.Eligible(row.Computer,domain)).ToArray():[];
+    private void FilterChanged(){page=0;RenderPage();}
+    private void RenderPage()
+    {
+        string query=filter.Text,os=osFilter.SelectedItem as string??"All OS",
+            account=accountFilter.SelectedItem as string??"All accounts",access=accessFilter.SelectedItem as string??"All statuses";
+        var filtered=roster.Where(row=>DirectoryAccess.Matches(row.Computer,row.Access,query,os,account,access)).ToArray();
+        filteredCount=filtered.Length;
+        page=Math.Clamp(page,0,Math.Max(0,(filteredCount-1)/DirectoryInventoryPolicy.RosterViewPageSize));
+        pageRows=filtered.Skip(page*DirectoryInventoryPolicy.RosterViewPageSize).Take(DirectoryInventoryPolicy.RosterViewPageSize).ToArray();
+        synchronizingSelection=true;
+        try
+        {
+            bool wasSelected=computers.SelectedItems.Count>0;
+            computers.ItemsSource=pageRows;
+            if(wasSelected)host.Clear();
+        }
+        finally{synchronizingSelection=false;}
+        Update();
+    }
+    private void UpdateCounts()
+    {
+        int count=roster.Length,first=filteredCount==0?0:page*DirectoryInventoryPolicy.RosterViewPageSize+1;
+        int last=first==0?0:first+pageRows.Length-1;
+        int online=roster.Count(r=>r.Access=="Online"),denied=roster.Count(r=>r.Access=="No access"),
+            noResponse=roster.Count(r=>r.Access=="No response"),notChecked=roster.Count(r=>r.Access=="Not checked");
+        rosterInfo.Text=$"{count:N0} AD accounts{(directory?.Status=="Partial"?" (partial list)":"")} | {filteredCount:N0} matched | {first:N0}–{last:N0} shown | Online {online:N0} | No access {denied:N0} | No response {noResponse:N0} | Not checked {notChecked:N0}";
+    }
+    private void ClearDirectory()
+    {
+        directory=null;roster=[];page=0;reportValue=null;report.Clear();
+        synchronizingSelection=true;
+        try{computers.ItemsSource=null;host.Clear();}
+        finally{synchronizingSelection=false;}
+        checkInfo.Text="";RenderPage();
+    }
+    private void Begin(string message){busy=true;reportValue=null;report.Clear();status.Text=message;Update();}
+    private void ShowReport(object value)
+    {
+        reportValue=value;
+        report.Text=value is DirectoryInventoryReport list?
+            JsonSerializer.Serialize(new{list.Status,list.Message,list.Controller,list.Domain,list.BaseDn,ComputerCount=list.Computers?.Length??0,
+                Note="Copy or Export JSON for the full AD account list."},Codec.Json):
+            JsonSerializer.Serialize(value,Codec.Json);
+    }
     private async Task<DirectoryContextReport?> DiscoverContext()
     {
-        if(busy)return null;
+        if(busy||Checking)return null;
         string dc=controller.Text.Trim();
         Begin("Discovering and authenticating a domain controller...");
         try
@@ -180,7 +365,7 @@ internal sealed class DirectoryInventoryWindow:Window
             authenticatedContext=result.Status is "Complete" or "Partial"?result:null;
             return authenticatedContext;
         }
-        catch(Exception ex){status.Text=ex.GetType().Name+": "+ex.Message;return null;}
+        catch(Exception ex){status.Text=ex.GetType().Name+": "+RemoteWmiDiagnostics.SingleLine(ex.Message);return null;}
         finally{busy=false;Update();}
     }
     private async Task DiscoverAsync()
@@ -192,13 +377,11 @@ internal sealed class DirectoryInventoryWindow:Window
         {
             controller.Text=selected;
             baseDn.Text=context.NamingContext??"";
-            status.Text="Controller selected: "+selected+". The next LDAP query authenticates it independently.";
+            await SearchAsync();
         }
     }
     private async Task BrowseAsync()
     {
-        // Reuse only an already authenticated exact DC. Selecting a
-        // candidate does not authenticate it or search computers.
         var context=authenticatedContext?.Controller is string known&&
             known.Equals(controller.Text.Trim(),StringComparison.OrdinalIgnoreCase)?
             authenticatedContext:await DiscoverContext();
@@ -207,51 +390,98 @@ internal sealed class DirectoryInventoryWindow:Window
         if(dialog.ShowDialog()==true&&dialog.SelectedDn is string dn)
         {
             controller.Text=dc;baseDn.Text=dn;
-            status.Text="Selected directory scope: "+dn;
+            await SearchAsync();
         }
     }
     private async Task SearchAsync()
     {
-        if(!search.IsEnabled)return;
+        if(!search.IsEnabled||busy||Checking||closed)return;
         string dc=controller.Text.Trim(),p=prefix.Text.Trim(),dn=baseDn.Text.Trim();
-        Begin("Searching Active Directory with "+RemoteDomainSession.Description+"...");
-        directory=null;computers.ItemsSource=null;host.Clear();
+        Begin("Loading AD accounts with "+RemoteDomainSession.Description+"...");
+        ClearDirectory();
         try
         {
-            directory=await Task.Run(()=>ActiveDirectoryInventory.Search(dc,p,dn));
-            computers.ItemsSource=directory.Computers??[];
-            ShowReport(directory);
-            status.Text=directory.Status+": "+directory.Message;
+            var result=await Task.Run(()=>listComputers(dc,p,dn));
+            if(result.Status is "Complete" or "Partial"&&result.Controller is string selected&&DirectoryInventoryPolicy.ValidFqdn(selected))
+            {
+                updatingScope=true;
+                try{controller.Text=selected;}
+                finally{updatingScope=false;}
+            }
+            PresentDirectory(result);
         }
-        catch(Exception ex){status.Text=ex.GetType().Name+": "+ex.Message;}
+        catch(Exception ex){status.Text=ex.GetType().Name+": "+RemoteWmiDiagnostics.SingleLine(ex.Message);}
         finally{busy=false;Update();}
+        await AutoCheckAsync();
+    }
+    internal void PresentDirectory(DirectoryInventoryReport result)
+    {
+        directory=result;roster=(result.Computers??[]).Select(item=>new DirectoryComputerView(item,result.Domain)).ToArray();
+        page=0;ShowReport(result);status.Text=result.Status+": "+result.Message;
+        checkInfo.Text="Status checks do not read BIOS settings; No response is not proof a computer is offline.";
+        RenderPage();
+    }
+    private Task AutoCheckAsync()=>autoLoad&&autoCheck.IsChecked==true?CheckCurrentPageAsync(true):Task.CompletedTask;
+    private async Task CheckCurrentPageAsync(bool onlyUnchecked)
+    {
+        if(closed||busy||Checking)return;
+        var rows=EligiblePage().Where(row=>!onlyUnchecked||row.Observation is null).ToArray();
+        if(rows.Length==0)return;
+        var byTarget=rows.ToDictionary(row=>row.DnsHostName,StringComparer.OrdinalIgnoreCase);
+        using var cancellation=new CancellationTokenSource();
+        checkCancellation=cancellation;
+        int done=0;
+        checkInfo.Text=$"Checking WMI access for {rows.Length} computers on this page (no BIOS settings)...";
+        Update();
+        try
+        {
+            await checkPage(rows.Select(r=>r.DnsHostName),observation=>{
+                if(Dispatcher.HasShutdownStarted||Dispatcher.HasShutdownFinished)return;
+                Dispatcher.Invoke(()=>{
+                    if(closed||checkCancellation!=cancellation||!byTarget.TryGetValue(observation.Target,out var row))return;
+                    row.Observe(observation);done++;
+                    checkInfo.Text=$"Status checks {done}/{rows.Length}. No response may mean firewall, DNS, RPC or an offline computer.";
+                    UpdateCounts();
+                });
+            },cancellation.Token);
+            if(!closed)checkInfo.Text=$"{(cancellation.IsCancellationRequested?"Stopped":"Finished")}: {done}/{rows.Length} checked. Online means identity and namespace opened, not verified BIOS read permission.";
+        }
+        catch(Exception){if(!closed)checkInfo.Text="Status check incomplete. Previously observed results retained.";}
+        finally
+        {
+            checkCancellation=null;
+            if(!closed)
+            {
+                if((accessFilter.SelectedItem as string)!="All statuses")RenderPage();
+                Update();
+            }
+        }
     }
     private async Task ScanAsync()
     {
-        if(!scan.IsEnabled)return;
+        if(!scan.IsEnabled||busy||Checking)return;
         var targets=ReadTargets(SelectedTargets(),computers.SelectedItems.Count>1);
         if(targets.Length==0)return;
         if(targets.Length>1)
         {
-            // This is an explicit Read BIOS click, not a selection event.
             int parallel=degree.SelectedItem is int d?d:RemoteBatchInventory.DefaultParallelism;
             new RemoteBatchWindow(targets,parallel,true){Owner=this}.ShowDialog();
             return;
         }
         string target=targets[0];
-        Begin("Reading remote hardware identity and Lenovo BIOS settings: "+target);
+        string? domainHint=directory?.Domain??authenticatedContext?.Domain??Environment.GetEnvironmentVariable("USERDNSDOMAIN");
+        Begin("Resolving target and reading BIOS: "+target);
         try
         {
-            var result=await Task.Run(()=>RemoteBiosInventory.Scan(target));
-            ShowReport(result);
-            status.Text=result.Status+": "+result.Message;
+            var result=await Task.Run(()=>scanManual(target,domainHint));
+            ShowReport(result);status.Text=result.Status+": "+result.Message;
         }
-        catch(Exception ex){status.Text=ex.GetType().Name+": "+ex.Message;}
+        catch(Exception ex){status.Text=ex.GetType().Name+": "+RemoteWmiDiagnostics.SingleLine(ex.Message);}
         finally{busy=false;Update();}
     }
     private void Export()
     {
-        if(busy||report.Text.Length==0)return;
+        if(busy||reportValue is null)return;
         var picker=new SaveFileDialog{Filter="JSON report (*.json)|*.json",AddExtension=true,
             FileName="Lenovo-Inventory-"+DateTime.UtcNow.ToString("yyyyMMdd-HHmmss")+".json",
             OverwritePrompt=true};
@@ -259,8 +489,7 @@ internal sealed class DirectoryInventoryWindow:Window
         try
         {
             using var output=new FileStream(picker.FileName,FileMode.CreateNew,FileAccess.Write,FileShare.None);
-            using var writer=new StreamWriter(output);
-            writer.Write(report.Text);writer.Flush();output.Flush(true);
+            JsonSerializer.Serialize(output,reportValue,Codec.Json);output.Flush(true);
             status.Text="Report saved. Treat directory and BIOS inventory as internal data.";
         }
         catch(Exception ex){status.Text="Export not completed: "+ex.Message;}

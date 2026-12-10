@@ -34,6 +34,8 @@ public static class RemoteDomainSession
 {
     private static readonly object Gate=new();
     private static RemoteDomainCredential? current;
+    private static string? controller;
+    public static string? Controller{get{lock(Gate)return controller;}}
     public static RemoteDomainAccount? Account{get{lock(Gate)return current?.Account;}}
     public static string Description=>Account is { } a?"Domain session: "+a.Login+" ("+a.Domain+")":"Current Windows credentials";
     internal static RemoteDomainCredential? Acquire(){lock(Gate)return current?.Copy();}
@@ -47,12 +49,12 @@ public static class RemoteDomainSession
         lock(Gate)
         {
             var next=candidate.Copy();
-            current?.Dispose();current=next;
+            current?.Dispose();current=next;RemoteDomainSession.controller=dc;
         }
         return dc;
     }
     public static void Clear()
     {
-        lock(Gate){current?.Dispose();current=null;}
+        lock(Gate){current?.Dispose();current=null;controller=null;}
     }
 }

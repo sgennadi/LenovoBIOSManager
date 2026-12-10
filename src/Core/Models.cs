@@ -18,7 +18,11 @@ public sealed record Inventory(string Manufacturer, string Model, string BiosVer
     public bool HasClass(string name) => Classes.Contains(name, StringComparer.OrdinalIgnoreCase);
 }
 public sealed record Change(string Name, string Expected, string Desired);
-public sealed record ApplyResult(string Status, string Message, string? BackupPath = null);
+public sealed record ApplyResult(string Status, string Message, string? BackupPath = null)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool AuthenticationRejected{get;init;}
+}
 public interface IBiosProvider
 {
     Inventory Scan();

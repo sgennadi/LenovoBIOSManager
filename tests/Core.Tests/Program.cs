@@ -1659,6 +1659,119 @@ if(OperatingSystem.IsWindows())
     finally{Directory.Delete(desktopTemp,true);}
 }
 
+
+Check(FirmwareAuthentication.Normalize("Access Denied")=="Access Denied"&&
+    FirmwareAuthentication.Normalize("Access Denied TestOnly1")=="Not acknowledged"&&
+    FirmwareAuthentication.Normalize("Success")=="Success"&&FirmwareAuthentication.Normalize(0)=="Not acknowledged",
+    "standard firmware statuses only; raw credential-bearing text suppressed");
+using(var denied=new AuthSettingFixture{FailStep=2,Failure="Access Denied"})
+{
+    var result=AuthenticatedSettings.Execute(authSettingCapability,change,"TestOnly1",denied,"fixture.json");
+    Check(result.Status=="AuthenticationFailed"&&result.AuthenticationRejected&&denied.Calls.Count==2&&
+        !System.Text.Json.JsonSerializer.Serialize(result,Codec.Json).Contains("AuthenticationRejected"),
+        "explicit auth rejection recognized in memory without changing result JSON or retrying");
+}
+using(var denied=new AuthSettingFixture{FailStep=1,Failure="Access Denied"})
+{
+    var result=AuthenticatedSettings.Execute(authLegacy,change,"TestOnly1",denied,"fixture.json");
+    Check(result.Status=="StageFailed"&&result.AuthenticationRejected&&denied.Calls.Count==1,"legacy denied stage does not save");
+}
+using(var denied=new AuthSettingFixture{FailStep=3,Failure="Access Denied"})
+{
+    var result=AuthenticatedSettings.Execute(authSettingCapability,change,"TestOnly1",denied,"fixture.json");
+    Check(result.Status=="SaveFailed"&&result.AuthenticationRejected&&denied.Calls.Count==3,"auth denied at save not retried");
+}
+var rejectedRotation=PasswordRotation.Execute(opcode,"OldTest1","NewTest2",_=>"Access Denied");
+Check(rejectedRotation.AuthenticationRejected&&rejectedRotation.CompletedSteps==0&&
+    !System.Text.Json.JsonSerializer.Serialize(rejectedRotation,Codec.Json).Contains("AuthenticationRejected"),
+    "rotation refusal distinguished without serializing extra fields");
+
+
+foreach(string input in new[]{"PC01","pc01.example.invalid","192.0.2.10","2001:db8::10","  PC01  "})
+    Check(ManualRemoteTarget.ValidInput(input),"manual remote target syntax "+input);
+foreach(string input in new[]{"","localhost","localhost.localhost","127.0.0.1","::1","0.0.0.0","::","255.255.255.255","224.0.0.1",
+    "ff02::1","fe80::1","fe80::1%2","169.254.1.2","::ffff:192.0.2.10","192.000.2.10","192.0.2.0/24",
+    "192.0.2.1-192.0.2.20","PC*",@"\\pc01\root\wmi","pc01,pc02","http://pc01","123","0x7f000001"})
+    Check(!ManualRemoteTarget.ValidInput(input),"reject unsafe or ambiguous manual input "+input);
+int manualReverseCalls=0,manualForwardCalls=0;
+string? manualReverse(System.Net.IPAddress ip){manualReverseCalls++;return "PC01.Example.Invalid.";}
+System.Net.IPAddress[] manualForward(string name){manualForwardCalls++;return [System.Net.IPAddress.Parse("192.0.2.10"),System.Net.IPAddress.Parse("2001:db8::10")];}
+ManualTargetResolution ResolveManual(string input,string? hint=null,string? scope=null)=>
+    ManualRemoteTarget.Resolve(input,hint,scope,manualReverse,manualForward);
+Check(ResolveManual("PC01","example.invalid").Target=="pc01.example.invalid"&&manualReverseCalls==0&&manualForwardCalls==0,
+    "qualify short name without DNS queries");
+Check(ResolveManual("PC01","wrong.invalid","example.invalid").Target=="pc01.example.invalid","selected credential domain has priority");
+Check(ResolveManual("PC01").Status=="Blocked","unknown short name suffix requires FQDN");
+Check(ResolveManual("pc01.example.invalid").Target=="pc01.example.invalid"&&manualReverseCalls==0&&manualForwardCalls==0,
+    "explicit FQDN unchanged without extra lookup");
+Check(ResolveManual("pc01.child.example.invalid",null,"example.invalid").Status=="Blocked","no nested domain credential use");
+Check(ResolveManual("192.0.2.10",null,"example.invalid").Target=="pc01.example.invalid"&&manualReverseCalls==1&&manualForwardCalls==1,
+    "IPv4 requires matching reverse and forward DNS");
+Check(ResolveManual("2001:db8::10",null,"example.invalid").Target=="pc01.example.invalid","IPv6 matching DNS");
+Check(ResolveManual("192.0.2.11").Status=="IdentityMismatch","mismatched forward address rejected");
+Check(ResolveManual("192.0.2.10",null,"other.invalid").Status=="Blocked","reverse name outside credential domain rejected");
+Check(ManualRemoteTarget.Resolve("192.0.2.10",null,null,_=>null,_=>throw new Exception("must not forward")).Status=="Unavailable",
+    "missing PTR does not query forward or WMI");
+Check(ManualRemoteTarget.Resolve("192.0.2.10",null,null,_=>"pc01",_=>throw new Exception("must not forward")).Status=="Unavailable",
+    "invalid PTR does not query forward");
+var manualDnsError=ManualRemoteTarget.Resolve("192.0.2.10",null,null,_=>throw new IOException("PrivateFixture"),manualForward);
+Check(manualDnsError.Status=="Unavailable"&&!manualDnsError.Message.Contains("PrivateFixture"),"DNS exceptions redacted");
+
+
+Check(DirectoryInventoryPolicy.RosterFilter("")=="(objectCategory=computer)"&&
+    DirectoryInventoryPolicy.RosterFilter("PC-01")==DirectoryInventoryPolicy.ComputerFilter("PC-01"),
+    "GUI roster permits blank prefix without changing fixed LDAP filter");
+Check(FirmwareRejected(()=>DirectoryInventoryPolicy.RosterFilter("*")),"roster filter injection rejected");
+Check(DirectoryInventoryPolicy.MaxComputers==200&&DirectoryInventoryPolicy.MaxRosterComputers==10000&&
+    DirectoryInventoryPolicy.RosterViewPageSize==50,"separate bounded roster and batch limits");
+var rosterFixture=new DirectoryComputer("CLIENT01","client01.example.invalid","CN=CLIENT01,OU=Classroom,DC=example,DC=invalid","Windows 11",true);
+Check(DirectoryAccess.InitialState(rosterFixture,"example.invalid")=="Not checked"&&
+    DirectoryAccess.InitialState(rosterFixture with{Enabled=false},"example.invalid")=="Disabled"&&
+    DirectoryAccess.InitialState(rosterFixture with{Enabled=null},"example.invalid")=="Not eligible"&&
+    DirectoryAccess.InitialState(rosterFixture with{DnsHostName="client01.child.example.invalid"},"example.invalid")=="Not eligible",
+    "AD account eligibility distinct from availability");
+Check(DirectoryAccess.Matches(rosterFixture,"Online","classroom","Windows 11","Enabled","Online")&&
+    !DirectoryAccess.Matches(rosterFixture,"No access","classroom","Windows 11","Enabled","Online")&&
+    !DirectoryAccess.Matches(rosterFixture,"Online","classroom","Windows 10","Enabled","Online")&&
+    !DirectoryAccess.Matches(rosterFixture,"Online","classroom","Windows 11","Disabled","Online")&&
+    !DirectoryAccess.Matches(rosterFixture,"Online","absent","All OS","All accounts","All statuses"),
+    "roster filters combine OU text, OS, account and observed access");
+Check(DirectoryAccess.ClassifyFailure(unchecked((int)0x80070005),false)=="No access"&&
+    DirectoryAccess.ClassifyFailure(unchecked((int)0x80041003),true)=="No access"&&
+    DirectoryAccess.ClassifyFailure(unchecked((int)0x800706BA),false)=="No response"&&
+    DirectoryAccess.ClassifyFailure(unchecked((int)0x800706BA),true)=="WMI unavailable"&&
+    DirectoryAccess.ClassifyFailure(unchecked((int)0x80090322),false)=="Authentication issue"&&
+    DirectoryAccess.ClassifyFailure(unchecked((int)0x80004005),false)=="Unknown",
+    "WMI refusal, no response, authentication and unknown classified separately");
+var rosterTargets=Enumerable.Range(1,50).Select(i=>$"client{i:00}.example.invalid").ToArray();
+var observations=new System.Collections.Concurrent.ConcurrentBag<DirectoryAccessObservation>();
+int activeRosterChecks=0,peakRosterChecks=0;
+await DirectoryAccess.CheckPageAsync(rosterTargets,target=>{
+    int active=Interlocked.Increment(ref activeRosterChecks);
+    int old;
+    while(active>(old=Volatile.Read(ref peakRosterChecks))&&Interlocked.CompareExchange(ref peakRosterChecks,active,old)!=old){}
+    try
+    {
+        if(target==rosterTargets[0])return new("wrong.example.invalid","Online","synthetic",DateTimeOffset.UtcNow);
+        if(target==rosterTargets[1])throw new IOException("fixture private details");
+        return new(target,"Online","synthetic",DateTimeOffset.UtcNow);
+    }
+    finally{Interlocked.Decrement(ref activeRosterChecks);}
+},observations.Add);
+Check(observations.Count==50&&observations.Count(o=>o.State=="Unknown")==2&&
+    observations.Select(o=>o.Target).Distinct().Count()==50&&peakRosterChecks<=8,
+    "bounded page workers retain all results and reject mismatched observations");
+bool oversizeRoster=false;
+try{await DirectoryAccess.CheckPageAsync([..rosterTargets,"extra.example.invalid"],_=>throw new Exception("must not run"),_=>{});}
+catch(ArgumentException){oversizeRoster=true;}
+Check(oversizeRoster,"status check cannot exceed one page");
+using(var rosterCancellation=new CancellationTokenSource())
+{
+    rosterCancellation.Cancel();int calls=0;
+    await DirectoryAccess.CheckPageAsync(rosterTargets,_=>{Interlocked.Increment(ref calls);throw new Exception();},_=>{},rosterCancellation.Token);
+    Check(calls==0,"cancelled page does not start any WMI observation");
+}
+
 if(OperatingSystem.IsWindows())BiosSimulatorTests.Run(Check);
 Console.WriteLine($"{tests} tests passed (simulated provider; no actual BIOS access).");
 sealed class Fake(Inventory inventory,string[] choices):IBiosProvider
@@ -1690,12 +1803,13 @@ sealed class AuthSettingFixture:IAuthenticatedSettingSession
 {
     public List<string> Calls {get;}=[];
     public int FailStep{get;init;}
+    public string Failure{get;init;}="Access Denied TestOnly1";
     public int ThrowStep{get;init;}
     private string Call(string value)
     {
         Calls.Add(value);
         if(Calls.Count==ThrowStep)throw new IOException("TestOnly1");
-        return Calls.Count==FailStep?"Access Denied TestOnly1":"Success";
+        return Calls.Count==FailStep?Failure:"Success";
     }
     public string Stage(string parameter)=>Call("stage:"+parameter);
     public string Authenticate(string parameter)=>Call("auth:"+parameter);

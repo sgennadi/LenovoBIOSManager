@@ -34,7 +34,7 @@ internal static class Program
         var boot=new FirmwareBootInventory("UEFI","Synthetic read-only fixture",[],null,null,null,null,[],[]);
         string[] devices=["qa.example.invalid","qb.example.invalid"];
         string folder=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        // The first eight windows below have no startup native operations.
+        // The first nine windows below have no startup native operations.
         // Other windows are constructed and measured without showing them;
         // in particular no initial main scan, password inspection, OU expansion
         // or live boot refresh is triggered.
@@ -43,6 +43,7 @@ internal static class Program
             (()=>new PilotDashboardWindow(),true),
             (()=>new PilotAcceptanceWindow(),true),
             (()=>new RemoteDomainSessionWindow(),true),
+            (()=>new BiosPasswordSessionWindow(allowRotation:true),true),
             (()=>new DirectoryOuWindow("dc.example.invalid","DC=example,DC=invalid",(_,_)=>throw new InvalidOperationException("Opening or selecting must not read AD.")),true),
             (()=>new ApplicationUpdateWindow(false),true),
             (()=>new DeploymentHealthWindow(),true),
@@ -160,7 +161,7 @@ internal static class Program
             var previousContext=System.Threading.SynchronizationContext.Current;
             System.Threading.SynchronizationContext.SetSynchronizationContext(
                 new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
-            try{ExerciseDesktopSelection();ExerciseAcceptanceEditor();}
+            try{ExerciseDesktopSelection();ExerciseManualRemoteTarget();ExerciseAutomaticDirectoryRoster();ExerciseBiosPasswordSession();ExerciseAcceptanceEditor();}
             finally{System.Threading.SynchronizationContext.SetSynchronizationContext(previousContext);}
             Console.WriteLine($"PASS: {factories.Length} window types, {layouts} logical layout measurements, {shown} native window/theme opens. Local acceptance editor workflow tested separately; no firmware or deployment buttons clicked.");
         }
@@ -204,6 +205,204 @@ internal static class Program
             Console.WriteLine("PASS: native desktop selection workflow; no BIOS reads or writes requested.");
         }
         finally{window.Close();}
+    }
+
+
+
+    private static void ExerciseManualRemoteTarget()
+    {
+        int reads=0;
+        string? actual=null;
+        var window=new DirectoryInventoryWindow((target,domain)=>{
+            reads++;actual=target;
+            return new RemoteInventoryReport("Unavailable","Synthetic remote fixture",target);
+        }){ShowActivated=false,ShowInTaskbar=false};
+        try
+        {
+            window.Show();Pump();window.UpdateLayout();
+            IEnumerable<DependencyObject> Visuals(DependencyObject node)
+            {
+                yield return node;
+                for(int i=0;i<VisualTreeHelper.GetChildrenCount(node);i++)
+                    foreach(var child in Visuals(VisualTreeHelper.GetChild(node,i)))yield return child;
+            }
+            T Find<T>(string id) where T:DependencyObject=>Visuals(window).OfType<T>()
+                .Single(x=>System.Windows.Automation.AutomationProperties.GetAutomationId(x)==id);
+            var host=Find<TextBox>("ManualComputerTarget");
+            var read=Find<Button>("ReadRemoteBios");
+            var grid=Find<DataGrid>("DirectoryComputers");
+            Assert(!read.IsEnabled&&reads==0,"manual remote screen starts idle");
+            foreach(string target in new[]{"PC01","pc01.example.invalid","192.0.2.10","2001:db8::10"})
+            {
+                host.Text=target;Pump();
+                Assert(read.IsEnabled&&reads==0,"manual target editable without lookup "+target);
+            }
+            host.Text="192.0.2.0/24";Pump();
+            Assert(!read.IsEnabled&&reads==0,"manual subnet blocked");
+            var rows=new[]{new DirectoryComputer("PC01","pc01.example.invalid","CN=PC01,DC=example,DC=invalid","Windows",true),
+                new DirectoryComputer("PC02","pc02.example.invalid","CN=PC02,DC=example,DC=invalid","Windows",true)};
+            window.PresentDirectory(new DirectoryInventoryReport("Complete","Synthetic directory",Domain:"example.invalid",Computers:rows));
+            grid.SelectedItem=grid.Items.Cast<DirectoryComputerView>().Single(r=>r.Computer==rows[0]);Pump();
+            Assert(host.Text=="pc01.example.invalid"&&reads==0&&read.IsEnabled,"AD selection fills target without reading");
+            grid.SelectedItems.Add(grid.Items.Cast<DirectoryComputerView>().Single(r=>r.Computer==rows[1]));Pump();
+            Assert(grid.SelectedItems.Count==2&&host.IsEnabled&&reads==0,"multi-selection leaves manual entry available");
+            host.Text="192.0.2.10";Pump();
+            Assert(grid.SelectedItems.Count==0&&host.Text=="192.0.2.10"&&read.IsEnabled&&reads==0,
+                "manual target clears stale fleet selection without reading");
+            read.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            WaitFor(()=>reads==1&&read.IsEnabled,"explicit manual read completed");
+            Assert(actual=="192.0.2.10"&&reads==1,"manual Read BIOS sends exactly one explicit target");
+            Console.WriteLine("PASS: native manual remote input and AD selection workflow with no real network operations.");
+        }
+        finally{window.Close();}
+    }
+
+
+    private static void ExerciseAutomaticDirectoryRoster()
+    {
+        var rows=Enumerable.Range(1,53).Select(i=>new DirectoryComputer($"PC{i:00}",$"pc{i:00}.example.invalid",
+            $"CN=PC{i:00},OU=Lab,DC=example,DC=invalid",i%2==0?"Windows 10":"Windows 11",i!=4)).ToArray();
+        int loads=0,reads=0;
+        var probes=new System.Collections.Concurrent.ConcurrentBag<string>();
+        var window=new DirectoryInventoryWindow((target,domain)=>{Interlocked.Increment(ref reads);throw new Exception("BIOS must not read automatically");},
+            (dc,prefix,dn)=>{
+                Interlocked.Increment(ref loads);
+                if(dc!="dc.example.invalid"||prefix!="")throw new InvalidOperationException("unexpected directory scope");
+                return new("Complete","Synthetic paged roster",dc,"example.invalid","DC=example,DC=invalid",rows);
+            },(targets,report,token)=>DirectoryAccess.CheckPageAsync(targets,target=>{
+                probes.Add(target);
+                return new(target,target=="pc02.example.invalid"?"No access":target=="pc03.example.invalid"?"No response":"Online",
+                    "Synthetic access-only observation",DateTimeOffset.UtcNow);
+            },report,token),true,"dc.example.invalid"){ShowActivated=false,ShowInTaskbar=false,Width=1100,Height=780};
+        try
+        {
+            window.Show();Pump();window.UpdateLayout();
+            IEnumerable<DependencyObject> Visuals(DependencyObject node)
+            {
+                yield return node;
+                for(int i=0;i<VisualTreeHelper.GetChildrenCount(node);i++)
+                    foreach(var child in Visuals(VisualTreeHelper.GetChild(node,i)))yield return child;
+            }
+            T Find<T>(string id) where T:DependencyObject=>Visuals(window).OfType<T>()
+                .Single(x=>System.Windows.Automation.AutomationProperties.GetAutomationId(x)==id);
+            var refresh=Find<Button>("RefreshDirectory");var grid=Find<DataGrid>("DirectoryComputers");
+            var search=Find<TextBox>("RosterFilter");var os=Find<ComboBox>("OsFilter");
+            var account=Find<ComboBox>("AccountFilter");var access=Find<ComboBox>("AccessFilter");
+            var next=Find<Button>("NextRosterPage");var previous=Find<Button>("PreviousRosterPage");
+            var check=Find<Button>("CheckRosterStatus");var auto=Find<CheckBox>("AutoCheckPage");
+            var read=Find<Button>("ReadRemoteBios");
+            WaitFor(()=>loads==1&&probes.Count==49&&refresh.IsEnabled,"automatic AD list and first-page access check");
+            Assert(grid.Items.Count==50&&next.IsEnabled&&reads==0&&!probes.Contains("pc04.example.invalid"),
+                "first page loaded; disabled AD account not probed; no automatic BIOS read");
+            Assert(grid.Items.Cast<DirectoryComputerView>().Single(r=>r.Name=="PC02").Access=="No access"&&
+                grid.Items.Cast<DirectoryComputerView>().Single(r=>r.Name=="PC03").Access=="No response","separate access statuses");
+            access.SelectedItem="No access";Pump();
+            Assert(grid.Items.Count==1&&((DirectoryComputerView)grid.Items[0]).Name=="PC02"&&probes.Count==49,
+                "status filter only changes visible rows");
+            grid.SelectedIndex=0;Pump();
+            Assert(read.IsEnabled&&reads==0&&probes.Count==49,"row selection does not read BIOS or trigger access check");
+            access.SelectedItem="All statuses";account.SelectedItem="Disabled";Pump();
+            Assert(grid.Items.Count==1&&((DirectoryComputerView)grid.Items[0]).Name=="PC04","disabled account filter");
+            account.SelectedItem="All accounts";os.SelectedItem="Windows 11";search.Text="OU=Lab";Pump();
+            Assert(grid.Items.Count==27&&probes.Count==49&&loads==1,"combined local filters do not query LDAP or WMI");
+            os.SelectedItem="All OS";search.Clear();Pump();
+            next.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            WaitFor(()=>probes.Count==52&&refresh.IsEnabled,"automatic next page status check");
+            Assert(grid.Items.Count==3&&previous.IsEnabled&&reads==0,"next page uses remaining directory records");
+            previous.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
+            Assert(probes.Count==52&&refresh.IsEnabled,"returning to checked page does not repeat access check");
+            auto.IsChecked=false;Pump();
+            refresh.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            WaitFor(()=>loads==2&&refresh.IsEnabled,"manual refresh with auto-check disabled");
+            Assert(probes.Count==52&&grid.Items.Cast<DirectoryComputerView>().Count(r=>r.Access=="Not checked")==49,
+                "refresh with auto check disabled resets observations without contacting clients");
+            check.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            WaitFor(()=>probes.Count==101&&refresh.IsEnabled,"explicit status check");
+            Assert(reads==0&&loads==2,"explicit status check still never reads BIOS settings");
+            Console.WriteLine("PASS: automatic AD roster, local filters, bounded page checks and explicit BIOS read separation.");
+        }
+        finally{WaitFor(()=>FindIdle(window),"directory fixture cleanup");window.Close();}
+        static bool FindIdle(Window window)=>!window.Dispatcher.HasShutdownStarted&&
+            window.IsLoaded; // synthetic calls above finish synchronously or through WaitFor
+    }
+
+    private static void ExerciseBiosPasswordSession()
+    {
+        static System.Security.SecureString Secret(string value)
+        {
+            var secret=new System.Security.SecureString();
+            foreach(char c in value)secret.AppendChar(c);
+            secret.MakeReadOnly();return secret;
+        }
+        BiosPasswordSession.ClearAll();
+        try
+        {
+            Assert(BiosPasswordSession.Source("Opcode")==SvpSource.None,"no initial SVP");
+            using var common=Secret("FixtureGlobal!");
+            BiosPasswordSession.Set(common,false);
+            Assert(BiosPasswordSession.Source("Opcode")==SvpSource.Global&&
+                BiosPasswordSession.Source("Legacy")==SvpSource.None,"compatible default; no unsupported legacy fallback");
+            var input=new BiosPasswordInput();input.Configure("Opcode");
+            var use=(CheckBox)input.Children[0];var manual=(PasswordBox)input.Children[2];
+            Assert(use.IsChecked==true&&manual.Password.Length==0&&manual.Visibility==Visibility.Collapsed,
+                "common password selected without filling PasswordBox");
+            using(var selected=input.Take())
+                Assert(selected?.Source==SvpSource.Global&&selected.Read()=="FixtureGlobal!","session candidate selected");
+            use.IsChecked=false;manual.Password="FixtureDevice1";
+            using(var individual=input.Take())
+            {
+                Assert(individual?.Source==SvpSource.Manual&&manual.Password.Length==0,"individual input clears immediately");
+                BiosPasswordSession.RememberManual(individual!);
+            }
+            using(var selected=BiosPasswordSession.Acquire("Legacy"))
+                Assert(selected?.Source==SvpSource.ThisComputer&&selected.Read()=="FixtureDevice1","local override precedes common");
+            BiosPasswordSession.Clear(true);
+            Assert(BiosPasswordSession.Source("Opcode")==SvpSource.Global,"clearing override keeps global");
+            var row=Codec.ParseSetting("WakeonLAN,Disabled;[Optional:Automatic,Disabled,Primary]")!;
+            var inventory=new Inventory("LENOVO","Synthetic desktop","TEST",2,
+                ["Lenovo_BiosSetting","Lenovo_BiosPasswordSettings","Lenovo_SetBiosSetting","Lenovo_SaveBiosSettings","Lenovo_WmiOpcodeInterface"],
+                [row],[],DateTimeOffset.UtcNow){ProductName="ThinkCentre M70t Gen 5 (synthetic)",SystemFamily="ThinkCentre"};
+            int submissions=0,prompts=0;
+            bool receivedDefault=false;
+            var window=new AuthenticatedSettingWindow(inventory,new("WakeonLAN","Disabled","Automatic"),true,
+                new SvpApplyActions(()=>true,_=>true,secret=>{
+                    submissions++;receivedDefault=secret=="FixtureGlobal!";
+                    return new ApplyResult("AuthenticationFailed","Synthetic refusal; no Save."){AuthenticationRejected=true};
+                },owner=>{
+                    prompts++;
+                    Assert(owner.Dispatcher.CheckAccess()&&BiosPasswordSession.Source("Opcode")==SvpSource.None,
+                        "failed shared password suppressed before individual prompt");
+                    using var replacement=Secret("FixtureDevice2");
+                    BiosPasswordSession.Set(replacement,true);
+                })){ShowActivated=false,ShowInTaskbar=false};
+            try
+            {
+                window.Show();Pump();window.UpdateLayout();
+                IEnumerable<System.Windows.DependencyObject> Visuals(System.Windows.DependencyObject node)
+                {
+                    yield return node;
+                    for(int i=0;i<VisualTreeHelper.GetChildrenCount(node);i++)
+                        foreach(var child in Visuals(VisualTreeHelper.GetChild(node,i)))yield return child;
+                }
+                var apply=Visuals(window).OfType<Button>().Single(b=>System.Windows.Automation.AutomationProperties.GetAutomationId(b)=="SubmitSvpChange");
+                Assert(apply.IsEnabled,"synthetic eligible SVP operation ready");
+                apply.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                WaitFor(()=>prompts==1,"individual password prompt after refusal");
+                Assert(receivedDefault&&submissions==1&&window.WriteAttempted&&!apply.IsEnabled,"one submission only after rejection");
+                apply.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
+                Assert(submissions==1&&prompts==1,"second click cannot retry firmware");
+                using(var selected=BiosPasswordSession.Acquire("Opcode"))
+                    Assert(selected?.Source==SvpSource.ThisComputer&&selected.Read()=="FixtureDevice2","individual candidate retained separately, not submitted");
+                Assert(BiosPasswordSession.Description.Contains("Global SVP: configured")&&!BiosPasswordSession.Description.Contains("Fixture"),"nonsecret session status");
+            }
+            finally{window.Close();}
+            BiosPasswordSession.RequireIndividual();
+            Assert(BiosPasswordSession.Source("Opcode")==SvpSource.None&&BiosPasswordSession.Description.Contains("Global SVP: configured"),"cancelling individual prompt does not restore default");
+            BiosPasswordSession.ClearAll();
+            Assert(BiosPasswordSession.Acquire("Opcode") is null,"session cleared");
+            Console.WriteLine("PASS: native shared/individual SVP selection and refusal workflow; no actual firmware methods called.");
+        }
+        finally{BiosPasswordSession.ClearAll();}
     }
 
     private static void ExerciseAcceptanceEditor()

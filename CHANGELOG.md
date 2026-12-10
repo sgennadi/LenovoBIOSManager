@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.0-preview.6
+
+- Automatically list AD computers using paged LDAP and local search/OS/account/access filters; bounded automatic per-page access checks with distinct denial/no-response states, cancellation and no automatic BIOS inventory.
+- Accept manual remote name/FQDN/IP entry in GUI and single-target silent CLI; validate DNS identity and preserve Kerberos without implicit scans or authentication fallback.
+- Add session-only global and local-device SVP selection to protected local GUI operations; prompt for an individual candidate on authorization rejection without retrying firmware.
+- Add session-only alternate domain credentials for Kerberos AD and remote inventory.
+- Diagnose WMI failures by namespace, stage and HRESULT; normalize single-line diagnostics.
+- Add shared icons/versioned titles, explicit reads, consolidated remote inventory actions and Apply availability explanations.
+- Add separate local desktop embedded-choice support with strict raw-value validation, bound WMI methods, backup and fresh inventory verification.
+- Permit only the existing Wake-on-LAN/AC recovery allow-list, no-password or SVP-only opcode in the new local path; no automatic retry or reboot.
+- Add simulated desktop write/failure regression tests and native WPF selection checks. Existing CLI/profile/remote/WinPE write policy unchanged. Physical and domain acceptance remains pending.
+
 ## 0.1.0-preview.5
 
 - Add the version- and ZIP-digest-bound 15-case manual pilot acceptance manifest and local evidence verification.
