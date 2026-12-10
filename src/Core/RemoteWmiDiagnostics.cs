@@ -17,6 +17,7 @@ public static class RemoteWmiDiagnostics
             0x800706BE => "RPC call failed. Check target availability, WMI/RPC service health and event logs.",
             0x80090322 => "Kerberos target principal mismatch. Check DNS, the target HOST SPN and duplicate SPNs.",
             0x8009030E => "Kerberos credentials unavailable. Check the current domain logon and ticket availability.",
+            0x8007052E => "Windows logon failed. Check the selected account and logon restrictions.",
             0x8009030C => "Security logon denied. Check the domain account and applicable logon policy.",
             0x8004100E => "WMI namespace not found. Verify the indicated namespace on the target.",
             0x80041064 => "Alternate credentials are not supported by local WMI. Use local Scan with the current Windows identity.",

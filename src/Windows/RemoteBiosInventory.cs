@@ -53,6 +53,39 @@ public static partial class RemoteBiosInventory
         int code=exception is ManagementException management?(int)management.ErrorCode:exception.HResult;
         return RemoteWmiDiagnostics.Describe(stage,code)+" ("+exception.GetType().Name+")";
     }
+    // A lightweight status observation: authenticate, verify Windows identity,
+    // and open the Lenovo namespace. No settings/password-state read or method call.
+    public static DirectoryAccessObservation ProbeAccess(string target)
+    {
+        using var credential=RemoteDomainSession.Acquire();
+        DirectoryAccessObservation Result(string state,string detail)=>new(target,state,detail,DateTimeOffset.UtcNow);
+        if(!DirectoryInventoryPolicy.ValidFqdn(target)||credential is not null&&!credential.Account.Allows(target))
+            return Result("Not eligible","Target outside the selected credential scope. No WMI query attempted.");
+        string stage=@"root\cimv2: connect";
+        bool identityVerified=false;
+        try
+        {
+            var cim=Scope(target,@"root\cimv2",credential);
+            stage=@"root\cimv2: query Windows identity";
+            var identity=Read(cim,"SELECT Manufacturer,DNSHostName,Domain,PartOfDomain FROM Win32_ComputerSystem",1,
+                x=>(Manufacturer:Text(x,"Manufacturer"),Host:Text(x,"DNSHostName"),Domain:Text(x,"Domain"),
+                    Joined:Text(x,"PartOfDomain").Equals("True",StringComparison.OrdinalIgnoreCase))).Single();
+            if(!DirectoryInventoryPolicy.IdentityMatches(target,identity.Host,identity.Domain,identity.Joined))
+                return Result("Identity mismatch","Windows identity differs from the selected FQDN. No Lenovo namespace access attempted.");
+            identityVerified=true;
+            if(!identity.Manufacturer.Trim().Equals("LENOVO",StringComparison.OrdinalIgnoreCase))
+                return Result("Not Lenovo","Authenticated Windows identity; non-Lenovo manufacturer.");
+            stage=@"root\wmi: connect";
+            _=Scope(target,@"root\wmi",credential);
+            return Result("Online","Authenticated Windows identity and Lenovo WMI namespace opened. Full BIOS read not tested.");
+        }
+        catch(Exception ex)
+        {
+            int code=ex is ManagementException management?(int)management.ErrorCode:ex.HResult;
+            return Result(DirectoryAccess.ClassifyFailure(code,identityVerified),Failure(stage,ex));
+        }
+    }
+
     public static RemoteInventoryReport Scan(string target)
     {
         using var credential=RemoteDomainSession.Acquire();

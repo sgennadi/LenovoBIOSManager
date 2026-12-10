@@ -37,7 +37,12 @@ public partial class MainWindow : Window
     private void DomainSessionClick(object sender,RoutedEventArgs e)
     {
         if(busy)return;
-        new RemoteDomainSessionWindow(){Owner=this}.ShowDialog();
+        var session=new RemoteDomainSessionWindow(){Owner=this};
+        if(session.ShowDialog()==true&&session.ConnectedController is string dc)
+        {
+            RefreshSessionInfo();
+            new DirectoryInventoryWindow(dc){Owner=this}.ShowDialog();
+        }
         RefreshSessionInfo();
     }
     private void SetBusy(bool value)

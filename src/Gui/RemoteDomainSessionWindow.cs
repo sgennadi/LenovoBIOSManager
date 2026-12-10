@@ -15,6 +15,7 @@ internal sealed class RemoteDomainSessionWindow:Window
     private readonly Button connect=Btn("Connect"),clear=Btn("Use Windows credentials"),close=Btn("Close");
     private readonly StackPanel fields=new();
     private bool busy;
+    internal string? ConnectedController{get;private set;}
     public RemoteDomainSessionWindow()
     {
         Title="Domain Session";Width=570;Height=490;MinWidth=390;MinHeight=330;
@@ -73,6 +74,7 @@ internal sealed class RemoteDomainSessionWindow:Window
         try
         {
             string selected=await Task.Run(()=>RemoteDomainSession.Connect(d,u,entered,dc));
+            ConnectedController=selected;
             status.Text="Authenticated domain session via "+selected+". WMI permissions must still be verified.";
             success=true;
         }
