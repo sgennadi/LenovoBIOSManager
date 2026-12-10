@@ -1,6 +1,18 @@
-# Lenovo BIOS Manager 0.1.0-preview.5
+# Lenovo BIOS Manager 0.1.0-preview.6
 
 Independent, unofficial C# implementation for local Lenovo firmware inventory. No Lenovo source code included. Experimental preview; Windows CI and simulated tests are not production hardware acceptance. Windows 10/11 x64, .NET 10 SDK for build. The GUI uses WPF with PerMonitorV2 DPI awareness, the CLI uses native .NET and System.Management (no PowerShell runtime needed). Network access is used for explicitly requested catalog, media, application release, remote inventory and reporting workflows; read the relevant sections before use.
+
+## Changes in preview.6
+
+- Global GUI Domain Session: one validated domain account for AD discovery, OU navigation, search and remote WMI inventory. Session-only password, exact DNS domain scope, signed/sealed Kerberos LDAP and WMI packet privacy; no authentication downgrade or persisted password.
+- Remote WMI diagnostics identify the failed stage, namespace and HRESULT without raw credential-bearing error text.
+- Explicit local Scan and remote Read BIOS; selection alone does not scan computers. Consolidated single/multiple-target reading and collapsed fleet actions.
+- Shared multi-resolution application icon, primary action glyphs, versioned window titles and actionable Apply-disabled reasons.
+- Local ThinkCentre/ThinkStation embedded Optional choices without GetBiosSelections: display clean current value and already-read choices without another WMI call; hide redundant Read choices button.
+- Separate local single-setting write pilot for the existing Wake-on-LAN/AC recovery allow-list. Password-free or SVP-only with opcode; exact approved raw row, bound method schemas, backup, second inventory verification, no automatic retry, fallback or reboot. Existing CLI, profiles, remote and WinPE write policies unchanged.
+- Native WPF selection workflow and simulated desktop write/failure tests passed feature CI #114; existing acceptance, native Windows and packaging checks retained.
+
+Preview.6 remains experimental. Physical Lenovo desktop firmware, live alternate-account LDAP/WMI, actual domain isolation, OS DPI transitions and controlled deployment/rollback remain unverified. Test only on authorized pilot hardware. A successful Save still requires manual restart and verification.
 
 ## Changes in preview.5
 
@@ -616,8 +628,8 @@ The command reconstructs the fixed reporting-only task XML, rejects arbitrary co
 
 ### Manual pilot acceptance checklist
 
-    LenovoBIOSManager.Cli.exe pilot-acceptance-template 0.1.0-preview.5 REVIEWED_ZIP_SHA256 Acceptance.json --silent
-    LenovoBIOSManager.Cli.exe pilot-acceptance-check Acceptance.json 0.1.0-preview.5 REVIEWED_ZIP_SHA256 C:\PilotEvidence --silent
+    LenovoBIOSManager.Cli.exe pilot-acceptance-template 0.1.0-preview.6 REVIEWED_ZIP_SHA256 Acceptance.json --silent
+    LenovoBIOSManager.Cli.exe pilot-acceptance-check Acceptance.json 0.1.0-preview.6 REVIEWED_ZIP_SHA256 C:\PilotEvidence --silent
 
 Open **Advanced → Pilot Results → Pilot acceptance...** for the graphical editor. Enter independent package pins, create or open a checklist, select each case, and record actual results. Add already redacted local evidence to the chosen existing folder, save a new JSON file, then check its evidence. Editing invalidates the saved check; externally changed manifests are detected. The template contains 15 required cases, all NotTested. Record only actual test results, dates, tested environment and concise redacted notes. Store evidence in a separate trusted local folder as uppercase SHA-256 plus .evidence, with each digest listed in the corresponding item. Hashes bind exact evidence bytes, not authenticity. The tested version and independent ZIP digest must match; the checker does not validate the ZIP itself or transfer approval between builds. Pass/Fail requires evidence; missing, changed or oversized evidence prevents completion. ReadyForManualReview (exit 0) is not Stable approval, and all other valid states return 3. No firmware, domain, task or release action occurs.
 

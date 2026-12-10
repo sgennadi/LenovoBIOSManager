@@ -110,3 +110,7 @@ The GUI session can use an alternate domain account after a signed/sealed Kerber
 ## Local desktop embedded-choice pilot
 
 For the exact tested desktop, capture the raw WMI row, firmware version, protection mask, eligible setting and current/desired options. Use local Scan, select the row without another WMI query, and confirm only an existing permitted Wake-on-LAN or AC recovery setting. The pilot supports no password or SVP-only with detected opcode; it binds schemas and checks the same raw row and full inventory before staging and after backup, stops on failure and requires manual restart and verification. Record actual firmware outcome and restore/verify the original value in a separate reviewed session. Do not treat simulated success as physical acceptance. Do not test on production machines until the pilot is accepted. CLI, WinPE, remote and profile authorization are unchanged.
+
+## Preview.6 release scope
+
+Preview.6 includes the GUI domain session, explicit read/selection behavior, shared icons, Apply explanations and local desktop embedded-choice pilot. Feature CI #112 and #114 passed, including synthetic WPF selection and simulated write sequences. Final release packaging has its own CI requirement. No physical Lenovo or live alternate-credential authentication is certified by these tests. Use the existing manual acceptance checklist with the exact tested version and independently verified release ZIP digest.
