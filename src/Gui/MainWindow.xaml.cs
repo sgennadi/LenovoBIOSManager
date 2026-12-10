@@ -17,11 +17,28 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         Title="Lenovo BIOS Manager | "+ApplicationUpdates.CurrentVersion(System.Reflection.Assembly.GetExecutingAssembly());
+        Icon=UiBrand.Icon;
+        foreach(var (button,glyph) in new (Button,string)[]{
+            (ScanButton,"\uE72C"),(FirmwareButton,"\uE896"),(DomainSessionButton,"\uE77B"),
+            (DirectoryButton,"\uE968"),(DashboardButton,"\uE9D9"),(AppUpdateButton,"\uE895"),
+            (PilotDashboardButton,"\uE9F9"),(HealthButton,"\uE9D9"),(ClientSetupButton,"\uE713"),
+            (PasswordButton,"\uE72E"),(WimButton,"\uE7F1"),(BootButton,"\uE7E8"),
+            (ProfileButton,"\uE8A5"),(CompareButton,"\uE8AB"),(ExportButton,"\uE74E"),
+            (ReadChoicesButton,"\uE8A5")})UiBrand.IconButton(button,glyph);
+        RefreshSessionInfo();
+        Activated+=(_,_)=>RefreshSessionInfo();
         ThemePicker.SelectedIndex=PreferenceStore.Theme switch{"Light"=>1,"Dark"=>2,_=>0};
         if(PreferenceStore.MainSize is { } size){Width=size.Width;Height=size.Height;}
         Closing+=(_,_)=>{if(!busy)PreferenceStore.SaveSize(RestoreBounds.Width,RestoreBounds.Height);};
-        Loaded += async (_,_) => await ScanAsync();
+        SetBusy(false); // Opening and selecting are not inventory requests.
         Closing += (_,e) => { if (busy) { e.Cancel = true; Status.Text = "A WMI operation is running. Do not terminate during a write."; } };
+    }
+    private void RefreshSessionInfo()=>SessionInfo.Text=RemoteDomainSession.Description+" | Version "+UiBrand.Version;
+    private void DomainSessionClick(object sender,RoutedEventArgs e)
+    {
+        if(busy)return;
+        new RemoteDomainSessionWindow(){Owner=this}.ShowDialog();
+        RefreshSessionInfo();
     }
     private void SetBusy(bool value)
     {
@@ -31,6 +48,7 @@ public partial class MainWindow : Window
         FirmwareButton.IsEnabled = !busy;
         WimButton.IsEnabled = !busy;
         DirectoryButton.IsEnabled = !busy;
+        DomainSessionButton.IsEnabled = !busy;
         DashboardButton.IsEnabled = !busy;
         ClientSetupButton.IsEnabled = !busy;
         HealthButton.IsEnabled = !busy;
@@ -52,12 +70,14 @@ public partial class MainWindow : Window
         var selected = SettingsGrid.SelectedItem as Setting;
         ReadChoicesButton.IsEnabled = !busy && selected is not null && inventory is not null && inventory.IsLenovo &&
             (inventory.HasClass("Lenovo_GetBiosSelections") || LegacyChoices.Read(selected.Raw).Length>0);
-        ApplyButton.IsEnabled = !busy && !writeAttempted && choicesFromApi && selected is not null && Choices.SelectedItem is string value &&
-            inventory is not null && WmiProvider.IsAdministrator() &&
-            (inventory.PasswordState==0?
-                Policy.Validate(inventory,new(selected.Name,selected.Value,value),Choices.Items.Cast<string>().ToArray()):
-                AuthenticatedSettings.Validate(inventory,new(selected.Name,selected.Value,value),Choices.Items.Cast<string>().ToArray())) is null;
-        ApplyButton.Content=inventory?.PasswordState==0?"Preview / Apply":"Apply with SVP";
+        string? reason=ApplyAvailability.Reason(inventory,selected,Choices.SelectedItem as string,
+            Choices.Items.Cast<string>().ToArray(),choicesFromApi,WmiProvider.IsAdministrator(),busy,writeAttempted);
+        ApplyButton.IsEnabled=reason is null;
+        string label=inventory?.PasswordState is uint mask&&mask!=0?"Apply with SVP":"Apply";
+        if(!Equals(System.Windows.Automation.AutomationProperties.GetName(ApplyButton),label))
+            UiBrand.IconButton(ApplyButton,"\uE73E",label);
+        ApplyButton.ToolTip=reason??"Review and confirm the selected firmware change.";
+        if(ApplyReason is not null)ApplyReason.Text=reason??"Ready to review and confirm the change.";
     }
     private async Task ScanAsync()
     {

@@ -876,6 +876,21 @@ bool badDomainAccount=false;
 try{_=RemoteDomainAccount.Parse("example.invalid","operator@");}catch(ArgumentException){badDomainAccount=true;}
 Check(badDomainAccount,"invalid UPN rejected");
 Check(RemoteWmiDiagnostics.SingleLine("Access is denied.\r\n.")=="Access is denied","remote exception extra line break and punctuation removed");
+
+var applyFixture=new Inventory("LENOVO","12AB","BIOS1",0,
+    ["Lenovo_SetBiosSetting","Lenovo_SaveBiosSettings","Lenovo_GetBiosSelections"],
+    [new("WakeOnLAN","Disable","WakeOnLAN,Disable"),new("SecureBoot","Enable","SecureBoot,Enable")],[],DateTimeOffset.UtcNow);
+string? ApplyReason(Setting? setting,string? value,bool fromApi=true,bool admin=true,bool attempted=false,Inventory? inv=null)=>
+    ApplyAvailability.Reason(inv??applyFixture,setting,value,["Enable","Disable"],fromApi,admin,false,attempted);
+Check(ApplyReason(null,null)=="Select a BIOS setting.","apply availability: select first");
+Check(ApplyReason(applyFixture.Settings[1],"Disable")!.Contains("outside the permitted"),"apply availability: read-only security setting");
+Check(ApplyReason(applyFixture.Settings[0],"Enable",admin:false)!.Contains("administrator"),"apply availability: administrator required");
+Check(ApplyReason(applyFixture.Settings[0],"Enable",fromApi:false)!.Contains("Read choices"),"apply availability: explicit selections");
+Check(ApplyReason(applyFixture.Settings[0],null)!.Contains("Select a new value"),"apply availability: choose a value");
+Check(ApplyReason(applyFixture.Settings[0],"Disable")=="No change necessary.","apply availability: no-op blocked");
+Check(ApplyReason(applyFixture.Settings[0],"Enable",inv:applyFixture with{Warnings=["Fixture warning"]})!.Contains("warnings"),"apply availability: warnings block");
+Check(ApplyReason(applyFixture.Settings[0],"Enable",attempted:true)!.Contains("already attempted"),"apply availability: prior attempt blocks");
+Check(ApplyReason(applyFixture.Settings[0],"Enable")==null,"apply availability: permitted change ready");
 Check(DirectoryNavigation.ParentDn(@"OU=Lab\, West,OU=Clients,DC=example,DC=invalid")=="OU=Clients,DC=example,DC=invalid","escaped comma OU parent");
 Check(DirectoryNavigation.ParentDn(@"OU=Lab\2C West,DC=example,DC=invalid")=="DC=example,DC=invalid","hex-escaped comma OU parent");
 Check(DirectoryNavigation.ParentDn(@"OU=Lab\\,DC=example,DC=invalid")=="DC=example,DC=invalid","escaped backslash OU parent");

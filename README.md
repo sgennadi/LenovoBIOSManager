@@ -395,6 +395,8 @@ Replace exact old/new values with those actually observed. Writes are limited to
 
 Before writing, the tool rescans and creates a JSON snapshot in %LOCALAPPDATA%\LenovoBIOSManager\Backups. This is an inventory, not a binary BIOS backup and not a guaranteed rollback. It stages one setting and calls save only on a literal successful stage result. It does not automatically discard changes, retry or reboot. A failed or interrupted write may leave pending changes. Inspect firmware and restart manually if appropriate; rescan after restart to verify. The application does not claim that a save is verified before reboot. The GUI allows at most one apply attempt per session. The mutex coordinates this application's concurrent processes only; other vendor tools are not controlled. Do not perform multiple writes without a restart and verification.
 
+The main window no longer scans hardware automatically on opening. Click Scan; selecting a BIOS setting only changes the selection and clears stale choice results. Click Read choices explicitly, then select a new firmware-reported value. Apply shows the reason it is disabled and retains all existing write prerequisites and confirmation. The displayed gate is not a replacement for the independent pre-write validation.
+
 ## Active Directory and remote BIOS inventory (read-only pilot)
 
 Open **Remote / AD** on the main window, or use:
