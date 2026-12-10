@@ -58,6 +58,20 @@ public static partial class RemoteBiosInventory
     public static DirectoryAccessObservation ProbeAccess(string target)
     {
         using var credential=RemoteDomainSession.Acquire();
+        return ProbeAccessCore(target,credential);
+    }
+    public static async Task CheckAccessPageAsync(IEnumerable<string> targets,Action<DirectoryAccessObservation> report,CancellationToken cancellationToken)
+    {
+        // Snapshot the chosen domain credentials before starting the page.
+        // A cancelled/closed window never acquires a newer session account.
+        using var credential=RemoteDomainSession.Acquire();
+        await DirectoryAccess.CheckPageAsync(targets,target=>{
+            using var copy=credential?.Copy();
+            return ProbeAccessCore(target,copy);
+        },report,cancellationToken).ConfigureAwait(false);
+    }
+    private static DirectoryAccessObservation ProbeAccessCore(string target,RemoteDomainCredential? credential)
+    {
         DirectoryAccessObservation Result(string state,string detail)=>new(target,state,detail,DateTimeOffset.UtcNow);
         if(!DirectoryInventoryPolicy.ValidFqdn(target)||credential is not null&&!credential.Account.Allows(target))
             return Result("Not eligible","Target outside the selected credential scope. No WMI query attempted.");

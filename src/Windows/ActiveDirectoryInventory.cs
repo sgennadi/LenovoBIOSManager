@@ -122,8 +122,7 @@ public static partial class ActiveDirectoryInventory
                 if(controls.Length!=1){partial=true;break;}
                 byte[] cookie=controls[0].Cookie;
                 if(cookie.Length==0)break;
-                if(observed>=DirectoryInventoryPolicy.MaxRosterComputers||page==99||cookie.Length>65536||
-                    cookie.AsSpan().SequenceEqual(paging.Cookie))
+                if(observed>=DirectoryInventoryPolicy.MaxRosterComputers||page==99||cookie.Length>65536)
                 {partial=true;break;}
                 paging.Cookie=cookie;
             }
