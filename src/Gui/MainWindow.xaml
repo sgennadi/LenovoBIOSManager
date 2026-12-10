@@ -21,7 +21,7 @@
           <Button x:Name="PilotDashboardButton" Content="Pilot Results" Padding="10,4" Margin="0,0,6,4" Click="PilotDashboardClick"/>
           <Button x:Name="HealthButton" Content="Deployment Health" Padding="10,4" Margin="0,0,6,4" Click="HealthClick"/>
           <Button x:Name="ClientSetupButton" Content="Client Setup" Padding="10,4" Margin="0,0,6,4" Click="ClientSetupClick"/>
-          <Button x:Name="PasswordButton" Content="Passwords" Padding="10,4" Margin="0,0,6,4" Click="PasswordClick"/>
+          <Button x:Name="PasswordButton" Content="BIOS Password" Padding="10,4" Margin="0,0,6,4" Click="PasswordClick"/>
           <Button x:Name="WimButton" Content="WinPE / WIM" Padding="10,4" Margin="0,0,6,4" Click="WimClick"/>
           <Button x:Name="BootButton" Content="Boot Manager" Padding="10,4" Margin="0,0,6,4" Click="BootClick"/>
           <Button x:Name="ProfileButton" Content="Profiles" Padding="10,4" Margin="0,0,6,4" Click="ProfileClick" IsEnabled="False"/>

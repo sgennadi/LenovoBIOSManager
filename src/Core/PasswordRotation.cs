@@ -1,7 +1,11 @@
 namespace LenovoBiosManager.Core;
 
 public sealed record PasswordRotationStatus(string Mode,bool Eligible,string Family,string Detail);
-public sealed record PasswordRotationResult(string Status,string Message,int CompletedSteps);
+public sealed record PasswordRotationResult(string Status,string Message,int CompletedSteps)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool AuthenticationRejected{get;init;}
+}
 
 public static class PasswordRotation
 {
@@ -47,17 +51,23 @@ public static class PasswordRotation
         string? reason=Validate(status,oldPassword,newPassword);
         if(reason is not null)return new("Blocked",reason,0);
         int completed=0;
+        bool rejected=false;
         try
         {
             bool Step(string command)
             {
                 string result=invoke(command);
-                if(!string.Equals(result,"Success",StringComparison.OrdinalIgnoreCase))return false;
+                if(!string.Equals(result,"Success",StringComparison.OrdinalIgnoreCase))
+                {
+                    rejected=FirmwareAuthentication.IsAccessDenied(result);
+                    return false;
+                }
                 completed++;
                 return true;
             }
-            PasswordRotationResult Stopped()=>new("UnknownWriteState",
-                "Firmware did not acknowledge the operation. Stop; do not retry or fall back automatically. Inspect BIOS and reboot as appropriate.",completed);
+            PasswordRotationResult Stopped()=>new PasswordRotationResult("UnknownWriteState",
+                "Firmware did not acknowledge the operation. Stop; do not retry or fall back automatically. Inspect BIOS and reboot as appropriate.",completed)
+                {AuthenticationRejected=rejected};
             if(status.Mode=="Legacy")
             {
                 if(!Step($"pap,{oldPassword},{newPassword},ascii,us;"))return Stopped();

@@ -83,7 +83,7 @@ public static class AuthenticatedSettingManager
                 var value=result?.Properties.Cast<PropertyData>().FirstOrDefault(p=>
                     p.Name.Equals("return",StringComparison.OrdinalIgnoreCase)||p.Name.Equals("ReturnValue",StringComparison.OrdinalIgnoreCase))?.Value;
                 // Do not return raw provider output to the GUI or backup.
-                return value is string s&&s.Equals("Success",StringComparison.OrdinalIgnoreCase)?"Success":"Not acknowledged";
+                return FirmwareAuthentication.Normalize(value);
             }
             finally
             {

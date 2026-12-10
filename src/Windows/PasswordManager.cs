@@ -57,7 +57,7 @@ public static class PasswordManager
                                 var value=output.Properties.Cast<PropertyData>().FirstOrDefault(p=>
                                     p.Name.Equals("return",StringComparison.OrdinalIgnoreCase)||
                                     p.Name.Equals("ReturnValue",StringComparison.OrdinalIgnoreCase))?.Value;
-                                return value is string s&&s.Equals("Success",StringComparison.OrdinalIgnoreCase)?"Success":"Not acknowledged";
+                                return FirmwareAuthentication.Normalize(value);
                             }
                             finally
                             {
