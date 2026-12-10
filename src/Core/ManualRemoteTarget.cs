@@ -37,7 +37,7 @@ public static class ManualRemoteTarget
     {
         string input=value?.Trim()??"";
         ManualTargetResolution Stop(string status,string message)=>new(status,message,input);
-        if(!ValidInput(input))return Stop("Blocked","Enter a single computer name, FQDN or unicast IPv4/IPv6 address. No ranges or local/loopback addresses.");
+        if(!ValidInput(input))return Stop("Blocked","Enter a single computer name, FQDN or unicast IPv4/IPv6 address. No ranges, loopback, unspecified or link-local addresses.");
         string host=input;
         bool byIp=TryAddress(input,out var address);
         try

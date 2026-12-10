@@ -63,6 +63,7 @@ internal sealed class DirectoryInventoryWindow:Window
         more.Content=fleetActions;fields.Children.Add(searchRow);fields.Children.Add(more);
         var scroll=new ScrollViewer{Content=fields,MaxHeight=200,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
         Grid.SetRow(scroll,1);root.Children.Add(scroll);
+        System.Windows.Automation.AutomationProperties.SetAutomationId(computers,"DirectoryComputers");
         Column("Computer","Name",1);
         Column("DNS hostname","DnsHostName",2);
         Column("Operating system","OperatingSystem",1.5);
@@ -241,13 +242,16 @@ internal sealed class DirectoryInventoryWindow:Window
         directory=null;computers.ItemsSource=null;host.Clear();
         try
         {
-            directory=await Task.Run(()=>ActiveDirectoryInventory.Search(dc,p,dn));
-            computers.ItemsSource=directory.Computers??[];
-            ShowReport(directory);
-            status.Text=directory.Status+": "+directory.Message;
+            PresentDirectory(await Task.Run(()=>ActiveDirectoryInventory.Search(dc,p,dn)));
         }
         catch(Exception ex){status.Text=ex.GetType().Name+": "+ex.Message;}
         finally{busy=false;Update();}
+    }
+    internal void PresentDirectory(DirectoryInventoryReport result)
+    {
+        directory=result;computers.ItemsSource=result.Computers??[];
+        ShowReport(result);status.Text=result.Status+": "+result.Message;
+        Update();
     }
     private async Task ScanAsync()
     {

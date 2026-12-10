@@ -161,7 +161,7 @@ internal static class Program
             var previousContext=System.Threading.SynchronizationContext.Current;
             System.Threading.SynchronizationContext.SetSynchronizationContext(
                 new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
-            try{ExerciseDesktopSelection();ExerciseBiosPasswordSession();ExerciseAcceptanceEditor();}
+            try{ExerciseDesktopSelection();ExerciseManualRemoteTarget();ExerciseBiosPasswordSession();ExerciseAcceptanceEditor();}
             finally{System.Threading.SynchronizationContext.SetSynchronizationContext(previousContext);}
             Console.WriteLine($"PASS: {factories.Length} window types, {layouts} logical layout measurements, {shown} native window/theme opens. Local acceptance editor workflow tested separately; no firmware or deployment buttons clicked.");
         }
@@ -207,6 +207,55 @@ internal static class Program
         finally{window.Close();}
     }
 
+
+
+    private static void ExerciseManualRemoteTarget()
+    {
+        int reads=0;
+        string? actual=null;
+        var window=new DirectoryInventoryWindow((target,domain)=>{
+            reads++;actual=target;
+            return new RemoteInventoryReport("Unavailable","Synthetic remote fixture",target);
+        }){ShowActivated=false,ShowInTaskbar=false};
+        try
+        {
+            window.Show();Pump();window.UpdateLayout();
+            IEnumerable<DependencyObject> Visuals(DependencyObject node)
+            {
+                yield return node;
+                for(int i=0;i<VisualTreeHelper.GetChildrenCount(node);i++)
+                    foreach(var child in Visuals(VisualTreeHelper.GetChild(node,i)))yield return child;
+            }
+            T Find<T>(string id) where T:DependencyObject=>Visuals(window).OfType<T>()
+                .Single(x=>System.Windows.Automation.AutomationProperties.GetAutomationId(x)==id);
+            var host=Find<TextBox>("ManualComputerTarget");
+            var read=Find<Button>("ReadRemoteBios");
+            var grid=Find<DataGrid>("DirectoryComputers");
+            Assert(!read.IsEnabled&&reads==0,"manual remote screen starts idle");
+            foreach(string target in new[]{"PC01","pc01.example.invalid","192.0.2.10","2001:db8::10"})
+            {
+                host.Text=target;Pump();
+                Assert(read.IsEnabled&&reads==0,"manual target editable without lookup "+target);
+            }
+            host.Text="192.0.2.0/24";Pump();
+            Assert(!read.IsEnabled&&reads==0,"manual subnet blocked");
+            var rows=new[]{new DirectoryComputer("PC01","pc01.example.invalid","CN=PC01,DC=example,DC=invalid","Windows",true),
+                new DirectoryComputer("PC02","pc02.example.invalid","CN=PC02,DC=example,DC=invalid","Windows",true)};
+            window.PresentDirectory(new DirectoryInventoryReport("Complete","Synthetic directory",Domain:"example.invalid",Computers:rows));
+            grid.SelectedItem=rows[0];Pump();
+            Assert(host.Text=="pc01.example.invalid"&&reads==0&&read.IsEnabled,"AD selection fills target without reading");
+            grid.SelectedItems.Add(rows[1]);Pump();
+            Assert(grid.SelectedItems.Count==2&&host.IsEnabled&&reads==0,"multi-selection leaves manual entry available");
+            host.Text="192.0.2.10";Pump();
+            Assert(grid.SelectedItems.Count==0&&host.Text=="192.0.2.10"&&read.IsEnabled&&reads==0,
+                "manual target clears stale fleet selection without reading");
+            read.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            WaitFor(()=>reads==1&&read.IsEnabled,"explicit manual read completed");
+            Assert(actual=="192.0.2.10"&&reads==1,"manual Read BIOS sends exactly one explicit target");
+            Console.WriteLine("PASS: native manual remote input and AD selection workflow with no real network operations.");
+        }
+        finally{window.Close();}
+    }
 
     private static void ExerciseBiosPasswordSession()
     {

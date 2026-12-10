@@ -1686,6 +1686,37 @@ Check(rejectedRotation.AuthenticationRejected&&rejectedRotation.CompletedSteps==
     !System.Text.Json.JsonSerializer.Serialize(rejectedRotation,Codec.Json).Contains("AuthenticationRejected"),
     "rotation refusal distinguished without serializing extra fields");
 
+
+foreach(string input in new[]{"PC01","pc01.example.invalid","192.0.2.10","2001:db8::10","  PC01  "})
+    Check(ManualRemoteTarget.ValidInput(input),"manual remote target syntax "+input);
+foreach(string input in new[]{"","localhost","localhost.localhost","127.0.0.1","::1","0.0.0.0","::","255.255.255.255","224.0.0.1",
+    "ff02::1","fe80::1","fe80::1%2","169.254.1.2","::ffff:192.0.2.10","192.000.2.10","192.0.2.0/24",
+    "192.0.2.1-192.0.2.20","PC*",@"\\pc01\root\wmi","pc01,pc02","http://pc01","123","0x7f000001"})
+    Check(!ManualRemoteTarget.ValidInput(input),"reject unsafe or ambiguous manual input "+input);
+int manualReverseCalls=0,manualForwardCalls=0;
+string? manualReverse(System.Net.IPAddress ip){manualReverseCalls++;return "PC01.Example.Invalid.";}
+System.Net.IPAddress[] manualForward(string name){manualForwardCalls++;return [System.Net.IPAddress.Parse("192.0.2.10"),System.Net.IPAddress.Parse("2001:db8::10")];}
+ManualTargetResolution ResolveManual(string input,string? hint=null,string? scope=null)=>
+    ManualRemoteTarget.Resolve(input,hint,scope,manualReverse,manualForward);
+Check(ResolveManual("PC01","example.invalid").Target=="pc01.example.invalid"&&manualReverseCalls==0&&manualForwardCalls==0,
+    "qualify short name without DNS queries");
+Check(ResolveManual("PC01","wrong.invalid","example.invalid").Target=="pc01.example.invalid","selected credential domain has priority");
+Check(ResolveManual("PC01").Status=="Blocked","unknown short name suffix requires FQDN");
+Check(ResolveManual("pc01.example.invalid").Target=="pc01.example.invalid"&&manualReverseCalls==0&&manualForwardCalls==0,
+    "explicit FQDN unchanged without extra lookup");
+Check(ResolveManual("pc01.child.example.invalid",null,"example.invalid").Status=="Blocked","no nested domain credential use");
+Check(ResolveManual("192.0.2.10",null,"example.invalid").Target=="pc01.example.invalid"&&manualReverseCalls==1&&manualForwardCalls==1,
+    "IPv4 requires matching reverse and forward DNS");
+Check(ResolveManual("2001:db8::10",null,"example.invalid").Target=="pc01.example.invalid","IPv6 matching DNS");
+Check(ResolveManual("192.0.2.11").Status=="IdentityMismatch","mismatched forward address rejected");
+Check(ResolveManual("192.0.2.10",null,"other.invalid").Status=="Blocked","reverse name outside credential domain rejected");
+Check(ManualRemoteTarget.Resolve("192.0.2.10",null,null,_=>null,_=>throw new Exception("must not forward")).Status=="Unavailable",
+    "missing PTR does not query forward or WMI");
+Check(ManualRemoteTarget.Resolve("192.0.2.10",null,null,_=>"pc01",_=>throw new Exception("must not forward")).Status=="Unavailable",
+    "invalid PTR does not query forward");
+var manualDnsError=ManualRemoteTarget.Resolve("192.0.2.10",null,null,_=>throw new IOException("PrivateFixture"),manualForward);
+Check(manualDnsError.Status=="Unavailable"&&!manualDnsError.Message.Contains("PrivateFixture"),"DNS exceptions redacted");
+
 if(OperatingSystem.IsWindows())BiosSimulatorTests.Run(Check);
 Console.WriteLine($"{tests} tests passed (simulated provider; no actual BIOS access).");
 sealed class Fake(Inventory inventory,string[] choices):IBiosProvider
