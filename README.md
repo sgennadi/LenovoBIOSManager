@@ -408,6 +408,10 @@ Remote inventory connects to the requested computer with WMI/DCOM Packet Privacy
 
 Exit codes: 0 complete, 2 unavailable/blocked or non-Lenovo, 3 partial. The CLI is noninteractive. CI tests input and identity policies, but an actual domain and remote Lenovo WMI connection are not yet validated. This is not remote BIOS mutation support.
 
+### Remote WMI access diagnostics
+
+A remote inventory with Unavailable and no Inventory may fail while connecting to root\cimv2 or querying Win32_ComputerSystem, before Lenovo-specific access. Failure messages distinguish the stage and HRESULT. The common E_ACCESSDENIED (0x80070005) and WBEM_E_ACCESS_DENIED (0x80041003) codes are diagnostic hints, not proof of which ACL denied access. Test from the same account and client using wbemtest.exe, the target FQDN, explicit Kerberos authority (Kerberos:HOST/target-fqdn), Packet Privacy and Impersonate. Connect to the target root\cimv2 first; query SELECT Manufacturer,Model FROM Win32_ComputerSystem. If that succeeds and the target is Lenovo, separately test root\wmi and SELECT CurrentSetting FROM Lenovo_BiosSetting. Check approved domain account/delegation, WMI namespace Enable Account and Remote Enable, applicable DCOM security and scoped Domain-profile WMI firewall policy. Do not disable UAC, DCOM hardening or firewall, or grant broad write access. No credentials or authentication policy are changed by the inventory tool.
+
 ### Automatic domain discovery and OU browser
 
     LenovoBIOSManager.Cli.exe ad-discover --silent

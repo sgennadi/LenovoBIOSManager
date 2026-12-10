@@ -855,6 +855,15 @@ Check(DirectoryInventoryPolicy.IdentityMatches("pc01.example.invalid","PC01","ex
 Check(!DirectoryInventoryPolicy.IdentityMatches("pc01.example.invalid","PC02","example.invalid",true),"remote name mismatch");
 Check(!DirectoryInventoryPolicy.IdentityMatches("pc01.example.invalid","PC01","example.invalid",false),"non-domain host blocked");
 Check(DirectoryInventoryPolicy.KerberosAuthority("PC01.example.invalid")=="Kerberos:HOST/pc01.example.invalid","fixed Kerberos authority");
+
+Check(RemoteWmiDiagnostics.Describe(@"root\cimv2: connect",unchecked((int)0x80070005)).Contains("HRESULT 0x80070005")&&
+    RemoteWmiDiagnostics.Describe(@"root\cimv2: connect",unchecked((int)0x80070005)).Contains("DCOM remote access"),"remote access denial includes connection stage and exact HRESULT");
+Check(RemoteWmiDiagnostics.Describe(@"root\wmi: query",unchecked((int)0x80041003)).Contains("Remote Enable"),"WMI access denial points to namespace and provider");
+Check(RemoteWmiDiagnostics.Describe("connect",unchecked((int)0x800706BA)).Contains("RPC server unavailable"),"remote RPC unavailable distinguished");
+Check(RemoteWmiDiagnostics.Describe("connect",unchecked((int)0x80090322)).Contains("HOST SPN"),"remote Kerberos principal mismatch distinguished");
+Check(RemoteWmiDiagnostics.Describe("query",unchecked((int)0x80041010)).Contains("WMI class not found"),"remote class absent distinguished");
+Check(RemoteWmiDiagnostics.Describe("query",unchecked((int)0x80004005)).Contains("Unclassified failure")&&
+    RemoteWmiDiagnostics.Describe("query",unchecked((int)0x80004005)).Contains("No local fallback; no authentication downgrade."),"unknown failure not misclassified");
 Check(DirectoryNavigation.ParentDn(@"OU=Lab\, West,OU=Clients,DC=example,DC=invalid")=="OU=Clients,DC=example,DC=invalid","escaped comma OU parent");
 Check(DirectoryNavigation.ParentDn(@"OU=Lab\2C West,DC=example,DC=invalid")=="DC=example,DC=invalid","hex-escaped comma OU parent");
 Check(DirectoryNavigation.ParentDn(@"OU=Lab\\,DC=example,DC=invalid")=="DC=example,DC=invalid","escaped backslash OU parent");
