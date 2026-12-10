@@ -68,8 +68,9 @@ public partial class MainWindow : Window
     {
         if (SettingsGrid is null || ReadChoicesButton is null || ApplyButton is null || Choices is null) return;
         var selected = SettingsGrid.SelectedItem as Setting;
-        ReadChoicesButton.IsEnabled = !busy && selected is not null && inventory is not null && inventory.IsLenovo &&
-            (inventory.HasClass("Lenovo_GetBiosSelections") || LegacyChoices.Read(selected.Raw).Length>0);
+        bool api=inventory?.IsLenovo==true&&inventory.HasClass("Lenovo_GetBiosSelections");
+        ReadChoicesButton.Visibility=inventory is not null&&!api?Visibility.Collapsed:Visibility.Visible;
+        ReadChoicesButton.IsEnabled=!busy&&selected is not null&&api;
         string? reason=ApplyAvailability.Reason(inventory,selected,Choices.SelectedItem as string,
             Choices.Items.Cast<string>().ToArray(),choicesFromApi,WmiProvider.IsAdministrator(),busy,writeAttempted);
         ApplyButton.IsEnabled=reason is null;
@@ -85,7 +86,14 @@ public partial class MainWindow : Window
         inventory = null; SettingsGrid.ItemsSource = null; SetBusy(true); Status.Text = "Reading local WMI...";
         try
         {
-            inventory = await Task.Run(provider.Scan);
+            PresentInventory(await Task.Run(provider.Scan));
+        }
+        catch (Exception ex) { DeviceInfo.Text = "Inventory unavailable"; Capabilities.Text = ""; Diagnostics.Text = ex.ToString(); Status.Text = "Scan failed."; }
+        finally { SetBusy(false); }
+    }
+    internal void PresentInventory(Inventory loaded)
+    {
+            inventory=loaded;
             DeviceInfo.Text = $"{inventory.Manufacturer} | {inventory.Model} {inventory.ProductName} | BIOS {inventory.BiosVersion}";
             Capabilities.Text = $"{inventory.Settings.Length} settings | {inventory.Classes.Length} WMI classes | {inventory.PasswordDescription} | {(WmiProvider.IsAdministrator()?"Administrator":"Read-only (not elevated)")}";
             var report=BiosCapabilities.Inspect(inventory);
@@ -94,9 +102,7 @@ public partial class MainWindow : Window
                 .Concat(inventory.Warnings).Concat(inventory.Classes));
             Filter();
             Status.Text = inventory.Settings.Length == 0 ? "No BIOS settings available. See diagnostics." : "Inventory loaded. Export or select a setting.";
-        }
-        catch (Exception ex) { DeviceInfo.Text = "Inventory unavailable"; Capabilities.Text = ""; Diagnostics.Text = ex.ToString(); Status.Text = "Scan failed."; }
-        finally { SetBusy(false); }
+            SetBusy(busy);
     }
     private void FirmwareClick(object sender,RoutedEventArgs e)
     {
@@ -184,13 +190,25 @@ public partial class MainWindow : Window
         if (Choices is null || SelectedInfo is null) return;
         choicesFromApi=false;
         Choices.ItemsSource = null; Choices.IsEnabled = false;
-        SelectedInfo.Text = SettingsGrid.SelectedItem is Setting s ? $"{s.Name} = {s.Value} | {(Policy.IsPilotSetting(s.Name)?"Pilot allow-list":"Inventory only")}" : "Select a setting to inspect.";
+        if(SettingsGrid.SelectedItem is Setting s)
+        {
+            SelectedInfo.Text=$"{s.Name} = {s.DisplayValue} | {(Policy.IsPilotSetting(s.Name)?"Pilot allow-list":"Inventory only")}";
+            // The desktop list is in the already-read row. Selection is a
+            // pure in-memory operation; never initiate WMI here.
+            if(inventory?.HasClass("Lenovo_GetBiosSelections")==false)
+            {
+                var options=DesktopOptions.Read(s);
+                Choices.ItemsSource=options?.Values??LegacyChoices.Read(s.Raw);
+                Choices.IsEnabled=!busy&&Choices.Items.Count>0;
+            }
+        }
+        else SelectedInfo.Text="Select a setting to inspect.";
         UpdateButtons();
     }
     private void ChoiceChanged(object sender,SelectionChangedEventArgs e) => UpdateButtons();
     private async void ChoicesClick(object sender,RoutedEventArgs e)
     {
-        if (busy || inventory is null || SettingsGrid.SelectedItem is not Setting selected) return;
+        if (busy || inventory is null || !inventory.HasClass("Lenovo_GetBiosSelections") || SettingsGrid.SelectedItem is not Setting selected) return;
         var current=inventory;
         choicesFromApi=false;
         SetBusy(true); Choices.ItemsSource=null; Status.Text="Reading firmware choices...";
@@ -225,13 +243,19 @@ public partial class MainWindow : Window
     }
     private async void ApplyClick(object sender,RoutedEventArgs e)
     {
-        if(busy||writeAttempted||!choicesFromApi||inventory is null||!WmiProvider.IsAdministrator()||SettingsGrid.SelectedItem is not Setting selected||Choices.SelectedItem is not string value)return;
-        var change=new Change(selected.Name,selected.Value,value);
+        if(busy||writeAttempted||!ApplyButton.IsEnabled||inventory is null||!WmiProvider.IsAdministrator()||
+            SettingsGrid.SelectedItem is not Setting selected||Choices.SelectedItem is not string value)return;
+        bool desktop=DesktopSettingPolicy.IsCandidate(inventory);
+        if(!desktop&&!choicesFromApi)return;
+        var change=new Change(selected.Name,desktop?selected.DisplayValue:selected.Value,value);
+        if(desktop&&DesktopSettingPolicy.Validate(inventory,change) is string desktopError)
+        {Status.Text=desktopError;return;}
         if(inventory.PasswordState!=0)
         {
-            var authenticatedError=AuthenticatedSettings.Validate(inventory,change,Choices.Items.Cast<string>().ToArray());
+            var authenticatedError=desktop?DesktopSettingPolicy.Validate(inventory,change):
+                AuthenticatedSettings.Validate(inventory,change,Choices.Items.Cast<string>().ToArray());
             if(authenticatedError is not null){Status.Text=authenticatedError;return;}
-            var dialog=new AuthenticatedSettingWindow(inventory,change){Owner=this};
+            var dialog=new AuthenticatedSettingWindow(inventory,change,desktop){Owner=this};
             dialog.ShowDialog();
             if(dialog.WriteAttempted)
             {
@@ -241,11 +265,13 @@ public partial class MainWindow : Window
             }
             return;
         }
-        var error=Policy.Validate(inventory,change,Choices.Items.Cast<string>().ToArray());
+        var error=desktop?DesktopSettingPolicy.Validate(inventory,change):Policy.Validate(inventory,change,Choices.Items.Cast<string>().ToArray());
         if(error is not null){Status.Text=error;return;}
         if(MessageBox.Show(this,$"{change.Name}\nCurrent: {change.Expected}\nNew: {change.Desired}\n\nA snapshot will be saved before writing. Ensure no other BIOS management tool is running or has pending changes. No automatic restart. Apply this one setting?","Confirm firmware change",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
         SetBusy(true); Status.Text="Rechecking and applying one firmware setting..."; writeAttempted=true;
-        try {var result=await Task.Run(()=>new ChangeService(provider).Apply(change,WmiProvider.BackupDirectory)); Status.Text=$"{result.Status}: {result.Message}"; if(result.BackupPath is not null)Diagnostics.Text+=$"\nBackup: {result.BackupPath}";}
+        var approved=inventory;
+        try {var result=await Task.Run(()=>desktop?AuthenticatedSettingManager.ApplyDesktop(approved,change,""):
+            new ChangeService(provider).Apply(change,WmiProvider.BackupDirectory)); Status.Text=$"{result.Status}: {result.Message}"; if(result.BackupPath is not null)Diagnostics.Text+=$"\nBackup: {result.BackupPath}";}
         catch(Exception ex){Status.Text=$"Operation failed: {ex.Message}. Inspect BIOS before retrying.";}
         finally{SetBusy(false);}
     }
