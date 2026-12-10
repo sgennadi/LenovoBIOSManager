@@ -160,11 +160,50 @@ internal static class Program
             var previousContext=System.Threading.SynchronizationContext.Current;
             System.Threading.SynchronizationContext.SetSynchronizationContext(
                 new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
-            try{ExerciseAcceptanceEditor();}
+            try{ExerciseDesktopSelection();ExerciseAcceptanceEditor();}
             finally{System.Threading.SynchronizationContext.SetSynchronizationContext(previousContext);}
             Console.WriteLine($"PASS: {factories.Length} window types, {layouts} logical layout measurements, {shown} native window/theme opens. Local acceptance editor workflow tested separately; no firmware or deployment buttons clicked.");
         }
         finally{app.Shutdown();}
+    }
+
+
+    private static void ExerciseDesktopSelection()
+    {
+        var row=Codec.ParseSetting("WakeonLAN,Disabled;[Optional:Automatic,Disabled,Primary]")!;
+        var other=Codec.ParseSetting("SecureBoot,Enabled;[Optional:Enabled,Disabled]")!;
+        var inventory=new Inventory("LENOVO","Synthetic desktop","TEST",2,
+            ["Lenovo_BiosSetting","Lenovo_BiosPasswordSettings","Lenovo_SetBiosSetting","Lenovo_SaveBiosSettings","Lenovo_WmiOpcodeInterface"],
+            [row,other],[],DateTimeOffset.UtcNow){ProductName="ThinkCentre M70t Gen 5 (synthetic)",SystemFamily="ThinkCentre"};
+        var window=new MainWindow(){ShowActivated=false,ShowInTaskbar=false,WindowStartupLocation=WindowStartupLocation.Manual,
+            Left=10,Top=10,Width=960,Height=700};
+        try
+        {
+            window.Show();Pump();window.UpdateLayout();
+            var grid=(DataGrid)window.FindName("SettingsGrid");
+            var choices=(ComboBox)window.FindName("Choices");
+            var read=(Button)window.FindName("ReadChoicesButton");
+            var apply=(Button)window.FindName("ApplyButton");
+            var reason=(TextBlock)window.FindName("ApplyReason");
+            Assert(grid.Items.Count==0&&!apply.IsEnabled,"local window starts without reading BIOS");
+            window.PresentInventory(inventory);
+            grid.SelectedItem=row;Pump();
+            Assert(read.Visibility==Visibility.Collapsed&&choices.IsEnabled&&choices.Items.Cast<string>().SequenceEqual(new[]{"Automatic","Disabled","Primary"}),
+                "desktop selection uses embedded choices without Read choices");
+            Assert(choices.SelectedItem is null&&!apply.IsEnabled,"explicit new value required");
+            choices.SelectedItem="Automatic";Pump();
+            bool elevated=LenovoBiosManager.Windows.WmiProvider.IsAdministrator();
+            Assert(apply.IsEnabled==elevated,"desktop Apply reflects local elevation");
+            choices.SelectedItem="Disabled";Pump();
+            Assert(!apply.IsEnabled,"desktop unchanged value cannot apply");
+            grid.SelectedItem=other;Pump();
+            Assert(choices.SelectedItem is null&&choices.Items.Cast<string>().SequenceEqual(new[]{"Enabled","Disabled"})&&!apply.IsEnabled,
+                "selecting another row clears old choice");
+            choices.SelectedItem="Disabled";Pump();
+            Assert(!apply.IsEnabled&&reason.Text.Contains("permitted write list"),"read-only security row explains block");
+            Console.WriteLine("PASS: native desktop selection workflow; no BIOS reads or writes requested.");
+        }
+        finally{window.Close();}
     }
 
     private static void ExerciseAcceptanceEditor()

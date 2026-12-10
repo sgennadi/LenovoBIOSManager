@@ -67,7 +67,7 @@ public static class BiosCapabilities
         Class("Settings inventory","Lenovo_BiosSetting","Usable rows: "+inventory.Settings.Length);
         Class("Selection API","Lenovo_GetBiosSelections","Runtime result and parameter schema must still be checked.");
         int legacy=inventory.Settings.Count(s=>LegacyChoices.Read(s.Raw).Length>0);
-        features.Add(new("Embedded desktop choices",legacy>0?"Reported":"Not detected",$"{legacy} setting rows; display only."));
+        features.Add(new("Embedded desktop choices",legacy>0?"Reported":"Not detected",$"{legacy} setting rows; strict local desktop pilot only when eligible."));
         Class("Set setting","Lenovo_SetBiosSetting","Detected class does not prove write permission.");
         Class("Save settings","Lenovo_SaveBiosSettings","Only used by restricted pilot.");
         Class("Legacy password interface","Lenovo_SetBiosPassword","Detected class; separate existing-SVP rotation pilot checks eligibility.");
@@ -80,6 +80,8 @@ public static class BiosCapabilities
             inventory.HasClass("Lenovo_SaveBiosSettings") && inventory.HasClass("Lenovo_GetBiosSelections") &&
             inventory.Warnings.Length==0 ? "Pilot prerequisites detected" : "Blocked",
             "Administrator, exact setting, fresh value, explicit API choices and backup still required."));
+        var desktop=DesktopSettingPolicy.Inspect(inventory);
+        features.Add(new("Local embedded-choice pilot",desktop.Eligible?"Prerequisites detected":"Blocked",desktop.Detail));
         return new(inventory.Model,inventory.ProductName,FamilyHint(inventory),inventory.BiosVersion,
             PasswordDecoder.Decode(inventory.PasswordState),features.ToArray(),inventory.Warnings);
     }

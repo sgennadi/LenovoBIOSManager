@@ -15,6 +15,8 @@ public static class ApplyAvailability
         if(!Policy.IsPilotSetting(setting.Name))return "Read-only in this preview: setting outside the permitted write list.";
         if(!elevated)return "Run Lenovo BIOS Manager as administrator.";
         if(inventory.Warnings.Length!=0)return "Inventory contains warnings. Review Diagnostics; writes are blocked.";
+        if(DesktopSettingPolicy.IsCandidate(inventory))
+            return DesktopSettingPolicy.Reason(inventory,setting,desired);
         if(!inventory.HasClass("Lenovo_GetBiosSelections")||!inventory.HasClass("Lenovo_SetBiosSetting")||
             !inventory.HasClass("Lenovo_SaveBiosSettings"))return "Required WMI Set, Save and GetBiosSelections interfaces are unavailable.";
         if(inventory.PasswordState!=0)

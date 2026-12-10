@@ -36,7 +36,7 @@
       <DockPanel><TextBlock Text="Search settings" VerticalAlignment="Center" Margin="0,0,8,0"/><TextBox x:Name="SearchBox" ToolTip="Filter by setting name or value" TextChanged="FilterChanged" Padding="6" AutomationProperties.Name="Search BIOS settings"/></DockPanel>
     </StackPanel>
     <DataGrid Grid.Row="2" x:Name="SettingsGrid" AutoGenerateColumns="False" IsReadOnly="True" SelectionMode="Single" CanUserAddRows="False" SelectionChanged="SelectedChanged" HeadersVisibility="Column" EnableRowVirtualization="True" EnableColumnVirtualization="True" MinHeight="70">
-      <DataGrid.Columns><DataGridTextColumn Header="BIOS setting (exact name)" Binding="{Binding Name}" Width="2*"/><DataGridTextColumn Header="Current value" Binding="{Binding Value}" Width="*"/></DataGrid.Columns>
+      <DataGrid.Columns><DataGridTextColumn Header="BIOS setting (exact name)" Binding="{Binding Name}" Width="2*"/><DataGridTextColumn Header="Current value" Binding="{Binding DisplayValue}" Width="*"/></DataGrid.Columns>
     </DataGrid>
     <GroupBox Grid.Row="3" Header="Pilot change | only firmware-reported values" Margin="0,10,0,6" Padding="8">
       <StackPanel>

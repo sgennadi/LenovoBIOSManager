@@ -2,7 +2,11 @@ using System.Text.Json;
 
 namespace LenovoBiosManager.Core;
 
-public sealed record Setting(string Name, string Value, string Raw);
+public sealed record Setting(string Name, string Value, string Raw)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string DisplayValue=>DesktopOptions.Read(this)?.Current??Value;
+}
 public sealed record Inventory(string Manufacturer, string Model, string BiosVersion,
     uint? PasswordState, string[] Classes, Setting[] Settings, string[] Warnings,
     DateTimeOffset CapturedAt)

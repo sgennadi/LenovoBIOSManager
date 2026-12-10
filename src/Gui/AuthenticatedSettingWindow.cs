@@ -14,12 +14,14 @@ internal sealed class AuthenticatedSettingWindow:Window
     private readonly Inventory approved;
     private readonly Change change;
     private readonly AuthenticatedSettingCapability capability;
+    private readonly bool desktop;
     private bool busy;
     public bool WriteAttempted{get;private set;}
     public ApplyResult? Result{get;private set;}
-    public AuthenticatedSettingWindow(Inventory inventory,Change proposed)
+    public AuthenticatedSettingWindow(Inventory inventory,Change proposed,bool desktop=false)
     {
-        approved=inventory;change=proposed;capability=AuthenticatedSettings.Inspect(inventory);
+        approved=inventory;change=proposed;this.desktop=desktop;
+        capability=desktop?DesktopSettingPolicy.Inspect(inventory):AuthenticatedSettings.Inspect(inventory);
         Title="Apply BIOS setting with supervisor password";
         Width=570;Height=400;MinWidth=420;MinHeight=320;WindowStartupLocation=WindowStartupLocation.CenterOwner;
         var root=new StackPanel{Margin=new Thickness(18)};
@@ -34,7 +36,8 @@ internal sealed class AuthenticatedSettingWindow:Window
         apply.Click+=async(_,_)=>await ApplyAsync();
         close.Click+=(_,_)=>Close();
         Closing+=(_,e)=>{if(busy)e.Cancel=true;else password.Clear();};
-        apply.IsEnabled=capability.Eligible&&WmiProvider.IsAdministrator();
+        apply.IsEnabled=capability.Eligible&&capability.Mode!="NoPassword"&&WmiProvider.IsAdministrator()&&
+            (!desktop||DesktopSettingPolicy.Validate(approved,change) is null);
     }
     private async Task ApplyAsync()
     {
@@ -48,7 +51,8 @@ internal sealed class AuthenticatedSettingWindow:Window
         status.Text="Revalidating and applying setting...";
         try
         {
-            Result=await Task.Run(()=>AuthenticatedSettingManager.Apply(approved,change,secret));
+            Result=await Task.Run(()=>desktop?AuthenticatedSettingManager.ApplyDesktop(approved,change,secret):
+                AuthenticatedSettingManager.Apply(approved,change,secret));
             status.Text=Result.Status+": "+Result.Message+(Result.BackupPath is null?"":"\nBackup: "+Result.BackupPath);
         }
         catch(Exception){status.Text="Outcome uncertain; inspect firmware before retrying.";}

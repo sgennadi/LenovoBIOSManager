@@ -11,6 +11,12 @@ public static class AuthenticatedSettingManager
         return new AuthenticatedSettingService(new WmiProvider(),mode=>new Session(mode))
             .Apply(approved,change,password,WmiProvider.BackupDirectory);
     }
+    public static ApplyResult ApplyDesktop(Inventory approved,Change change,string password)
+    {
+        if(!WmiProvider.IsAdministrator())return new("Blocked","Administrator rights required.");
+        return new DesktopSettingService(new WmiProvider(),mode=>new Session(mode))
+            .Apply(approved,change,password,WmiProvider.BackupDirectory);
+    }
     public static ProfileApplyResult ApplyProfile(SmartProfile profile,SmartProfilePlan approved,Inventory inventory,string password,string? backupDirectory=null)
     {
         if(!WmiProvider.IsAdministrator())return new("Blocked","Administrator rights required.",0,false);
@@ -22,7 +28,7 @@ public static class AuthenticatedSettingManager
         private BoundMethod? stage,auth,save;
         public Session(string mode)
         {
-            if(mode is not ("Opcode" or "Legacy"))throw new InvalidOperationException("Unknown mode.");
+            if(mode is not ("Opcode" or "Legacy" or "NoPassword"))throw new InvalidOperationException("Unknown mode.");
             try
             {
                 stage=BoundMethod.Open("Lenovo_SetBiosSetting","SetBiosSetting",true);
