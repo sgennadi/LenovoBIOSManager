@@ -25,7 +25,7 @@ internal sealed class SmartProfileWindow : Window
     private SmartProfile? loadedProfile;
     private SmartProfilePlan? checkedPlan;
     private Inventory? checkedInventory;
-    private readonly PasswordBox svp=new(){MaxLength=64,Margin=new Thickness(0,4,0,8)};
+    private readonly BiosPasswordInput svp=new(){Margin=new Thickness(0,4,0,8)};
     private readonly StackPanel svpPanel=new(){Visibility=Visibility.Collapsed};
     private bool busy;
     public bool WriteAttempted {get;private set;}
@@ -90,23 +90,28 @@ internal sealed class SmartProfileWindow : Window
         if(!apply.IsEnabled||loadedProfile is null||checkedPlan is null)return;
         var profile=loadedProfile;var plan=checkedPlan;var inventory=checkedInventory;
         bool protectedPlan=plan.AuthorizationMode=="ExistingSVP";
-        string secret=protectedPlan?svp.Password:"";
-        svp.Clear();
+        using var selected=protectedPlan?svp.Take():null;
+        if(protectedPlan&&selected is null){status.Text="Enter this computer's SVP in a supported format.";return;}
+        string secret=selected?.Read()??"";
         if(protectedPlan&&(inventory is null||!AuthenticatedSettings.SafePassword(AuthenticatedSettings.Inspect(inventory),secret)))
-        {status.Text="Enter the existing SVP in a supported format.";return;}
+        {secret="";status.Text="Enter the existing SVP in a supported format.";return;}
         string changes=string.Join("\n",plan.Rows.Where(r=>r.Status=="PilotCandidate").Select(r=>$"{r.Name}: {r.Current} -> {r.Desired}"));
         if(MessageBox.Show(this,$"Apply to this test computer?\n\n{changes}\n\nRestart before this operation if any BIOS changes may be pending. Close other firmware utilities. A backup is written first. No automatic retry or reboot; this is not an atomic transaction.",
-            "Confirm BIOS profile",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+            "Confirm BIOS profile",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes){secret="";return;}
         busy=true;WriteAttempted=true;Update();status.Text="Revalidating and applying checked profile...";
+        bool requestIndividual=false;
         try
         {
             var report=await Task.Run(()=>protectedPlan?
                 AuthenticatedSettingManager.ApplyProfile(profile,plan,inventory!,secret):
                 new ProfileApplyService(provider).Apply(profile,plan,WmiProvider.BackupDirectory));
             result.Text=JsonSerializer.Serialize(report,Codec.Json);status.Text=report.Status+": "+report.Message;
+            requestIndividual=protectedPlan&&(report.AuthenticationRejected||report.Status=="AuthenticationFailed");
+            if(selected is not null&&report.Status=="SavedPendingReboot")BiosPasswordSession.RememberManual(selected);
         }
         catch(Exception){status.Text="Result uncertain; inspect firmware before another attempt.";}
         finally{secret="";loadedProfile=null;checkedPlan=null;checkedInventory=null;svp.Clear();busy=false;Update();}
+        if(requestIndividual)BiosPasswordInput.RequestIndividual(this);
     }
     private async Task CheckAsync()
     {
@@ -124,6 +129,7 @@ internal sealed class SmartProfileWindow : Window
             });
             var report=checkedState.Plan;
             loadedProfile=profile;checkedPlan=report;checkedInventory=checkedState.Inventory;
+            svp.Configure(report.AuthorizationMode=="ExistingSVP"?AuthenticatedSettings.Inspect(checkedState.Inventory).Mode:null);
             result.Text=JsonSerializer.Serialize(report,Codec.Json);
             status.Text=$"Matched: {report.Rows.Count(r=>r.Status=="Matched")} / {report.Rows.Length}; candidates: {report.Rows.Count(r=>r.Status=="PilotCandidate")}. No changes made.";
         }
