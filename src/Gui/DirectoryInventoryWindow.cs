@@ -338,7 +338,7 @@ internal sealed class DirectoryInventoryWindow:Window
     }
     private void ClearDirectory()
     {
-        directory=null;roster=[];page=0;
+        directory=null;roster=[];page=0;reportValue=null;report.Clear();
         synchronizingSelection=true;
         try{computers.ItemsSource=null;host.Clear();}
         finally{synchronizingSelection=false;}

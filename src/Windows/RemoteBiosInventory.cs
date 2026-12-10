@@ -87,6 +87,8 @@ public static partial class RemoteBiosInventory
             if(!DirectoryInventoryPolicy.IdentityMatches(target,identity.Host,identity.Domain,identity.Joined))
                 return Result("Identity mismatch","Windows identity differs from the selected FQDN. No Lenovo namespace access attempted.");
             identityVerified=true;
+            if(string.IsNullOrWhiteSpace(identity.Manufacturer)||identity.Manufacturer.Equals("Unknown",StringComparison.OrdinalIgnoreCase))
+                return Result("Unknown","Windows identity authenticated, but manufacturer unavailable.");
             if(!identity.Manufacturer.Trim().Equals("LENOVO",StringComparison.OrdinalIgnoreCase))
                 return Result("Not Lenovo","Authenticated Windows identity; non-Lenovo manufacturer.");
             stage=@"root\wmi: connect";

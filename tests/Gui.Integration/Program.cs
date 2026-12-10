@@ -161,7 +161,7 @@ internal static class Program
             var previousContext=System.Threading.SynchronizationContext.Current;
             System.Threading.SynchronizationContext.SetSynchronizationContext(
                 new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
-            try{ExerciseDesktopSelection();ExerciseManualRemoteTarget();ExerciseBiosPasswordSession();ExerciseAcceptanceEditor();}
+            try{ExerciseDesktopSelection();ExerciseManualRemoteTarget();ExerciseAutomaticDirectoryRoster();ExerciseBiosPasswordSession();ExerciseAcceptanceEditor();}
             finally{System.Threading.SynchronizationContext.SetSynchronizationContext(previousContext);}
             Console.WriteLine($"PASS: {factories.Length} window types, {layouts} logical layout measurements, {shown} native window/theme opens. Local acceptance editor workflow tested separately; no firmware or deployment buttons clicked.");
         }
@@ -242,9 +242,9 @@ internal static class Program
             var rows=new[]{new DirectoryComputer("PC01","pc01.example.invalid","CN=PC01,DC=example,DC=invalid","Windows",true),
                 new DirectoryComputer("PC02","pc02.example.invalid","CN=PC02,DC=example,DC=invalid","Windows",true)};
             window.PresentDirectory(new DirectoryInventoryReport("Complete","Synthetic directory",Domain:"example.invalid",Computers:rows));
-            grid.SelectedItem=rows[0];Pump();
+            grid.SelectedItem=grid.Items.Cast<DirectoryComputerView>().Single(r=>r.Computer==rows[0]);Pump();
             Assert(host.Text=="pc01.example.invalid"&&reads==0&&read.IsEnabled,"AD selection fills target without reading");
-            grid.SelectedItems.Add(rows[1]);Pump();
+            grid.SelectedItems.Add(grid.Items.Cast<DirectoryComputerView>().Single(r=>r.Computer==rows[1]));Pump();
             Assert(grid.SelectedItems.Count==2&&host.IsEnabled&&reads==0,"multi-selection leaves manual entry available");
             host.Text="192.0.2.10";Pump();
             Assert(grid.SelectedItems.Count==0&&host.Text=="192.0.2.10"&&read.IsEnabled&&reads==0,
@@ -255,6 +255,75 @@ internal static class Program
             Console.WriteLine("PASS: native manual remote input and AD selection workflow with no real network operations.");
         }
         finally{window.Close();}
+    }
+
+
+    private static void ExerciseAutomaticDirectoryRoster()
+    {
+        var rows=Enumerable.Range(1,53).Select(i=>new DirectoryComputer($"PC{i:00}",$"pc{i:00}.example.invalid",
+            $"CN=PC{i:00},OU=Lab,DC=example,DC=invalid",i%2==0?"Windows 10":"Windows 11",i!=4)).ToArray();
+        int loads=0,reads=0;
+        var probes=new System.Collections.Concurrent.ConcurrentBag<string>();
+        var window=new DirectoryInventoryWindow((target,domain)=>{Interlocked.Increment(ref reads);throw new Exception("BIOS must not read automatically");},
+            (dc,prefix,dn)=>{
+                Interlocked.Increment(ref loads);
+                if(dc!="dc.example.invalid"||prefix!="")throw new InvalidOperationException("unexpected directory scope");
+                return new("Complete","Synthetic paged roster",dc,"example.invalid","DC=example,DC=invalid",rows);
+            },(targets,report,token)=>DirectoryAccess.CheckPageAsync(targets,target=>{
+                probes.Add(target);
+                return new(target,target=="pc02.example.invalid"?"No access":target=="pc03.example.invalid"?"No response":"Online",
+                    "Synthetic access-only observation",DateTimeOffset.UtcNow);
+            },report,token),true,"dc.example.invalid"){ShowActivated=false,ShowInTaskbar=false,Width=1100,Height=780};
+        try
+        {
+            window.Show();Pump();window.UpdateLayout();
+            IEnumerable<DependencyObject> Visuals(DependencyObject node)
+            {
+                yield return node;
+                for(int i=0;i<VisualTreeHelper.GetChildrenCount(node);i++)
+                    foreach(var child in Visuals(VisualTreeHelper.GetChild(node,i)))yield return child;
+            }
+            T Find<T>(string id) where T:DependencyObject=>Visuals(window).OfType<T>()
+                .Single(x=>System.Windows.Automation.AutomationProperties.GetAutomationId(x)==id);
+            var refresh=Find<Button>("RefreshDirectory");var grid=Find<DataGrid>("DirectoryComputers");
+            var search=Find<TextBox>("RosterFilter");var os=Find<ComboBox>("OsFilter");
+            var account=Find<ComboBox>("AccountFilter");var access=Find<ComboBox>("AccessFilter");
+            var next=Find<Button>("NextRosterPage");var previous=Find<Button>("PreviousRosterPage");
+            var check=Find<Button>("CheckRosterStatus");var auto=Find<CheckBox>("AutoCheckPage");
+            var read=Find<Button>("ReadRemoteBios");
+            WaitFor(()=>loads==1&&probes.Count==49&&refresh.IsEnabled,"automatic AD list and first-page access check");
+            Assert(grid.Items.Count==50&&next.IsEnabled&&reads==0&&!probes.Contains("pc04.example.invalid"),
+                "first page loaded; disabled AD account not probed; no automatic BIOS read");
+            Assert(grid.Items.Cast<DirectoryComputerView>().Single(r=>r.Name=="PC02").Access=="No access"&&
+                grid.Items.Cast<DirectoryComputerView>().Single(r=>r.Name=="PC03").Access=="No response","separate access statuses");
+            access.SelectedItem="No access";Pump();
+            Assert(grid.Items.Count==1&&((DirectoryComputerView)grid.Items[0]).Name=="PC02"&&probes.Count==49,
+                "status filter only changes visible rows");
+            grid.SelectedIndex=0;Pump();
+            Assert(read.IsEnabled&&reads==0&&probes.Count==49,"row selection does not read BIOS or trigger access check");
+            access.SelectedItem="All statuses";account.SelectedItem="Disabled";Pump();
+            Assert(grid.Items.Count==1&&((DirectoryComputerView)grid.Items[0]).Name=="PC04","disabled account filter");
+            account.SelectedItem="All accounts";os.SelectedItem="Windows 11";search.Text="OU=Lab";Pump();
+            Assert(grid.Items.Count==27&&probes.Count==49&&loads==1,"combined local filters do not query LDAP or WMI");
+            os.SelectedItem="All OS";search.Clear();Pump();
+            next.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            WaitFor(()=>probes.Count==52&&refresh.IsEnabled,"automatic next page status check");
+            Assert(grid.Items.Count==3&&previous.IsEnabled&&reads==0,"next page uses remaining directory records");
+            previous.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
+            Assert(probes.Count==52&&refresh.IsEnabled,"returning to checked page does not repeat access check");
+            auto.IsChecked=false;Pump();
+            refresh.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            WaitFor(()=>loads==2&&refresh.IsEnabled,"manual refresh with auto-check disabled");
+            Assert(probes.Count==52&&grid.Items.Cast<DirectoryComputerView>().Count(r=>r.Access=="Not checked")==49,
+                "refresh with auto check disabled resets observations without contacting clients");
+            check.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            WaitFor(()=>probes.Count==101&&refresh.IsEnabled,"explicit status check");
+            Assert(reads==0&&loads==2,"explicit status check still never reads BIOS settings");
+            Console.WriteLine("PASS: automatic AD roster, local filters, bounded page checks and explicit BIOS read separation.");
+        }
+        finally{WaitFor(()=>FindIdle(window),"directory fixture cleanup");window.Close();}
+        static bool FindIdle(Window window)=>!window.Dispatcher.HasShutdownStarted&&
+            window.IsLoaded; // synthetic calls above finish synchronously or through WaitFor
     }
 
     private static void ExerciseBiosPasswordSession()
