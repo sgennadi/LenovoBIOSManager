@@ -48,9 +48,10 @@ internal sealed class BiosPasswordInput:StackPanel
         manual.Clear();
         return BiosPasswordSession.Supports(mode,secret)?new SvpLease(secret,SvpSource.Manual):null;
     }
-    internal static void RequestIndividual(Window owner)
+    internal static void RequestIndividual(Window owner,Action<Window>? show=null)
     {
         BiosPasswordSession.RequireIndividual();
-        new BiosPasswordSessionWindow(deviceOnly:true){Owner=owner}.ShowDialog();
+        if(show is not null)show(owner);
+        else new BiosPasswordSessionWindow(deviceOnly:true){Owner=owner}.ShowDialog();
     }
 }

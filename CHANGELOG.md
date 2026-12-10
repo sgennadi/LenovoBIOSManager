@@ -2,6 +2,7 @@
 
 ## 0.1.0-preview.6
 
+- Add session-only global and local-device SVP selection to protected local GUI operations; prompt for an individual candidate on authorization rejection without retrying firmware.
 - Add session-only alternate domain credentials for Kerberos AD and remote inventory.
 - Diagnose WMI failures by namespace, stage and HRESULT; normalize single-line diagnostics.
 - Add shared icons/versioned titles, explicit reads, consolidated remote inventory actions and Apply availability explanations.

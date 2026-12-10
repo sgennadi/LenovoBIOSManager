@@ -1659,6 +1659,33 @@ if(OperatingSystem.IsWindows())
     finally{Directory.Delete(desktopTemp,true);}
 }
 
+
+Check(FirmwareAuthentication.Normalize("Access Denied")=="Access Denied"&&
+    FirmwareAuthentication.Normalize("Access Denied TestOnly1")=="Not acknowledged"&&
+    FirmwareAuthentication.Normalize("Success")=="Success"&&FirmwareAuthentication.Normalize(0)=="Not acknowledged",
+    "standard firmware statuses only; raw credential-bearing text suppressed");
+using(var denied=new AuthSettingFixture{FailStep=2,Failure="Access Denied"})
+{
+    var result=AuthenticatedSettings.Execute(authSettingCapability,change,"TestOnly1",denied,"fixture.json");
+    Check(result.Status=="AuthenticationFailed"&&result.AuthenticationRejected&&denied.Calls.Count==2&&
+        !System.Text.Json.JsonSerializer.Serialize(result,Codec.Json).Contains("AuthenticationRejected"),
+        "explicit auth rejection recognized in memory without changing result JSON or retrying");
+}
+using(var denied=new AuthSettingFixture{FailStep=1,Failure="Access Denied"})
+{
+    var result=AuthenticatedSettings.Execute(authLegacy,change,"TestOnly1",denied,"fixture.json");
+    Check(result.Status=="StageFailed"&&result.AuthenticationRejected&&denied.Calls.Count==1,"legacy denied stage does not save");
+}
+using(var denied=new AuthSettingFixture{FailStep=3,Failure="Access Denied"})
+{
+    var result=AuthenticatedSettings.Execute(authSettingCapability,change,"TestOnly1",denied,"fixture.json");
+    Check(result.Status=="SaveFailed"&&result.AuthenticationRejected&&denied.Calls.Count==3,"auth denied at save not retried");
+}
+var rejectedRotation=PasswordRotation.Execute(opcode,"OldTest1","NewTest2",_=>"Access Denied");
+Check(rejectedRotation.AuthenticationRejected&&rejectedRotation.CompletedSteps==0&&
+    !System.Text.Json.JsonSerializer.Serialize(rejectedRotation,Codec.Json).Contains("AuthenticationRejected"),
+    "rotation refusal distinguished without serializing extra fields");
+
 if(OperatingSystem.IsWindows())BiosSimulatorTests.Run(Check);
 Console.WriteLine($"{tests} tests passed (simulated provider; no actual BIOS access).");
 sealed class Fake(Inventory inventory,string[] choices):IBiosProvider
@@ -1690,12 +1717,13 @@ sealed class AuthSettingFixture:IAuthenticatedSettingSession
 {
     public List<string> Calls {get;}=[];
     public int FailStep{get;init;}
+    public string Failure{get;init;}="Access Denied TestOnly1";
     public int ThrowStep{get;init;}
     private string Call(string value)
     {
         Calls.Add(value);
         if(Calls.Count==ThrowStep)throw new IOException("TestOnly1");
-        return Calls.Count==FailStep?"Access Denied TestOnly1":"Success";
+        return Calls.Count==FailStep?Failure:"Success";
     }
     public string Stage(string parameter)=>Call("stage:"+parameter);
     public string Authenticate(string parameter)=>Call("auth:"+parameter);

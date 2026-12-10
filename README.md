@@ -4,6 +4,7 @@ Independent, unofficial C# implementation for local Lenovo firmware inventory. N
 
 ## Changes in preview.6
 
+- Shared GUI BIOS Password session, independent of Windows domain credentials: global default and this-computer override for supported local single-setting, profile and existing-SVP rotation operations. Individual password requested after a firmware authorization rejection; no automatic second attempt.
 - Global GUI Domain Session: one validated domain account for AD discovery, OU navigation, search and remote WMI inventory. Session-only password, exact DNS domain scope, signed/sealed Kerberos LDAP and WMI packet privacy; no authentication downgrade or persisted password.
 - Remote WMI diagnostics identify the failed stage, namespace and HRESULT without raw credential-bearing error text.
 - Explicit local Scan and remote Read BIOS; selection alone does not scan computers. Consolidated single/multiple-target reading and collapsed fleet actions.
@@ -408,6 +409,10 @@ Replace exact old/new values with those actually observed. Writes are limited to
 Before writing, the tool rescans and creates a JSON snapshot in %LOCALAPPDATA%\LenovoBIOSManager\Backups. This is an inventory, not a binary BIOS backup and not a guaranteed rollback. It stages one setting and calls save only on a literal successful stage result. It does not automatically discard changes, retry or reboot. A failed or interrupted write may leave pending changes. Inspect firmware and restart manually if appropriate; rescan after restart to verify. The application does not claim that a save is verified before reboot. The GUI allows at most one apply attempt per session. The mutex coordinates this application's concurrent processes only; other vendor tools are not controlled. Do not perform multiple writes without a restart and verification.
 
 The main window requires explicit Scan. For GetBiosSelections firmware, click Read choices explicitly; on desktop firmware without that interface, selecting a row only displays its already-read embedded choices (Read choices is hidden). Apply displays its blocked reason. The displayed gate never replaces independent pre-write validation.
+
+### BIOS Password session
+
+Advanced → BIOS Password sets a global default or an override for the actual local computer. These candidates are not verified on entry, do not set the firmware password, and are retained only as SecureString values in this process. The UI selects the compatible device override first, otherwise the global default, or prompts for an individual SVP. The user can uncheck the session password before confirming a write. A successful Save using an individual password retains that candidate for the local computer during the session; it does not change the global default. Existing-SVP rotation uses the same input but invalidates the old local credential on an acknowledged or uncertain update. A failed authentication or explicit vendor Access Denied suppresses reuse of the common password on that device and requests an individual candidate, without submitting it. A new explicit attempt requires inspection, any required restart and fresh approval. Firmware may limit password attempts and leave changes staged. No silent retries, password guessing, fallback to other interfaces, registry/INI/JSON/CLI password storage, or remote firmware write support. Closing the application clears both candidates, including any individual candidate entered after a refusal. Temporary managed strings and Windows/WMI buffers cannot be guaranteed to be erased. An actual hardware password and write workflow still require a controlled pilot.
 
 ### Local desktop single-setting pilot
 

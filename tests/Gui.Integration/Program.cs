@@ -34,7 +34,7 @@ internal static class Program
         var boot=new FirmwareBootInventory("UEFI","Synthetic read-only fixture",[],null,null,null,null,[],[]);
         string[] devices=["qa.example.invalid","qb.example.invalid"];
         string folder=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        // The first eight windows below have no startup native operations.
+        // The first nine windows below have no startup native operations.
         // Other windows are constructed and measured without showing them;
         // in particular no initial main scan, password inspection, OU expansion
         // or live boot refresh is triggered.
@@ -43,6 +43,7 @@ internal static class Program
             (()=>new PilotDashboardWindow(),true),
             (()=>new PilotAcceptanceWindow(),true),
             (()=>new RemoteDomainSessionWindow(),true),
+            (()=>new BiosPasswordSessionWindow(allowRotation:true),true),
             (()=>new DirectoryOuWindow("dc.example.invalid","DC=example,DC=invalid",(_,_)=>throw new InvalidOperationException("Opening or selecting must not read AD.")),true),
             (()=>new ApplicationUpdateWindow(false),true),
             (()=>new DeploymentHealthWindow(),true),
@@ -160,7 +161,7 @@ internal static class Program
             var previousContext=System.Threading.SynchronizationContext.Current;
             System.Threading.SynchronizationContext.SetSynchronizationContext(
                 new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
-            try{ExerciseDesktopSelection();ExerciseAcceptanceEditor();}
+            try{ExerciseDesktopSelection();ExerciseBiosPasswordSession();ExerciseAcceptanceEditor();}
             finally{System.Threading.SynchronizationContext.SetSynchronizationContext(previousContext);}
             Console.WriteLine($"PASS: {factories.Length} window types, {layouts} logical layout measurements, {shown} native window/theme opens. Local acceptance editor workflow tested separately; no firmware or deployment buttons clicked.");
         }
@@ -204,6 +205,86 @@ internal static class Program
             Console.WriteLine("PASS: native desktop selection workflow; no BIOS reads or writes requested.");
         }
         finally{window.Close();}
+    }
+
+
+    private static void ExerciseBiosPasswordSession()
+    {
+        static System.Security.SecureString Secret(string value)
+        {
+            var secret=new System.Security.SecureString();
+            foreach(char c in value)secret.AppendChar(c);
+            secret.MakeReadOnly();return secret;
+        }
+        BiosPasswordSession.ClearAll();
+        try
+        {
+            Assert(BiosPasswordSession.Source("Opcode")==SvpSource.None,"no initial SVP");
+            using var common=Secret("FixtureGlobal!");
+            BiosPasswordSession.Set(common,false);
+            Assert(BiosPasswordSession.Source("Opcode")==SvpSource.Global&&
+                BiosPasswordSession.Source("Legacy")==SvpSource.None,"compatible default; no unsupported legacy fallback");
+            var input=new BiosPasswordInput();input.Configure("Opcode");
+            var use=(CheckBox)input.Children[0];var manual=(PasswordBox)input.Children[2];
+            Assert(use.IsChecked==true&&manual.Password.Length==0&&manual.Visibility==Visibility.Collapsed,
+                "common password selected without filling PasswordBox");
+            using(var selected=input.Take())
+                Assert(selected?.Source==SvpSource.Global&&selected.Read()=="FixtureGlobal!","session candidate selected");
+            use.IsChecked=false;manual.Password="FixtureDevice1";
+            using(var individual=input.Take())
+            {
+                Assert(individual?.Source==SvpSource.Manual&&manual.Password.Length==0,"individual input clears immediately");
+                BiosPasswordSession.RememberManual(individual!);
+            }
+            using(var selected=BiosPasswordSession.Acquire("Legacy"))
+                Assert(selected?.Source==SvpSource.ThisComputer&&selected.Read()=="FixtureDevice1","local override precedes common");
+            BiosPasswordSession.Clear(true);
+            Assert(BiosPasswordSession.Source("Opcode")==SvpSource.Global,"clearing override keeps global");
+            var row=Codec.ParseSetting("WakeonLAN,Disabled;[Optional:Automatic,Disabled,Primary]")!;
+            var inventory=new Inventory("LENOVO","Synthetic desktop","TEST",2,
+                ["Lenovo_BiosSetting","Lenovo_BiosPasswordSettings","Lenovo_SetBiosSetting","Lenovo_SaveBiosSettings","Lenovo_WmiOpcodeInterface"],
+                [row],[],DateTimeOffset.UtcNow){ProductName="ThinkCentre M70t Gen 5 (synthetic)",SystemFamily="ThinkCentre"};
+            int submissions=0,prompts=0;
+            bool receivedDefault=false;
+            var window=new AuthenticatedSettingWindow(inventory,new("WakeonLAN","Disabled","Automatic"),true,
+                new SvpApplyActions(()=>true,_=>true,secret=>{
+                    submissions++;receivedDefault=secret=="FixtureGlobal!";
+                    return new ApplyResult("AuthenticationFailed","Synthetic refusal; no Save."){AuthenticationRejected=true};
+                },owner=>{
+                    prompts++;
+                    Assert(owner.Dispatcher.CheckAccess()&&BiosPasswordSession.Source("Opcode")==SvpSource.None,
+                        "failed shared password suppressed before individual prompt");
+                    using var replacement=Secret("FixtureDevice2");
+                    BiosPasswordSession.Set(replacement,true);
+                })){ShowActivated=false,ShowInTaskbar=false};
+            try
+            {
+                window.Show();Pump();window.UpdateLayout();
+                IEnumerable<System.Windows.DependencyObject> Visuals(System.Windows.DependencyObject node)
+                {
+                    yield return node;
+                    for(int i=0;i<VisualTreeHelper.GetChildrenCount(node);i++)
+                        foreach(var child in Visuals(VisualTreeHelper.GetChild(node,i)))yield return child;
+                }
+                var apply=Visuals(window).OfType<Button>().Single(b=>System.Windows.Automation.AutomationProperties.GetAutomationId(b)=="SubmitSvpChange");
+                Assert(apply.IsEnabled,"synthetic eligible SVP operation ready");
+                apply.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                WaitFor(()=>prompts==1,"individual password prompt after refusal");
+                Assert(receivedDefault&&submissions==1&&window.WriteAttempted&&!apply.IsEnabled,"one submission only after rejection");
+                apply.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
+                Assert(submissions==1&&prompts==1,"second click cannot retry firmware");
+                using(var selected=BiosPasswordSession.Acquire("Opcode"))
+                    Assert(selected?.Source==SvpSource.ThisComputer&&selected.Read()=="FixtureDevice2","individual candidate retained separately, not submitted");
+                Assert(BiosPasswordSession.Description.Contains("Global SVP: configured")&&!BiosPasswordSession.Description.Contains("Fixture"),"nonsecret session status");
+            }
+            finally{window.Close();}
+            BiosPasswordSession.RequireIndividual();
+            Assert(BiosPasswordSession.Source("Opcode")==SvpSource.None&&BiosPasswordSession.Description.Contains("Global SVP: configured"),"cancelling individual prompt does not restore default");
+            BiosPasswordSession.ClearAll();
+            Assert(BiosPasswordSession.Acquire("Opcode") is null,"session cleared");
+            Console.WriteLine("PASS: native shared/individual SVP selection and refusal workflow; no actual firmware methods called.");
+        }
+        finally{BiosPasswordSession.ClearAll();}
     }
 
     private static void ExerciseAcceptanceEditor()
