@@ -102,3 +102,7 @@ Windows WPF CI exercises the actual Pilot Acceptance window, control bindings an
 ## Preview.5 release scope
 
 The manual acceptance editor and CLI are included in preview.5. Build #106 validated the feature branch's native WPF local workflow and CLI after restoring the dispatcher context for the console test. The release requires its own successful main build. No physical or live-domain result is implied by these checks. All 15 new acceptance cases remain NotTested until actual tests are recorded; no evidence can automatically authorize Stable.
+
+## Domain session and explicit selection
+
+The GUI session can use an alternate domain account after a signed/sealed Kerberos LDAP identity check. The session is process-local and not persisted; target scope is the exact chosen DNS domain. Native domain authentication and WMI permissions require actual domain tests. Selection and opening the OU picker no longer cause directory reads; expansion and explicit commands are the only read triggers in that picker. The main window requires explicit Scan. Apply displays an advisory policy reason, while existing independent pre-write checks and confirmation remain mandatory. WPF CI opens the OU picker with a read delegate that fails if invoked during initial display, and tests the shared application icon/version. Firmware/SMB/SYSTEM authorization is unchanged.
