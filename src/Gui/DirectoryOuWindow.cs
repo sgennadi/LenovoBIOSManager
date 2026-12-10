@@ -15,17 +15,19 @@ internal sealed class DirectoryOuWindow:Window
     }
     private const int MaxNodes=3000,MaxDepth=32;
     private readonly string controller,namingContext;
+    private readonly Func<string,string,DirectoryChildrenReport> readChildren;
     private readonly TreeView tree=new();
     private readonly TextBlock status=new(){TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,6,0,8)};
-    private readonly Button select=new(){Content="Use selected scope",Padding=new Thickness(10,5,10,5),Margin=new Thickness(0,0,8,0)};
+    private readonly Button select=new(){Content="Select",Padding=new Thickness(10,5,10,5),Margin=new Thickness(0,0,8,0)};
     private readonly Button close=new(){Content="Cancel",IsCancel=true,Padding=new Thickness(10,5,10,5)};
     private int nodeCount;
     private bool busy;
     public string? SelectedDn{get;private set;}
 
-    public DirectoryOuWindow(string dc,string nc)
+    public DirectoryOuWindow(string dc,string nc):this(dc,nc,(host,dn)=>ActiveDirectoryInventory.Children(host,dn)){}
+    internal DirectoryOuWindow(string dc,string nc,Func<string,string,DirectoryChildrenReport> readChildren)
     {
-        controller=dc;namingContext=nc;
+        controller=dc;namingContext=nc;this.readChildren=readChildren;
         Title="Browse Active Directory";Width=690;Height=580;MinWidth=420;MinHeight=340;
         WindowStartupLocation=WindowStartupLocation.CenterOwner;
         var root=new DockPanel{Margin=new Thickness(14)};
@@ -46,8 +48,9 @@ internal sealed class DirectoryOuWindow:Window
         };
         close.Click+=(_,_)=>Close();
         Closing+=(_,e)=>{if(busy)e.Cancel=true;};
-        Loaded+=(_,_)=>{domain.IsSelected=true;domain.IsExpanded=true;};
-        status.Text="Expand the domain to browse its OU and container hierarchy.";
+        // Initial selection is local UI state; no automatic directory read.
+        domain.IsSelected=true;
+        status.Text="Select this scope without reading it, or expand a branch to load children.";
         Update();
     }
 
@@ -78,7 +81,7 @@ internal sealed class DirectoryOuWindow:Window
         busy=true;status.Text="Reading child containers...";Update();
         try
         {
-            var result=await Task.Run(()=>ActiveDirectoryInventory.Children(controller,branch.Dn));
+            var result=await Task.Run(()=>readChildren(controller,branch.Dn));
             if(result.Status is not ("Complete" or "Partial"))
             {
                 status.Text=result.Message;

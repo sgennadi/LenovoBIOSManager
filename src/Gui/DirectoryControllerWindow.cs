@@ -18,7 +18,7 @@ internal sealed class DirectoryControllerWindow:Window
             "\nOther names are directory candidates; they will be authenticated on use.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,5,0,9)});
         DockPanel.SetDock(head,Dock.Top);root.Children.Add(head);
         var actions=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,8,0,0)};
-        var select=new Button{Content="Select",Padding=new Thickness(12,5,12,5),Margin=new Thickness(0,0,8,0)};
+        var select=new Button{Content="Select",IsDefault=true,Padding=new Thickness(12,5,12,5),Margin=new Thickness(0,0,8,0)};
         var cancel=new Button{Content="Cancel",IsCancel=true,Padding=new Thickness(12,5,12,5)};
         actions.Children.Add(select);actions.Children.Add(cancel);
         DockPanel.SetDock(actions,Dock.Bottom);root.Children.Add(actions);

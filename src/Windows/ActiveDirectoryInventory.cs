@@ -8,6 +8,7 @@ public static partial class ActiveDirectoryInventory
 {
     public static DirectoryInventoryReport Search(string controller,string prefix,string? baseDn=null)
     {
+        using var credential=RemoteDomainSession.Acquire();
         string? domain=null,scope=null;
         try
         {
@@ -15,8 +16,8 @@ public static partial class ActiveDirectoryInventory
                 return new("Blocked","Enter the domain controller's actual DNS FQDN, not an IP address or alias.");
             string filter=DirectoryInventoryPolicy.ComputerFilter(prefix);
             if(controller.Equals("auto",StringComparison.OrdinalIgnoreCase))
-                controller=LocateController(null,false).Controller;
-            using var ldap=Connect(controller,out string nc,out string actualDomain);
+                controller=LocateController(credential?.Account.Domain,false).Controller;
+            using var ldap=Connect(controller,out string nc,out string actualDomain,credential);
             domain=actualDomain;
             scope=string.IsNullOrWhiteSpace(baseDn)?nc:baseDn;
             if(!DirectoryInventoryPolicy.ValidSearchBase(scope,nc))
@@ -53,7 +54,7 @@ public static partial class ActiveDirectoryInventory
                     "Read-only directory computer search. AD data is not proof that a host is online or Lenovo.",
                 controller,domain,scope,rows.OrderBy(r=>r.Name,StringComparer.OrdinalIgnoreCase).ToArray());
         }
-        catch(Exception ex){return new("Unavailable",$"{ex.GetType().Name}: {ex.Message}. No directory changes attempted.",controller,domain,scope,[]);}
+        catch(Exception ex){return new("Unavailable",DirectoryFailure(ex,credential)+" No directory changes attempted.",controller,domain,scope,[]);}
     }
 
     private static string Value(SearchResultEntry entry,string name)

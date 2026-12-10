@@ -34,9 +34,10 @@ internal sealed class RemoteBatchWindow:Window
     private CancellationTokenSource? operation;
     private RemoteBatchReport? result;
 
-    public RemoteBatchWindow(string[] selected)
+    public RemoteBatchWindow(string[] selected,int initialDegree=RemoteBatchInventory.DefaultParallelism,bool startRequested=false)
     {
         targets=RemoteBatchInventory.Targets(selected);
+        parallelism.SelectedItem=initialDegree is 1 or 2 or 4 or 8?initialDegree:RemoteBatchInventory.DefaultParallelism;
         foreach(string target in targets)rows.Add(Row.Pending(target));
         Title="Mass BIOS Inventory";Width=1000;Height=650;MinWidth=520;MinHeight=410;
         WindowStartupLocation=WindowStartupLocation.CenterOwner;UseLayoutRounding=true;FontSize=13;
@@ -46,7 +47,7 @@ internal sealed class RemoteBatchWindow:Window
             root.RowDefinitions.Add(new RowDefinition{Height=height});
         var head=new StackPanel();
         head.Children.Add(new TextBlock{Text="Mass BIOS Inventory",FontSize=22,FontWeight=FontWeights.SemiBold});
-        head.Children.Add(new TextBlock{Text=targets.Length+" explicitly selected computers. Read-only Kerberos WMI. Cancelling stops queued targets, not active WMI calls.",
+        head.Children.Add(new TextBlock{Text=targets.Length+" explicitly selected computers. "+RemoteDomainSession.Description+". Read-only Kerberos WMI. Cancelling stops queued targets, not active WMI calls.",
             TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,4,0,8)});
         var controls=new WrapPanel{Margin=new Thickness(0,0,0,6)};
         controls.Children.Add(new TextBlock{Text="Parallel queries",VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,8,0)});
@@ -74,6 +75,13 @@ internal sealed class RemoteBatchWindow:Window
         close.Click+=(_,_)=>Close();
         Closing+=(_,e)=>{if(operation is not null){e.Cancel=true;status.Text="Cancel queue and allow active queries to return before closing.";}};
         status.Text="Ready. Review the explicit target list before starting.";
+        if(startRequested)
+        {
+            // Only the parent's explicit Read BIOS action supplies this flag.
+            start.Visibility=Visibility.Collapsed;
+            bool started=false;
+            Loaded+=async(_,_)=>{if(!started){started=true;await RunAsync();}};
+        }
         Update();
     }
 

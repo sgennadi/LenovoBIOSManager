@@ -855,6 +855,42 @@ Check(DirectoryInventoryPolicy.IdentityMatches("pc01.example.invalid","PC01","ex
 Check(!DirectoryInventoryPolicy.IdentityMatches("pc01.example.invalid","PC02","example.invalid",true),"remote name mismatch");
 Check(!DirectoryInventoryPolicy.IdentityMatches("pc01.example.invalid","PC01","example.invalid",false),"non-domain host blocked");
 Check(DirectoryInventoryPolicy.KerberosAuthority("PC01.example.invalid")=="Kerberos:HOST/pc01.example.invalid","fixed Kerberos authority");
+
+Check(RemoteWmiDiagnostics.Describe(@"root\cimv2: connect",unchecked((int)0x80070005)).Contains("HRESULT 0x80070005")&&
+    RemoteWmiDiagnostics.Describe(@"root\cimv2: connect",unchecked((int)0x80070005)).Contains("DCOM remote access"),"remote access denial includes connection stage and exact HRESULT");
+Check(RemoteWmiDiagnostics.Describe(@"root\wmi: query",unchecked((int)0x80041003)).Contains("Remote Enable"),"WMI access denial points to namespace and provider");
+Check(RemoteWmiDiagnostics.Describe("connect",unchecked((int)0x800706BA)).Contains("RPC server unavailable"),"remote RPC unavailable distinguished");
+Check(RemoteWmiDiagnostics.Describe("connect",unchecked((int)0x80090322)).Contains("HOST SPN"),"remote Kerberos principal mismatch distinguished");
+Check(RemoteWmiDiagnostics.Describe("query",unchecked((int)0x80041010)).Contains("WMI class not found"),"remote class absent distinguished");
+Check(RemoteWmiDiagnostics.Describe("query",unchecked((int)0x80004005)).Contains("Unclassified failure")&&
+    RemoteWmiDiagnostics.Describe("query",unchecked((int)0x80004005)).Contains("No local fallback; no authentication downgrade."),"unknown failure not misclassified");
+
+var domainSessionAccount=RemoteDomainAccount.Parse("EXAMPLE.INVALID","operator");
+Check(domainSessionAccount.Login=="operator@example.invalid"&&domainSessionAccount.Allows("pc01.example.invalid"),"domain short account normalization");
+Check(!domainSessionAccount.Allows("pc01.other.example.invalid")&&!domainSessionAccount.Allows("pc01.other.invalid")&&
+    !domainSessionAccount.Allows("192.0.2.1"),"domain session exact DNS scope, no IP");
+var qualifiedAccount=RemoteDomainAccount.Parse("example.invalid",@"EXAMPLE\operator");
+Check(qualifiedAccount.LdapDomain=="EXAMPLE"&&qualifiedAccount.LdapUser=="operator","qualified domain login");
+Check(RemoteDomainAccount.Parse("example.invalid","operator@example.invalid").LdapDomain=="","explicit UPN supported");
+bool badDomainAccount=false;
+try{_=RemoteDomainAccount.Parse("example.invalid","operator@");}catch(ArgumentException){badDomainAccount=true;}
+Check(badDomainAccount,"invalid UPN rejected");
+Check(RemoteWmiDiagnostics.SingleLine("Access is denied.\r\n.")=="Access is denied","remote exception extra line break and punctuation removed");
+
+var applyFixture=new Inventory("LENOVO","12AB","BIOS1",0,
+    ["Lenovo_SetBiosSetting","Lenovo_SaveBiosSettings","Lenovo_GetBiosSelections"],
+    [new("WakeOnLAN","Disable","WakeOnLAN,Disable"),new("SecureBoot","Enable","SecureBoot,Enable")],[],DateTimeOffset.UtcNow);
+string? ApplyReason(Setting? setting,string? value,bool fromApi=true,bool admin=true,bool attempted=false,Inventory? inv=null)=>
+    ApplyAvailability.Reason(inv??applyFixture,setting,value,["Enable","Disable"],fromApi,admin,false,attempted);
+Check(ApplyReason(null,null)=="Select a BIOS setting.","apply availability: select first");
+Check(ApplyReason(applyFixture.Settings[1],"Disable")!.Contains("outside the permitted"),"apply availability: read-only security setting");
+Check(ApplyReason(applyFixture.Settings[0],"Enable",admin:false)!.Contains("administrator"),"apply availability: administrator required");
+Check(ApplyReason(applyFixture.Settings[0],"Enable",fromApi:false)!.Contains("Read choices"),"apply availability: explicit selections");
+Check(ApplyReason(applyFixture.Settings[0],null)!.Contains("Select a new value"),"apply availability: choose a value");
+Check(ApplyReason(applyFixture.Settings[0],"Disable")=="No change necessary.","apply availability: no-op blocked");
+Check(ApplyReason(applyFixture.Settings[0],"Enable",inv:applyFixture with{Warnings=["Fixture warning"]})!.Contains("warnings"),"apply availability: warnings block");
+Check(ApplyReason(applyFixture.Settings[0],"Enable",attempted:true)!.Contains("already attempted"),"apply availability: prior attempt blocks");
+Check(ApplyReason(applyFixture.Settings[0],"Enable")==null,"apply availability: permitted change ready");
 Check(DirectoryNavigation.ParentDn(@"OU=Lab\, West,OU=Clients,DC=example,DC=invalid")=="OU=Clients,DC=example,DC=invalid","escaped comma OU parent");
 Check(DirectoryNavigation.ParentDn(@"OU=Lab\2C West,DC=example,DC=invalid")=="DC=example,DC=invalid","hex-escaped comma OU parent");
 Check(DirectoryNavigation.ParentDn(@"OU=Lab\\,DC=example,DC=invalid")=="DC=example,DC=invalid","escaped backslash OU parent");

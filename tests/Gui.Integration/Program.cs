@@ -34,7 +34,7 @@ internal static class Program
         var boot=new FirmwareBootInventory("UEFI","Synthetic read-only fixture",[],null,null,null,null,[],[]);
         string[] devices=["qa.example.invalid","qb.example.invalid"];
         string folder=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        // The first six windows below have no startup native operations.
+        // The first eight windows below have no startup native operations.
         // Other windows are constructed and measured without showing them;
         // in particular no initial main scan, password inspection, OU expansion
         // or live boot refresh is triggered.
@@ -42,6 +42,8 @@ internal static class Program
             (()=>new FirmwareDashboardWindow(),true),
             (()=>new PilotDashboardWindow(),true),
             (()=>new PilotAcceptanceWindow(),true),
+            (()=>new RemoteDomainSessionWindow(),true),
+            (()=>new DirectoryOuWindow("dc.example.invalid","DC=example,DC=invalid",(_,_)=>throw new InvalidOperationException("Opening or selecting must not read AD.")),true),
             (()=>new ApplicationUpdateWindow(false),true),
             (()=>new DeploymentHealthWindow(),true),
             (()=>new FirmwareInfrastructureWindow(),true),
@@ -101,7 +103,7 @@ internal static class Program
                         var root=(FrameworkElement)window.Content!;
                         if(window is MainWindow)
                         {
-                            foreach(string key in new[]{"ScanButton","FirmwareButton","DirectoryButton","DashboardButton",
+                            foreach(string key in new[]{"ScanButton","FirmwareButton","DirectoryButton","DomainSessionButton","DashboardButton",
                                 "AppUpdateButton","HealthButton","PilotDashboardButton","ClientSetupButton","PasswordButton","WimButton","BootButton",
                                 "ProfileButton","CompareButton","ExportButton","ReadChoicesButton","ApplyButton"})
                                 Assert(window.FindName(key) is Button,"main menu control "+key);
@@ -130,6 +132,8 @@ internal static class Program
                             window.UpdateLayout();
                             Assert(new WindowInteropHelper(window).Handle!=IntPtr.Zero&&window.IsLoaded&&window.IsVisible,
                                 name+" native window loaded "+theme);
+                            Assert(window.Icon is not null&&window.Title.EndsWith(" | "+UiBrand.Version,StringComparison.Ordinal),
+                                name+" shared application icon and version");
                             Assert(window.ActualWidth>0&&window.ActualHeight>0&&window.UseLayoutRounding,
                                 name+" native monitor layout initialized");
                             // Render at the current native DPI and 192 DPI

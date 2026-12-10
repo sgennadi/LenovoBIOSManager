@@ -3,13 +3,15 @@
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <StackPanel Grid.Row="0" Margin="0,0,0,10">
       <TextBlock Text="Lenovo BIOS Manager" FontSize="24" FontWeight="SemiBold"/>
-      <TextBlock x:Name="DeviceInfo" Text="Detecting hardware..." TextWrapping="Wrap" FontWeight="SemiBold" Margin="0,6,0,0"/>
+      <TextBlock x:Name="DeviceInfo" Text="Select Scan to read local hardware." TextWrapping="Wrap" FontWeight="SemiBold" Margin="0,6,0,0"/>
       <TextBlock x:Name="Capabilities" TextWrapping="Wrap" Margin="0,3,0,0"/>
+      <TextBlock x:Name="SessionInfo" TextWrapping="Wrap" Margin="0,3,0,0" AutomationProperties.Name="Remote domain session"/>
     </StackPanel>
     <StackPanel Grid.Row="1" Margin="0,0,0,8">
       <WrapPanel>
         <Button x:Name="ScanButton" Content="Scan" MinWidth="90" Padding="12,5" Margin="0,0,6,4" Click="ScanClick"/>
         <Button x:Name="FirmwareButton" Content="BIOS Updates" Padding="12,5" Margin="0,0,6,4" Click="FirmwareClick"/>
+        <Button x:Name="DomainSessionButton" Content="Domain Session" Padding="12,5" Margin="0,0,6,4" Click="DomainSessionClick"/>
         <Button x:Name="DirectoryButton" Content="Remote / AD" Padding="12,5" Margin="0,0,6,4" Click="DirectoryClick"/>
         <Button x:Name="DashboardButton" Content="Firmware Dashboard" Padding="12,5" Margin="0,0,6,4" Click="DashboardClick"/>
       </WrapPanel>
@@ -40,12 +42,13 @@
       <StackPanel>
         <TextBlock x:Name="SelectedInfo" Text="Select a setting to inspect." TextWrapping="Wrap" Margin="0,0,0,6"/>
         <DockPanel>
-          <WrapPanel DockPanel.Dock="Right"><Button x:Name="ReadChoicesButton" Content="Read choices" Padding="10,4" Margin="6,0,0,0" Click="ChoicesClick" IsEnabled="False"/><Button x:Name="ApplyButton" Content="Preview / Apply" Padding="10,4" Margin="6,0,0,0" Click="ApplyClick" IsEnabled="False"/></WrapPanel>
+          <WrapPanel DockPanel.Dock="Right"><Button x:Name="ReadChoicesButton" Content="Read choices" Padding="10,4" Margin="6,0,0,0" Click="ChoicesClick" IsEnabled="False"/><Button x:Name="ApplyButton" Content="Apply" ToolTipService.ShowOnDisabled="True" Padding="10,4" Margin="6,0,0,0" Click="ApplyClick" IsEnabled="False"/></WrapPanel>
           <ComboBox x:Name="Choices" MinHeight="29" IsEnabled="False" AutomationProperties.Name="Firmware-supported value" SelectionChanged="ChoiceChanged"/>
         </DockPanel>
+        <TextBlock x:Name="ApplyReason" TextWrapping="Wrap" Margin="0,6,0,0" AutomationProperties.Name="Apply availability"/>
       </StackPanel>
     </GroupBox>
     <Expander Grid.Row="4" Header="Diagnostics and detected WMI classes" Margin="0,4,0,4"><TextBox x:Name="Diagnostics" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" MaxHeight="100"/></Expander>
-    <TextBlock Grid.Row="5" x:Name="Status" Text="Starting..." TextWrapping="Wrap" Margin="0,5,0,0"/>
+    <TextBlock Grid.Row="5" x:Name="Status" Text="Ready. No inventory requested." TextWrapping="Wrap" Margin="0,5,0,0"/>
   </Grid>
 </Window>

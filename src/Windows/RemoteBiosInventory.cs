@@ -10,11 +10,17 @@ public static partial class RemoteBiosInventory
 {
     private static ManagementScope Scope(string target,string ns)
     {
+        using var credential=RemoteDomainSession.Acquire();
+        return Scope(target,ns,credential);
+    }
+    private static ManagementScope Scope(string target,string ns,RemoteDomainCredential? credential)
+    {
         var options=new ConnectionOptions{
             Authority=DirectoryInventoryPolicy.KerberosAuthority(target),
             Authentication=AuthenticationLevel.PacketPrivacy,
             Impersonation=ImpersonationLevel.Impersonate,
             EnablePrivileges=false,Timeout=TimeSpan.FromSeconds(25)};
+        credential?.Apply(options,target);
         var scope=new ManagementScope(@"\\"+target+@"\"+ns,options);
         scope.Connect();
         return scope;
@@ -42,18 +48,29 @@ public static partial class RemoteBiosInventory
         if(text.Length>16384)throw new InvalidDataException("Remote property exceeds size limit.");
         return text;
     }
+    private static string Failure(string stage,Exception exception)
+    {
+        int code=exception is ManagementException management?(int)management.ErrorCode:exception.HResult;
+        return RemoteWmiDiagnostics.Describe(stage,code)+" ("+exception.GetType().Name+")";
+    }
     public static RemoteInventoryReport Scan(string target)
     {
         if(!DirectoryInventoryPolicy.ValidFqdn(target))
             return new("Blocked","A domain computer FQDN is required; no IP, UNC path or arbitrary WMI namespace.",target);
+        using var credential=RemoteDomainSession.Acquire();
+        if(credential is not null&&!credential.Account.Allows(target))
+            return new("Blocked","Target is outside the selected domain session. No credential sent.",target);
+        string stage=@"root\cimv2: connect (DCOM/Kerberos)";
         try
         {
-            var cim=Scope(target,@"root\cimv2");
+            var cim=Scope(target,@"root\cimv2",credential);
+            stage=@"root\cimv2: query Win32_ComputerSystem";
             var identity=Read(cim,"SELECT Manufacturer,Model,DNSHostName,Domain,PartOfDomain,SystemFamily FROM Win32_ComputerSystem",1,
                 x=>(Manufacturer:Text(x,"Manufacturer"),Model:Text(x,"Model"),
                     Host:Text(x,"DNSHostName"),Domain:Text(x,"Domain"),
                     Joined:Text(x,"PartOfDomain").Equals("True",StringComparison.OrdinalIgnoreCase),
                     Family:Text(x,"SystemFamily"))).Single();
+            stage="Remote identity validation and inventory assembly";
             if(!DirectoryInventoryPolicy.IdentityMatches(target,identity.Host,identity.Domain,identity.Joined))
                 return new("IdentityMismatch","Remote Windows identity did not match the selected domain computer. No vendor WMI query attempted.",target);
             if(!identity.Manufacturer.Trim().Equals("LENOVO",StringComparison.OrdinalIgnoreCase))
@@ -64,17 +81,17 @@ public static partial class RemoteBiosInventory
             T Or<T>(Func<T> call,T fallback,string label)
             {
                 try{return call();}
-                catch(Exception ex){warnings.Add(label+": "+ex.GetType().Name+": "+ex.Message);return fallback;}
+                catch(Exception ex){warnings.Add(Failure(label,ex));return fallback;}
             }
-            string bios=Or(()=>Read(cim,"SELECT SMBIOSBIOSVersion FROM Win32_BIOS",1,x=>Text(x,"SMBIOSBIOSVersion")).Single(),"Unknown","BIOS version");
-            string product=Or(()=>Read(cim,"SELECT Version FROM Win32_ComputerSystemProduct",1,x=>Text(x,"Version")).Single(),"","Product");
+            string bios=Or(()=>Read(cim,"SELECT SMBIOSBIOSVersion FROM Win32_BIOS",1,x=>Text(x,"SMBIOSBIOSVersion")).Single(),"Unknown",@"root\cimv2: query Win32_BIOS");
+            string product=Or(()=>Read(cim,"SELECT Version FROM Win32_ComputerSystemProduct",1,x=>Text(x,"Version")).Single(),"",@"root\cimv2: query Win32_ComputerSystemProduct");
             string[] classes=[];Setting[] settings=[];uint? password=null;
             try
             {
-                var wmi=Scope(target,@"root\wmi");
+                var wmi=Scope(target,@"root\wmi",credential);
                 classes=Or(()=>Read(wmi,"SELECT * FROM meta_class WHERE __CLASS LIKE 'Lenovo_%'",512,
                     x=>x.ClassPath.ClassName).Where(x=>x.StartsWith("Lenovo_",StringComparison.OrdinalIgnoreCase))
-                    .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(x=>x,StringComparer.OrdinalIgnoreCase).ToArray(),[],"WMI classes");
+                    .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(x=>x,StringComparer.OrdinalIgnoreCase).ToArray(),[],@"root\wmi: discover Lenovo classes");
                 settings=Or(()=>{
                     int totalChars=0;
                     var raw=Read(wmi,"SELECT CurrentSetting FROM Lenovo_BiosSetting",4096,x=>{
@@ -92,12 +109,12 @@ public static partial class RemoteBiosInventory
                         result.Add(setting);
                     }
                     return result.OrderBy(s=>s.Name,StringComparer.OrdinalIgnoreCase).ToArray();
-                },[],"BIOS settings");
+                },[],@"root\wmi: query Lenovo_BiosSetting");
                 password=Or<uint?>(()=>uint.TryParse(Read(wmi,"SELECT PasswordState FROM Lenovo_BiosPasswordSettings",1,
                     x=>Text(x,"PasswordState")).Single(),NumberStyles.None,CultureInfo.InvariantCulture,out uint state)?state:null,
-                    null,"Password state");
+                    null,@"root\wmi: query Lenovo_BiosPasswordSettings");
             }
-            catch(Exception ex){warnings.Add("Vendor namespace: "+ex.GetType().Name+": "+ex.Message);}
+            catch(Exception ex){warnings.Add(Failure(@"root\wmi: connect / vendor inventory",ex));}
             if(string.IsNullOrWhiteSpace(bios)||bios=="Unknown")warnings.Add("BIOS version unavailable.");
             if(string.IsNullOrWhiteSpace(identity.Model))warnings.Add("Model unavailable.");
             if(password is null)warnings.Add("Password state unknown.");
@@ -108,6 +125,6 @@ public static partial class RemoteBiosInventory
             return new(warnings.Count==0?"Complete":"Partial","Remote read-only inventory. No settings, passwords, services or firewall rules changed.",target,inventory);
         }
         catch(Exception ex){return new("Unavailable",
-            $"{ex.GetType().Name}: {ex.Message}. Verify DNS, Kerberos, WMI/DCOM access and firewall policy. No local fallback.",target);}
+            Failure(stage,ex),target);}
     }
 }
