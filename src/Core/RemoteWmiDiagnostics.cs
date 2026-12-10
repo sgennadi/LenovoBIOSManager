@@ -4,6 +4,8 @@ namespace LenovoBiosManager.Core;
 // which account, DCOM ACL, namespace ACL or provider policy caused a denial.
 public static class RemoteWmiDiagnostics
 {
+    public static string SingleLine(string? message)=>string.Join(" ",(message??"").Split((char[]?)null,
+        StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries)).TrimEnd(' ','.');
     public static string Describe(string stage,int hresult)
     {
         string hint=unchecked((uint)hresult) switch
@@ -17,6 +19,7 @@ public static class RemoteWmiDiagnostics
             0x8009030E => "Kerberos credentials unavailable. Check the current domain logon and ticket availability.",
             0x8009030C => "Security logon denied. Check the domain account and applicable logon policy.",
             0x8004100E => "WMI namespace not found. Verify the indicated namespace on the target.",
+            0x80041064 => "Alternate credentials are not supported by local WMI. Use local Scan with the current Windows identity.",
             0x80041010 => "WMI class not found. Verify the class and supported model on the target.",
             _ => "Unclassified failure. Check the indicated stage, HRESULT and target event logs."
         };

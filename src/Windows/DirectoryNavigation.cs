@@ -54,10 +54,11 @@ public static partial class ActiveDirectoryInventory
         internal static extern uint NetApiBufferFree(IntPtr buffer);
     }
 
-    private static LdapConnection Connect(string controller,out string namingContext,out string domain)
+    private static LdapConnection Connect(string controller,out string namingContext,out string domain,RemoteDomainCredential? credential=null)
     {
         namingContext="";domain="";
         if(!DirectoryInventoryPolicy.ValidFqdn(controller))throw new ArgumentException("Actual DC FQDN required.");
+        credential?.RequireTarget(controller);
         var ldap=new LdapConnection(new LdapDirectoryIdentifier(controller,389,true,false))
             {AuthType=AuthType.Kerberos,AutoBind=false,Timeout=TimeSpan.FromSeconds(25)};
         try
@@ -66,7 +67,8 @@ public static partial class ActiveDirectoryInventory
             ldap.SessionOptions.ReferralChasing=ReferralChasingOptions.None;
             ldap.SessionOptions.Signing=true;
             ldap.SessionOptions.Sealing=true;
-            ldap.Bind();
+            if(credential is null)ldap.Bind();
+            else ldap.Bind(credential.LdapCredential());
             var root=(SearchResponse)ldap.SendRequest(new SearchRequest("","(objectClass=*)",SearchScope.Base,
                 "defaultNamingContext","dnsHostName"));
             if(root.Entries.Count!=1||root.References.Count!=0)
@@ -77,9 +79,27 @@ public static partial class ActiveDirectoryInventory
                 ??throw new InvalidDataException("Invalid domain naming context.");
             if(!actual.Equals(controller,StringComparison.OrdinalIgnoreCase)||!DirectoryInventoryPolicy.InDomain(actual,domain))
                 throw new InvalidDataException("Directory identity does not match the requested DC.");
+            if(credential is not null&&!domain.Equals(credential.Account.Domain,StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Authenticated directory domain differs from the selected session.");
             return ldap;
         }
         catch{ldap.Dispose();throw;}
+    }
+
+    internal static string ValidateInventoryCredential(RemoteDomainCredential credential,string controller)
+    {
+        string selected=controller.Trim();
+        if(selected.Equals("auto",StringComparison.OrdinalIgnoreCase))
+            selected=LocateController(credential.Account.Domain,false).Controller;
+        using var ldap=Connect(selected,out _,out _,credential);
+        return selected;
+    }
+    private static string DirectoryFailure(Exception ex,RemoteDomainCredential? credential)
+    {
+        if(credential is not null)return ex is LdapException ldap?
+            "LDAP/Kerberos failed (LDAP "+ldap.ErrorCode+"). Check selected account, DC and permissions. No credential fallback.":
+            "Directory operation failed ("+ex.GetType().Name+"). Check selected domain and target. No credential fallback.";
+        return ex.GetType().Name+": "+RemoteWmiDiagnostics.SingleLine(ex.Message)+".";
     }
 
     private static SearchResponse BoundedSearch(LdapConnection ldap,SearchRequest request,int limit,out bool partial)
@@ -96,18 +116,19 @@ public static partial class ActiveDirectoryInventory
 
     public static DirectoryContextReport Discover(string controller="auto")
     {
+        using var credential=RemoteDomainSession.Acquire();
         string? selected=null,site=null,domain=null,nc=null;
         try
         {
             LocatedController? located=null;
             if(controller.Equals("auto",StringComparison.OrdinalIgnoreCase))
             {
-                located=LocateController(null,false);selected=located.Controller;site=located.Site;
+                located=LocateController(credential?.Account.Domain,false);selected=located.Controller;site=located.Site;
             }
             else selected=controller;
             // One DC is selected by Windows; alternative DC account records
             // are inventory hints, not a reachability or authentication test.
-            using var ldap=Connect(selected,out string naming,out string actualDomain);
+            using var ldap=Connect(selected,out string naming,out string actualDomain,credential);
             nc=naming;domain=actualDomain;
             if(located is not null&&!domain.Equals(located.Domain,StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Authenticated domain differs from DC Locator result.");
@@ -132,17 +153,18 @@ public static partial class ActiveDirectoryInventory
                     "Selected DC authenticated. Other DC names are directory candidates, not independently contacted.",
                 selected,domain,nc,site,DirectoryNavigation.ControllerChoices(selected,domain,candidates));
         }
-        catch(Exception ex){return new("Unavailable",$"{ex.GetType().Name}: {ex.Message}. Enter a reachable DC FQDN if automatic discovery fails.",
+        catch(Exception ex){return new("Unavailable",DirectoryFailure(ex,credential)+" Enter a reachable DC FQDN if automatic discovery fails.",
             selected,domain,nc,site,[]);}
     }
 
     public static DirectoryChildrenReport Children(string controller,string? baseDn=null)
     {
+        using var credential=RemoteDomainSession.Acquire();
         string? domain=null,scope=null;
         try
         {
-            if(controller.Equals("auto",StringComparison.OrdinalIgnoreCase))controller=LocateController(null,false).Controller;
-            using var ldap=Connect(controller,out string nc,out string actual);
+            if(controller.Equals("auto",StringComparison.OrdinalIgnoreCase))controller=LocateController(credential?.Account.Domain,false).Controller;
+            using var ldap=Connect(controller,out string nc,out string actual,credential);
             domain=actual;scope=string.IsNullOrWhiteSpace(baseDn)?nc:baseDn;
             if(!DirectoryInventoryPolicy.ValidSearchBase(scope,nc))
                 throw new ArgumentException("Search base outside the authenticated domain.");
@@ -169,6 +191,6 @@ public static partial class ActiveDirectoryInventory
                 "Read-only one-level directory navigation.",controller,domain,scope,
                 rows.OrderBy(r=>r.Name,StringComparer.OrdinalIgnoreCase).ToArray());
         }
-        catch(Exception ex){return new("Unavailable",$"{ex.GetType().Name}: {ex.Message}",controller,domain,scope,[]);}
+        catch(Exception ex){return new("Unavailable",DirectoryFailure(ex,credential),controller,domain,scope,[]);}
     }
 }

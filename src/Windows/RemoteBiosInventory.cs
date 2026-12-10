@@ -10,11 +10,17 @@ public static partial class RemoteBiosInventory
 {
     private static ManagementScope Scope(string target,string ns)
     {
+        using var credential=RemoteDomainSession.Acquire();
+        return Scope(target,ns,credential);
+    }
+    private static ManagementScope Scope(string target,string ns,RemoteDomainCredential? credential)
+    {
         var options=new ConnectionOptions{
             Authority=DirectoryInventoryPolicy.KerberosAuthority(target),
             Authentication=AuthenticationLevel.PacketPrivacy,
             Impersonation=ImpersonationLevel.Impersonate,
             EnablePrivileges=false,Timeout=TimeSpan.FromSeconds(25)};
+        credential?.Apply(options,target);
         var scope=new ManagementScope(@"\\"+target+@"\"+ns,options);
         scope.Connect();
         return scope;
@@ -51,10 +57,13 @@ public static partial class RemoteBiosInventory
     {
         if(!DirectoryInventoryPolicy.ValidFqdn(target))
             return new("Blocked","A domain computer FQDN is required; no IP, UNC path or arbitrary WMI namespace.",target);
+        using var credential=RemoteDomainSession.Acquire();
+        if(credential is not null&&!credential.Account.Allows(target))
+            return new("Blocked","Target is outside the selected domain session. No credential sent.",target);
         string stage=@"root\cimv2: connect (DCOM/Kerberos)";
         try
         {
-            var cim=Scope(target,@"root\cimv2");
+            var cim=Scope(target,@"root\cimv2",credential);
             stage=@"root\cimv2: query Win32_ComputerSystem";
             var identity=Read(cim,"SELECT Manufacturer,Model,DNSHostName,Domain,PartOfDomain,SystemFamily FROM Win32_ComputerSystem",1,
                 x=>(Manufacturer:Text(x,"Manufacturer"),Model:Text(x,"Model"),
@@ -79,7 +88,7 @@ public static partial class RemoteBiosInventory
             string[] classes=[];Setting[] settings=[];uint? password=null;
             try
             {
-                var wmi=Scope(target,@"root\wmi");
+                var wmi=Scope(target,@"root\wmi",credential);
                 classes=Or(()=>Read(wmi,"SELECT * FROM meta_class WHERE __CLASS LIKE 'Lenovo_%'",512,
                     x=>x.ClassPath.ClassName).Where(x=>x.StartsWith("Lenovo_",StringComparison.OrdinalIgnoreCase))
                     .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(x=>x,StringComparer.OrdinalIgnoreCase).ToArray(),[],@"root\wmi: discover Lenovo classes");

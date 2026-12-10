@@ -864,6 +864,18 @@ Check(RemoteWmiDiagnostics.Describe("connect",unchecked((int)0x80090322)).Contai
 Check(RemoteWmiDiagnostics.Describe("query",unchecked((int)0x80041010)).Contains("WMI class not found"),"remote class absent distinguished");
 Check(RemoteWmiDiagnostics.Describe("query",unchecked((int)0x80004005)).Contains("Unclassified failure")&&
     RemoteWmiDiagnostics.Describe("query",unchecked((int)0x80004005)).Contains("No local fallback; no authentication downgrade."),"unknown failure not misclassified");
+
+var domainSessionAccount=RemoteDomainAccount.Parse("EXAMPLE.INVALID","operator");
+Check(domainSessionAccount.Login=="operator@example.invalid"&&domainSessionAccount.Allows("pc01.example.invalid"),"domain short account normalization");
+Check(!domainSessionAccount.Allows("pc01.other.example.invalid")&&!domainSessionAccount.Allows("pc01.other.invalid")&&
+    !domainSessionAccount.Allows("192.0.2.1"),"domain session exact DNS scope, no IP");
+var qualifiedAccount=RemoteDomainAccount.Parse("example.invalid",@"EXAMPLE\operator");
+Check(qualifiedAccount.LdapDomain=="EXAMPLE"&&qualifiedAccount.LdapUser=="operator","qualified domain login");
+Check(RemoteDomainAccount.Parse("example.invalid","operator@example.invalid").LdapDomain=="","explicit UPN supported");
+bool badDomainAccount=false;
+try{_=RemoteDomainAccount.Parse("example.invalid","operator@");}catch(ArgumentException){badDomainAccount=true;}
+Check(badDomainAccount,"invalid UPN rejected");
+Check(RemoteWmiDiagnostics.SingleLine("Access is denied.\r\n.")=="Access is denied","remote exception extra line break and punctuation removed");
 Check(DirectoryNavigation.ParentDn(@"OU=Lab\, West,OU=Clients,DC=example,DC=invalid")=="OU=Clients,DC=example,DC=invalid","escaped comma OU parent");
 Check(DirectoryNavigation.ParentDn(@"OU=Lab\2C West,DC=example,DC=invalid")=="DC=example,DC=invalid","hex-escaped comma OU parent");
 Check(DirectoryNavigation.ParentDn(@"OU=Lab\\,DC=example,DC=invalid")=="DC=example,DC=invalid","escaped backslash OU parent");
