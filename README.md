@@ -1,6 +1,16 @@
-# Lenovo BIOS Manager 0.1.0-preview.4
+# Lenovo BIOS Manager 0.1.0-preview.5
 
 Independent, unofficial C# implementation for local Lenovo firmware inventory. No Lenovo source code included. Experimental preview; Windows CI and simulated tests are not production hardware acceptance. Windows 10/11 x64, .NET 10 SDK for build. The GUI uses WPF with PerMonitorV2 DPI awareness, the CLI uses native .NET and System.Management (no PowerShell runtime needed). Network access is used for explicitly requested catalog, media, application release, remote inventory and reporting workflows; read the relevant sections before use.
+
+## Changes in preview.5
+
+- Pilot Acceptance Manager (Advanced → Pilot Results → Pilot acceptance): a 15-case manual checklist, all initially NotTested, bound to the independently reviewed tested version and ZIP SHA-256.
+- English WPF editor and silent CLI template/check commands, bounded local evidence import, exact SHA-256 matching, create-only saves and external manifest change detection.
+- Native Windows CI exercises actual WPF bindings and click handlers for local checklist creation, edits, evidence staging, save, reopen, tamper detection and invalidation. Only file-selection and discard-confirmation dialogs are substituted with fixture paths.
+- Published CLI integration verifies an all-NotTested template, exact manifest digest and ManualReviewRequired.
+- 29 window types across three themes; existing native Windows and simulated firmware coverage retained.
+
+Preview.5 is for controlled pilot testing only. It cannot authenticate manual claims, approve Stable or authorize firmware writes. Real Lenovo hardware, live domain authentication and isolation, actual OS DPI transitions and controlled deployment/rollback still require physical pilot acceptance. No firmware write or reboot policy changes.
 
 ## Changes in preview.4
 
@@ -588,10 +598,10 @@ Use the unexpired reviewed reporting plan, independently approved hash of the in
 
 The command reconstructs the fixed reporting-only task XML, rejects arbitrary commands or XML, verifies the local job roster and hardware identity and re-resolves the exact AD computer SID. Non-target clients skip changes. Check uses the local Task Scheduler COM validation-only flag. Apply repeats prerequisites and creates a new task as SYSTEM with a protected task ACL and create-only registration; no overwrite or explicit Run. The reporting schedule may run when due, possibly immediately. The GUI enables Apply after a successful check on the same inputs for five minutes and requests explicit confirmation; CLI apply remains silent. Task lifetime is the original plan's 72-hour window, not extended by setup. Failure after creation begins may leave partial resources; inspect them instead of automatically replacing or rolling back. The CLI is not copied or installed, and no firmware execution, stage job, reboot, GPO change or service installation is part of setup. Native Task Scheduler validation, actual SYSTEM report publication, directory ACLs and visual DPI testing must be tested on Windows before production.
 
-### Manual pilot acceptance checklist (development)
+### Manual pilot acceptance checklist
 
-    LenovoBIOSManager.Cli.exe pilot-acceptance-template 0.1.0-preview.4 REVIEWED_ZIP_SHA256 Acceptance.json --silent
-    LenovoBIOSManager.Cli.exe pilot-acceptance-check Acceptance.json 0.1.0-preview.4 REVIEWED_ZIP_SHA256 C:\PilotEvidence --silent
+    LenovoBIOSManager.Cli.exe pilot-acceptance-template 0.1.0-preview.5 REVIEWED_ZIP_SHA256 Acceptance.json --silent
+    LenovoBIOSManager.Cli.exe pilot-acceptance-check Acceptance.json 0.1.0-preview.5 REVIEWED_ZIP_SHA256 C:\PilotEvidence --silent
 
 Open **Advanced → Pilot Results → Pilot acceptance...** for the graphical editor. Enter independent package pins, create or open a checklist, select each case, and record actual results. Add already redacted local evidence to the chosen existing folder, save a new JSON file, then check its evidence. Editing invalidates the saved check; externally changed manifests are detected. The template contains 15 required cases, all NotTested. Record only actual test results, dates, tested environment and concise redacted notes. Store evidence in a separate trusted local folder as uppercase SHA-256 plus .evidence, with each digest listed in the corresponding item. Hashes bind exact evidence bytes, not authenticity. The tested version and independent ZIP digest must match; the checker does not validate the ZIP itself or transfer approval between builds. Pass/Fail requires evidence; missing, changed or oversized evidence prevents completion. ReadyForManualReview (exit 0) is not Stable approval, and all other valid states return 3. No firmware, domain, task or release action occurs.
 
