@@ -1561,6 +1561,104 @@ if(OperatingSystem.IsWindows()){
         }
     }finally{if(Directory.Exists(dir))Directory.Delete(dir,true);}
 }
+
+var desktopRow=Codec.ParseSetting("WakeonLAN,Disabled;[Optional:Automatic,Disabled,Primary]")!;
+var desktopOther=Codec.ParseSetting("AfterPowerLoss,Off[Optional:Off,On,Last State]")!;
+var desktopInventory=new Inventory("LENOVO","12TY-TEST","M5GKT60A",2,
+    ["Lenovo_BiosSetting","Lenovo_BiosPasswordSettings","Lenovo_SetBiosSetting","Lenovo_SaveBiosSettings","Lenovo_WmiOpcodeInterface"],
+    [desktopRow,desktopOther],[],DateTimeOffset.UtcNow){ProductName="ThinkCentre M70t Gen 5 (synthetic)",SystemFamily="ThinkCentre"};
+var desktopChange=new Change("WakeonLAN","Disabled","Automatic");
+var desktopOptions=DesktopOptions.Read(desktopRow);
+Check(desktopOptions?.Current=="Disabled"&&desktopOptions.Values.SequenceEqual(new[]{"Automatic","Disabled","Primary"}),
+    "desktop current value and embedded options");
+Check(DesktopOptions.Read(desktopOther)?.Current=="Off","desktop inline Optional without semicolon");
+Check(desktopRow.DisplayValue=="Disabled"&&desktopRow.Value.Contains("[Optional:")&&
+    !System.Text.Json.JsonSerializer.Serialize(desktopRow,Codec.Json).Contains("DisplayValue"),"raw JSON remains unchanged");
+foreach(string raw in new[]{"WakeonLAN,Disabled","WakeonLAN,Disabled;[Optional:Automatic,Disabled",
+    "WakeonLAN,Disabled;[Optional:Automatic,Disabled]extra","WakeonLAN,Disabled;[Optional:Automatic,Disabled,disabled]",
+    "WakeonLAN,Disabled;[Optional:Automatic,Primary]","WakeonLAN,Disabled;[Optional:Disabled,Automatic;Injected]",
+    "WakeonLAN,Disabled;[Optional:Disabled, Automatic]","WakeonLAN,Disabled;[Optional:Disabled,Automatic][Optional:Disabled,Automatic]",
+    "WakeonLAN,Disabled;[Optional:Disabled,Automatic];;","WakeonLAN,Disabled;[Optional:Disabled,Automatic\n]"})
+    Check(DesktopOptions.Read(Codec.ParseSetting(raw)!) is null,"malformed or ambiguous desktop row rejected");
+Check(DesktopOptions.Read(desktopRow with{Value="Disabled"}) is null,"inconsistent raw inventory rejected");
+Check(DesktopSettingPolicy.Inspect(desktopInventory).Mode=="Opcode"&&DesktopSettingPolicy.Validate(desktopInventory,desktopChange) is null,
+    "desktop SVP opcode candidate");
+Check(DesktopSettingPolicy.Inspect(desktopInventory with{PasswordState=0}).Mode=="NoPassword","desktop unprotected candidate");
+foreach(uint? mask in new uint?[]{null,1,3,4,64,66,128,130,256})
+    Check(!DesktopSettingPolicy.Inspect(desktopInventory with{PasswordState=mask}).Eligible,"unsupported desktop protection rejected");
+Check(!DesktopSettingPolicy.Inspect(desktopInventory with{Classes=desktopInventory.Classes.Where(c=>c!="Lenovo_WmiOpcodeInterface").ToArray()}).Eligible,"SVP without opcode blocked");
+Check(!DesktopSettingPolicy.Inspect(desktopInventory with{ProductName="ThinkPad",SystemFamily="ThinkPad"}).Eligible,"ThinkPad excluded from desktop path");
+Check(!DesktopSettingPolicy.Inspect(desktopInventory with{ProductName="ThinkStation",SystemFamily="ThinkCentre"}).Eligible,"ambiguous family blocked");
+Check(!DesktopSettingPolicy.Inspect(desktopInventory with{Classes=[..desktopInventory.Classes,"Lenovo_GetBiosSelections"]}).Eligible,"no downgrade from selections API");
+Check(DesktopSettingPolicy.Validate(desktopInventory with{Settings=[desktopRow,desktopRow with{Name="WakeOnLAN"}]},desktopChange)!=null,"duplicate case-insensitive name blocked");
+Check(DesktopSettingPolicy.Validate(desktopInventory,desktopChange with{Expected="Primary"})!=null,"stale current value blocked");
+Check(DesktopSettingPolicy.Validate(desktopInventory,desktopChange with{Desired="Disabled"})!=null,"desktop no-op blocked");
+Check(DesktopSettingPolicy.Validate(desktopInventory,desktopChange with{Desired="Enable"})!=null,"unreported value blocked");
+var desktopSecurityRow=Codec.ParseSetting("SecureBoot,Enabled;[Optional:Enabled,Disabled]")!;
+Check(DesktopSettingPolicy.Validate(desktopInventory with{Settings=[desktopSecurityRow]},new("SecureBoot","Enabled","Disabled"))!=null,"desktop security write blocked");
+Check(ApplyAvailability.Reason(desktopInventory,desktopRow,"Automatic",desktopOptions!.Values,false,true,false,false)==null,
+    "desktop Apply enabled without Read choices");
+Check(ApplyAvailability.Reason(desktopInventory,desktopRow,null,desktopOptions.Values,false,true,false,false)!.Contains("Select a new value"),"desktop requires explicit new value");
+Check(ApplyAvailability.Reason(desktopInventory,desktopRow,"Automatic",desktopOptions.Values,false,false,false,false)!.Contains("administrator"),"desktop requires elevation");
+Check(AuthenticatedSettings.Validate(desktopInventory,desktopChange,desktopOptions.Values)!=null&&
+    Policy.Validate(desktopInventory with{PasswordState=0},desktopChange,desktopOptions.Values)!=null,"original policies remain unchanged");
+if(OperatingSystem.IsWindows())
+{
+    string desktopTemp=Path.Combine(Path.GetTempPath(),"LBM-Desktop-"+Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(desktopTemp);
+    try
+    {
+        const string secret="TestOnly1";
+        var fake=new AuthSettingFixture();
+        var result=new DesktopSettingService(new Fake(desktopInventory,[]),mode=>{
+            Check(mode=="Opcode","desktop exact opcode session");return fake;})
+            .Apply(desktopInventory,desktopChange,secret,desktopTemp);
+        Check(result.Status=="SavedPendingReboot"&&fake.Calls.SequenceEqual(new[]{
+            "stage:WakeonLAN,Automatic","auth:WmiOpcodePasswordAdmin:TestOnly1;","save:"}),"desktop stage clean value, authenticate, save");
+        Check(File.Exists(result.BackupPath)&&File.ReadAllText(result.BackupPath!).Contains("[Optional:")&&
+            !File.ReadAllText(result.BackupPath!).Contains(secret),"desktop raw backup excludes password");
+        var unprotected=desktopInventory with{PasswordState=0};
+        fake=new AuthSettingFixture();
+        result=new DesktopSettingService(new Fake(unprotected,[]),mode=>{
+            Check(mode=="NoPassword","desktop exact unprotected session");return fake;})
+            .Apply(unprotected,desktopChange,"",desktopTemp);
+        Check(result.Status=="SavedPendingReboot"&&fake.Calls.SequenceEqual(new[]{"stage:WakeonLAN,Automatic","save:"}),
+            "unprotected desktop stage and save only");
+        foreach(int step in new[]{1,2,3})
+        {
+            fake=new AuthSettingFixture{FailStep=step};
+            result=new DesktopSettingService(new Fake(desktopInventory,[]),_=>fake)
+                .Apply(desktopInventory,desktopChange,secret,desktopTemp);
+            Check(result.Status==new[]{"StageFailed","AuthenticationFailed","SaveFailed"}[step-1]&&
+                fake.Calls.Count==step&&!result.Message.Contains(secret),"desktop stops at failed stage/auth/save");
+        }
+        fake=new AuthSettingFixture{ThrowStep=2};
+        result=new DesktopSettingService(new Fake(desktopInventory,[]),_=>fake)
+            .Apply(desktopInventory,desktopChange,secret,desktopTemp);
+        Check(result.Status=="UnknownWriteState"&&fake.Calls.Count==2&&!result.Message.Contains(secret),"desktop uncertain auth never saves or retries");
+        var changedOptions=desktopInventory with{Settings=[Codec.ParseSetting("WakeonLAN,Disabled;[Optional:Automatic,Disabled]")!,desktopOther]};
+        foreach(var changedInventory in new[]{changedOptions,desktopInventory with{BiosVersion="Changed"},
+            desktopInventory with{PasswordState=0},desktopInventory with{Warnings=["Partial"]}})
+        {
+            fake=new AuthSettingFixture();
+            result=new DesktopSettingService(new Fake(changedInventory,[]),_=>fake)
+                .Apply(desktopInventory,desktopChange,secret,desktopTemp);
+            Check(result.Status=="Blocked"&&fake.Calls.Count==0,"changed desktop inventory blocks before stage");
+            fake=new AuthSettingFixture();
+            result=new DesktopSettingService(new Fake(desktopInventory,[]){NextScan=changedInventory},_=>fake)
+                .Apply(desktopInventory,desktopChange,secret,desktopTemp);
+            Check(result.Status=="Blocked"&&fake.Calls.Count==0,"changed desktop inventory after backup blocks write");
+        }
+        string blockedPath=Path.Combine(desktopTemp,"NotDirectory");
+        File.WriteAllText(blockedPath,"fixture");
+        fake=new AuthSettingFixture();
+        result=new DesktopSettingService(new Fake(desktopInventory,[]),_=>fake)
+            .Apply(desktopInventory,desktopChange,secret,blockedPath);
+        Check(result.Status=="Blocked"&&fake.Calls.Count==0,"desktop backup failure prevents mutation");
+    }
+    finally{Directory.Delete(desktopTemp,true);}
+}
+
 if(OperatingSystem.IsWindows())BiosSimulatorTests.Run(Check);
 Console.WriteLine($"{tests} tests passed (simulated provider; no actual BIOS access).");
 sealed class Fake(Inventory inventory,string[] choices):IBiosProvider
