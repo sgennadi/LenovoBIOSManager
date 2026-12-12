@@ -22,13 +22,62 @@ internal sealed class SvpLease:IDisposable
     public void Dispose()=>secret.Dispose();
 }
 
-// This process only; device override is for the actual LOCAL Windows machine.
-// No remote BIOS writes, command-line passwords, credential files or persistence.
+// Process-only secrets. Local and remote device overrides are deliberately
+// separate; a remote override is bound to the authenticated FQDN and UUID hash.
+ // No command-line passwords, credential files or persistence.
 internal static class BiosPasswordSession
 {
     private static readonly object Gate=new();
     private static SecureString? global,local;
     private static bool individualRequired;
+    // A null entry means an individual password is required for this device.
+    private static readonly Dictionary<string,SecureString?> remote=new(StringComparer.OrdinalIgnoreCase);
+    internal static string RemoteKey(string target,string deviceHash)=>target.ToLowerInvariant()+"|"+deviceHash.ToUpperInvariant();
+
+    internal static SvpSource RemoteSource(string? mode,string key)
+    {
+        lock(Gate)
+        {
+            if(remote.TryGetValue(key,out var individual))
+                return individual is not null&&Supports(mode,individual)?SvpSource.ThisComputer:SvpSource.None;
+            return global is not null&&Supports(mode,global)?SvpSource.Global:SvpSource.None;
+        }
+    }
+    internal static SvpLease? AcquireRemote(string? mode,string key)
+    {
+        lock(Gate)
+        {
+            return RemoteSource(mode,key) switch
+            {
+                SvpSource.ThisComputer=>new(remote[key]!,SvpSource.ThisComputer),
+                SvpSource.Global=>new(global!,SvpSource.Global),
+                _=>null
+            };
+        }
+    }
+    internal static void RequireRemoteIndividual(string key)
+    {
+        lock(Gate)
+        {
+            if(remote.Remove(key,out var previous))previous?.Dispose();
+            remote[key]=null;
+        }
+    }
+    internal static void SetRemote(string key,string mode,SecureString value)
+    {
+        if(!Supports(mode,value))throw new ArgumentException("Unsupported remote SVP format.");
+        lock(Gate)
+        {
+            var copy=value.Copy();copy.MakeReadOnly();
+            if(remote.Remove(key,out var previous))previous?.Dispose();
+            remote[key]=copy;
+        }
+    }
+    internal static void RememberRemote(string key,string mode,SvpLease selected)
+    {
+        if(selected.Source!=SvpSource.Manual)return;
+        using var copy=selected.Copy();SetRemote(key,mode,copy);
+    }
     internal static bool Supports(string? mode,SecureString secret)
     {
         if(mode is not ("Opcode" or "Legacy")||secret.Length is <1 or >64)return false;
@@ -69,7 +118,12 @@ internal static class BiosPasswordSession
     }
     internal static void ClearAll()
     {
-        lock(Gate){global?.Dispose();local?.Dispose();global=local=null;individualRequired=false;}
+        lock(Gate)
+        {
+            global?.Dispose();local?.Dispose();global=local=null;individualRequired=false;
+            foreach(var secret in remote.Values)secret?.Dispose();
+            remote.Clear();
+        }
     }
     // Do not silently try the global password again on this device, even if
     // an individual override failed. Other global session users are unchanged.

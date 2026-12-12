@@ -10,7 +10,7 @@ internal sealed class BiosPasswordInput:StackPanel
     private readonly CheckBox useSession=new(){Margin=new Thickness(0,3,0,4)};
     private readonly PasswordBox manual=new(){MaxLength=64,Margin=new Thickness(0,4,0,8)};
     private readonly TextBlock hint=new(){TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,5)};
-    private string? mode;
+    private string? mode,remoteKey;
     internal BiosPasswordInput()
     {
         Children.Add(useSession);Children.Add(hint);Children.Add(manual);
@@ -18,10 +18,10 @@ internal sealed class BiosPasswordInput:StackPanel
         useSession.Checked+=(_,_)=>Update();useSession.Unchecked+=(_,_)=>Update();
         Configure(null);
     }
-    internal void Configure(string? authenticationMode)
+    internal void Configure(string? authenticationMode,string? deviceKey=null)
     {
-        mode=authenticationMode;manual.Clear();
-        var source=BiosPasswordSession.Source(mode);
+        mode=authenticationMode;remoteKey=deviceKey;manual.Clear();
+        var source=remoteKey is null?BiosPasswordSession.Source(mode):BiosPasswordSession.RemoteSource(mode,remoteKey);
         useSession.Content=source==SvpSource.ThisComputer?"Use this computer's session SVP":"Use global session SVP";
         useSession.Visibility=source==SvpSource.None?Visibility.Collapsed:Visibility.Visible;
         useSession.IsChecked=source!=SvpSource.None;
@@ -40,8 +40,8 @@ internal sealed class BiosPasswordInput:StackPanel
     {
         if(useSession.IsChecked==true)
         {
-            var selected=BiosPasswordSession.Acquire(mode);
-            if(selected is null)Configure(mode);
+            var selected=remoteKey is null?BiosPasswordSession.Acquire(mode):BiosPasswordSession.AcquireRemote(mode,remoteKey);
+            if(selected is null)Configure(mode,remoteKey);
             return selected;
         }
         using var secret=manual.SecurePassword;

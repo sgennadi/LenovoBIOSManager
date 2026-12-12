@@ -208,7 +208,7 @@ internal sealed class DirectoryInventoryView:UserControl
         remoteResult.Children.Add(new TextBlock{Text="Select one or more eligible settings (Ctrl / Shift) to save a Smart Profile from Export.",TextWrapping=TextWrapping.Wrap});
         remoteResult.Children.Add(remoteSettings);remoteResult.Children.Add(remoteHelp);
         editSetting.HorizontalAlignment=HorizontalAlignment.Left;
-        editSetting.IsEnabled=false;editSetting.ToolTip="Explicitly review and edit one supported password-free BIOS setting.";
+        editSetting.IsEnabled=false;editSetting.ToolTip="Explicitly review and edit one supported BIOS setting with password-free or existing SVP authorization.";
         SetId(editSetting,"EditRemoteSetting","Review remote BIOS setting");
         editSetting.Click+=async(_,_)=>await EditSettingAsync();
         remoteResult.Children.Add(editSetting);
@@ -605,7 +605,7 @@ internal sealed class DirectoryInventoryView:UserControl
     private bool CanEditSetting()=>!busy&&!Checking&&!closed&&computers.SelectedItems.Count<=1&&
         lastRemoteRequested is not null&&lastRemoteRequested.Equals(host.Text.Trim(),StringComparison.OrdinalIgnoreCase)&&
         reportValue is RemoteInventoryReport {Status:"Complete",Inventory:Inventory snapshot} remote&&
-        DirectoryInventoryPolicy.ValidFqdn(remote.Target)&&snapshot.PasswordState==0&&WmiProvider.IsAdministrator()&&
+        DirectoryInventoryPolicy.ValidFqdn(remote.Target)&&(snapshot.PasswordState==0||AuthenticatedSettings.Inspect(snapshot).Eligible)&&WmiProvider.IsAdministrator()&&
         snapshot.HasClass("Lenovo_GetBiosSelections")&&snapshot.HasClass("Lenovo_SetBiosSetting")&&snapshot.HasClass("Lenovo_SaveBiosSettings")&&
         remoteSettings.SelectedItems.Count==1&&remoteSettings.SelectedItem is Setting row&&
         SmartProfiles.CaptureCandidates(snapshot).Contains(row);
