@@ -20,7 +20,9 @@ public static partial class RemoteBiosInventory
         private readonly RemoteDomainCredential? credential;
         private readonly string target,name;
         private readonly ManagementScope cim,wmi;
-        private bool disposed,attempted;
+        private bool disposed;
+        private int attempted;
+        public bool Attempted=>Volatile.Read(ref attempted)!=0;
         public RemoteSettingSnapshot Snapshot{get;}
 
         internal RemoteSettingSession(string target,Inventory reviewed,string name,RemoteDomainCredential? credential)
@@ -68,8 +70,15 @@ public static partial class RemoteBiosInventory
         {
             // All class/method/parameter names are fixed call sites. Querying
             // a schema never invokes the method. No fallback to arbitrary WMI.
-            return Read(wmi,"SELECT * FROM "+cls,1,row=>{
-                if(row is not ManagementObject instance)throw new InvalidDataException("Unexpected WMI instance.");
+            using var search=new ManagementObjectSearcher(wmi,new ObjectQuery("SELECT * FROM "+cls),
+                new System.Management.EnumerationOptions{Timeout=TimeSpan.FromSeconds(25),ReturnImmediately=true,Rewindable=true});
+            using var rows=search.Get();
+            // Establish singleton before invoking ANY method, especially Set/Save.
+            if(rows.Count!=1)throw new InvalidDataException("Expected exactly one firmware method instance.");
+            foreach(ManagementObject instance in rows)
+            {
+                using(instance)
+                {
                 using var input=instance.GetMethodParameters(method);
                 var fields=input?.Properties.Cast<PropertyData>().ToArray()??[];
                 if(value is not null||fields.Length!=0)
@@ -87,7 +96,9 @@ public static partial class RemoteBiosInventory
                 object? raw=output.Properties.Cast<PropertyData>().SingleOrDefault(x=>x.Name.Equals("Selections",StringComparison.OrdinalIgnoreCase))?.Value;
                 string[] choices=raw switch{string s when s.Length<=16384=>s.Split(','),string[] a when a.Length<=512=>a,_=>[]};
                 return (status,choices.Where(v=>v is {Length:>0 and <=256}&&Policy.IsSafeToken(v)).Distinct(StringComparer.Ordinal).ToArray());
-            }).Single();
+                }
+            }
+            throw new InvalidDataException("Firmware method instance unavailable.");
         }
 
         public static string JournalParent=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
@@ -114,10 +125,10 @@ public static partial class RemoteBiosInventory
 
         public ApplyResult Apply(string value)
         {
-            if(disposed||attempted||!WmiProvider.IsAdministrator())return new("Blocked","Remote edit session unavailable or already used.");
+            if(disposed||!WmiProvider.IsAdministrator()||Interlocked.Exchange(ref attempted,1)!=0)
+                return new("Blocked","Remote edit session unavailable or already used.");
             var current=Snapshot.Inventory.Settings.Single(s=>s.Name==name);
             var change=new Change(name,current.Value,value);
-            attempted=true;
             var result=RemoteSettingEdit.Apply(Snapshot,change,ReadCurrent,Reserve,
                 c=>Method("Lenovo_SetBiosSetting","SetBiosSetting","parameter",c.Name+","+c.Desired,true).Status,
                 ()=>Method("Lenovo_SaveBiosSettings","SaveBiosSettings","parameter",null,true).Status,

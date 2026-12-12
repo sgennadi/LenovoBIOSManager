@@ -4,8 +4,8 @@ using LenovoBiosManager.Core;
 
 namespace LenovoBiosManager.Windows;
 
-// Deliberately not IBiosProvider. This remote path exposes only fixed
-// read queries, never any firmware method invocation or write capability.
+// Ordinary inventory and access checks remain read-only. Explicit editing
+// is isolated in RemoteSettingEditor, with fixed methods and guarded intent.
 public static partial class RemoteBiosInventory
 {
     private static ManagementScope Scope(string target,string ns)

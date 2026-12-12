@@ -83,6 +83,8 @@ internal sealed class DirectoryInventoryView:UserControl
         previous=MakeButton("Previous"),next=MakeButton("Next"),check=MakeButton("Check status");
     private readonly Button session=MakeButton("Domain Session");
     private readonly MenuItem captureProfileItem=new(){Header="Save Smart Profile..."};
+    private readonly Button editSetting=MakeButton("Edit setting...");
+    private string? lastRemoteRequested;
     private readonly TextBlock sessionInfo=new(){TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,3,0,5)};
     private readonly TextBlock targetInfo=new(){TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,3)};
     private readonly ComboBox degree=new(){Width=62,ItemsSource=new[]{1,2,4,8},SelectedItem=4};
@@ -205,6 +207,11 @@ internal sealed class DirectoryInventoryView:UserControl
         remoteResult.Children.Add(remoteSummary);remoteResult.Children.Add(resultDiagnostic);
         remoteResult.Children.Add(new TextBlock{Text="Select one or more eligible settings (Ctrl / Shift) to save a Smart Profile from Export.",TextWrapping=TextWrapping.Wrap});
         remoteResult.Children.Add(remoteSettings);remoteResult.Children.Add(remoteHelp);
+        editSetting.HorizontalAlignment=HorizontalAlignment.Left;
+        editSetting.IsEnabled=false;editSetting.ToolTip="Explicitly review and edit one supported password-free BIOS setting.";
+        SetId(editSetting,"EditRemoteSetting","Review remote BIOS setting");
+        editSetting.Click+=async(_,_)=>await EditSettingAsync();
+        remoteResult.Children.Add(editSetting);
         var resultBody=new StackPanel();
         SetId(selectedDiagnostic,"SelectedAccessDiagnostic","Selected AD computer access diagnostics");
         SetId(resultDiagnostic,"RemoteReadDiagnostic","Last explicit remote BIOS diagnostic");
@@ -418,6 +425,7 @@ internal sealed class DirectoryInventoryView:UserControl
     }
     private void ClearReport()
     {
+        lastRemoteRequested=null;
         reportValue=null;report.Clear();remoteSettings.ItemsSource=null;remoteSummary.Text="";resultDiagnostic.Text="";
         remoteResult.Visibility=Visibility.Collapsed;details.IsExpanded=false;
     }
@@ -428,7 +436,7 @@ internal sealed class DirectoryInventoryView:UserControl
         if(value is RemoteInventoryReport remote)
         {
             remoteResult.Visibility=Visibility.Visible;
-            remoteSummary.Text=remote.Target+" | "+remote.Status+" | Remote (read-only)"+
+            remoteSummary.Text=remote.Target+" | "+remote.Status+" | Remote inventory"+
                 (remote.Inventory is Inventory snapshot?
                     $"\n{snapshot.Manufacturer} | {snapshot.Model} {snapshot.ProductName} | BIOS {snapshot.BiosVersion} | {snapshot.PasswordDescription} | {snapshot.Settings.Length} settings":"");
             resultDiagnostic.Text=remote.Diagnostic?.Detail??"No layered evidence available. Review the returned status and raw report.";
@@ -577,6 +585,7 @@ internal sealed class DirectoryInventoryView:UserControl
             if(result.Diagnostic is RemoteDiagnostic evidence&&DirectoryInventoryPolicy.ValidFqdn(result.Target))
                 foreach(var row in roster.Where(r=>r.DnsHostName.Equals(result.Target,StringComparison.OrdinalIgnoreCase)))
                     row.RecordRead(evidence);
+            lastRemoteRequested=target;
             ShowReport(result);status.Text=result.Status+": "+result.Message;
         }
         catch(Exception ex){status.Text=ex.GetType().Name+": "+RemoteWmiDiagnostics.SingleLine(ex.Message);}
@@ -593,7 +602,44 @@ internal sealed class DirectoryInventoryView:UserControl
         var eligible=SmartProfiles.CaptureCandidates(snapshot);
         return remoteSettings.SelectedItems.OfType<Setting>().Where(eligible.Contains).ToArray();
     }
-    private void RefreshProfileExport()=>captureProfileItem.IsEnabled=SelectedCaptureCandidates().Length>0;
+    private bool CanEditSetting()=>!busy&&!Checking&&!closed&&computers.SelectedItems.Count<=1&&
+        lastRemoteRequested is not null&&lastRemoteRequested.Equals(host.Text.Trim(),StringComparison.OrdinalIgnoreCase)&&
+        reportValue is RemoteInventoryReport {Status:"Complete",Inventory:Inventory snapshot} remote&&
+        DirectoryInventoryPolicy.ValidFqdn(remote.Target)&&snapshot.PasswordState==0&&WmiProvider.IsAdministrator()&&
+        snapshot.HasClass("Lenovo_GetBiosSelections")&&snapshot.HasClass("Lenovo_SetBiosSetting")&&snapshot.HasClass("Lenovo_SaveBiosSettings")&&
+        remoteSettings.SelectedItems.Count==1&&remoteSettings.SelectedItem is Setting row&&
+        SmartProfiles.CaptureCandidates(snapshot).Contains(row);
+
+    private void RefreshProfileExport()
+    {
+        captureProfileItem.IsEnabled=SelectedCaptureCandidates().Length>0;
+        editSetting.IsEnabled=CanEditSetting();
+    }
+
+    private async Task EditSettingAsync()
+    {
+        if(!CanEditSetting()||reportValue is not RemoteInventoryReport {Inventory:Inventory snapshot} remote||
+            remoteSettings.SelectedItem is not Setting row)return;
+        busy=true;Update();status.Text="Reading explicit firmware choices and validating the remote device...";
+        try
+        {
+            using var editor=await Task.Run(()=>RemoteBiosInventory.OpenSetting(remote.Target,snapshot,row.Name));
+            var window=new RemoteSettingWindow(editor,row.Name){Owner=DialogOwner};
+            window.ShowDialog();
+            if(editor.Attempted)
+            {
+                ClearReport();
+                status.Text=(window.Result?.Status??"ReviewRequired")+": "+(window.Result?.Message??"Inspect remote state.")+
+                    " Read BIOS explicitly to refresh.";
+            }
+            else status.Text="Remote edit closed; no write attempted.";
+        }
+        catch(Exception ex)
+        {
+            status.Text="Remote edit blocked: "+(ex is InvalidDataException or UnauthorizedAccessException?ex.Message:ex.GetType().Name);
+        }
+        finally{busy=false;Update();}
+    }
     private void ExportSmartProfile()
     {
         if(reportValue is not RemoteInventoryReport {Status:"Complete",Inventory:Inventory snapshot} remote)return;
