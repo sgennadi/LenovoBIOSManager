@@ -57,6 +57,7 @@ internal sealed class DirectoryInventoryView:UserControl
     private readonly TextBlock checkInfo=new(){TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,3,0,3)};
     private readonly DataGrid computers=new(){AutoGenerateColumns=false,IsReadOnly=true,CanUserAddRows=false,
         SelectionMode=DataGridSelectionMode.Extended,EnableRowVirtualization=true,MinHeight=80};
+    private readonly Expander details=new(){Header="Details / diagnostics",IsExpanded=false};
     private readonly TextBox report=new(){IsReadOnly=true,TextWrapping=TextWrapping.Wrap,
         VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
     private readonly Button search=MakeButton("Refresh AD"),scan=MakeButton("Read BIOS"),
@@ -170,12 +171,13 @@ internal sealed class DirectoryInventoryView:UserControl
         scanArea.Children.Add(scanRow);scanArea.Children.Add(parallelOptions);scanArea.Children.Add(status);scanArea.Children.Add(progress);
         Grid.SetRow(scanArea,3);root.Children.Add(scanArea);
         report.MaxHeight=180;
-        var details=new Expander{Header="Details / diagnostics",Content=report,IsExpanded=false};
+        details.Content=report;
         Grid.SetRow(details,4);root.Children.Add(details);
         var actions=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,5,0,0)};
         var exportMenu=new Button{Content="Export...",Padding=new Thickness(9,4,9,4),Margin=new Thickness(4,0,0,0)};
         var menu=new ContextMenu();
-        var copyItem=new MenuItem{Header="Copy JSON"},saveItem=new MenuItem{Header="Save JSON..."};
+        var copyItem=new MenuItem{Header="Copy JSON"};
+        var saveItem=new MenuItem{Header="Save JSON..."};
         menu.Items.Add(copyItem);menu.Items.Add(saveItem);exportMenu.ContextMenu=menu;
         exportMenu.Click+=(_,_)=>{menu.PlacementTarget=exportMenu;menu.IsOpen=true;};
         copyItem.Click+=(_,_)=>copy.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -368,6 +370,7 @@ internal sealed class DirectoryInventoryView:UserControl
     private void ShowReport(object value)
     {
         reportValue=value;
+        details.IsExpanded=value is RemoteInventoryReport;
         report.Text=value is DirectoryInventoryReport list?
             JsonSerializer.Serialize(new{list.Status,list.Message,list.Controller,list.Domain,list.BaseDn,ComputerCount=list.Computers?.Length??0,
                 Note="Copy or Export JSON for the full AD account list."},Codec.Json):

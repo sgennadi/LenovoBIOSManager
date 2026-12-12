@@ -1,54 +1,117 @@
-<Window x:Class="LenovoBiosManager.Gui.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Lenovo BIOS Manager" Width="980" Height="690" MinWidth="640" MinHeight="480" WindowStartupLocation="CenterScreen" FontFamily="Segoe UI" FontSize="13" UseLayoutRounding="True">
-  <Grid Margin="16">
-    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-    <StackPanel Grid.Row="0" Margin="0,0,0,10">
-      <TextBlock Text="Lenovo BIOS Manager" FontSize="24" FontWeight="SemiBold"/>
-      <TextBlock x:Name="DeviceInfo" Text="Select Scan to read local hardware." TextWrapping="Wrap" FontWeight="SemiBold" Margin="0,6,0,0"/>
-      <TextBlock x:Name="Capabilities" TextWrapping="Wrap" Margin="0,3,0,0"/>
-      <TextBlock x:Name="SessionInfo" TextWrapping="Wrap" Margin="0,3,0,0" AutomationProperties.Name="Remote domain session"/>
+<Window x:Class="LenovoBiosManager.Gui.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Lenovo BIOS Manager" Width="1100" Height="760" MinWidth="640" MinHeight="480" WindowStartupLocation="CenterScreen" FontFamily="Segoe UI" FontSize="13" UseLayoutRounding="True">
+  <Window.Resources>
+    <Style x:Key="ActionButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+      <Setter Property="Padding" Value="12,5"/><Setter Property="Margin" Value="0,0,6,5"/><Setter Property="MinHeight" Value="30"/>
+    </Style>
+    <Style x:Key="SectionTitle" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="20"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Margin" Value="0,0,0,7"/>
+    </Style>
+  </Window.Resources>
+  <DockPanel Margin="12">
+    <StackPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+      <TextBlock Text="Lenovo BIOS Manager" FontSize="23" FontWeight="SemiBold"/>
+      <TextBlock x:Name="SessionInfo" TextWrapping="Wrap" Margin="0,4,0,0" AutomationProperties.Name="Application session"/>
     </StackPanel>
-    <StackPanel Grid.Row="1" Margin="0,0,0,8">
-      <WrapPanel>
-        <Button x:Name="ScanButton" Content="Scan" MinWidth="90" Padding="12,5" Margin="0,0,6,4" Click="ScanClick"/>
-        <Button x:Name="FirmwareButton" Content="BIOS Updates" Padding="12,5" Margin="0,0,6,4" Click="FirmwareClick"/>
-        <Button x:Name="DomainSessionButton" Content="Domain Session" Padding="12,5" Margin="0,0,6,4" Click="DomainSessionClick"/>
-        <Button x:Name="DirectoryButton" Content="Remote / AD" Padding="12,5" Margin="0,0,6,4" Click="DirectoryClick"/>
-        <Button x:Name="DashboardButton" Content="Firmware Dashboard" Padding="12,5" Margin="0,0,6,4" Click="DashboardClick"/>
-      </WrapPanel>
-      <Expander x:Name="AdvancedPanel" Header="Advanced" Margin="0,3,0,6">
-        <WrapPanel Margin="0,6,0,0">
-          <Button x:Name="AppUpdateButton" Content="Application Updates" Padding="10,4" Margin="0,0,6,4" Click="AppUpdateClick"/>
-          <Button x:Name="PilotDashboardButton" Content="Pilot Results" Padding="10,4" Margin="0,0,6,4" Click="PilotDashboardClick"/>
-          <Button x:Name="HealthButton" Content="Deployment Health" Padding="10,4" Margin="0,0,6,4" Click="HealthClick"/>
-          <Button x:Name="ClientSetupButton" Content="Client Setup" Padding="10,4" Margin="0,0,6,4" Click="ClientSetupClick"/>
-          <Button x:Name="PasswordButton" Content="BIOS Password" Padding="10,4" Margin="0,0,6,4" Click="PasswordClick"/>
-          <Button x:Name="WimButton" Content="WinPE / WIM" Padding="10,4" Margin="0,0,6,4" Click="WimClick"/>
-          <Button x:Name="BootButton" Content="Boot Manager" Padding="10,4" Margin="0,0,6,4" Click="BootClick"/>
-          <Button x:Name="ProfileButton" Content="Profiles" Padding="10,4" Margin="0,0,6,4" Click="ProfileClick" IsEnabled="False"/>
-          <Button x:Name="CompareButton" Content="Compare" Padding="10,4" Margin="0,0,6,4" Click="CompareClick" IsEnabled="False"/>
-          <Button x:Name="ExportButton" Content="Export JSON" Padding="10,4" Margin="0,0,6,4" Click="ExportClick" IsEnabled="False"/>
-          <TextBlock Text="Theme" VerticalAlignment="Center" Margin="4,0,6,4"/>
-          <ComboBox x:Name="ThemePicker" SelectedIndex="0" MinWidth="100" Margin="0,0,6,4" SelectionChanged="ThemeChanged">
-            <ComboBoxItem Content="System" Tag="System"/><ComboBoxItem Content="Light" Tag="Light"/><ComboBoxItem Content="Dark" Tag="Dark"/>
-          </ComboBox>
-        </WrapPanel>
-      </Expander>
-      <DockPanel><TextBlock Text="Search settings" VerticalAlignment="Center" Margin="0,0,8,0"/><TextBox x:Name="SearchBox" ToolTip="Filter by setting name or value" TextChanged="FilterChanged" Padding="6" AutomationProperties.Name="Search BIOS settings"/></DockPanel>
-    </StackPanel>
-    <DataGrid Grid.Row="2" x:Name="SettingsGrid" AutoGenerateColumns="False" IsReadOnly="True" SelectionMode="Single" CanUserAddRows="False" SelectionChanged="SelectedChanged" HeadersVisibility="Column" EnableRowVirtualization="True" EnableColumnVirtualization="True" MinHeight="70">
-      <DataGrid.Columns><DataGridTextColumn Header="BIOS setting (exact name)" Binding="{Binding Name}" Width="2*"/><DataGridTextColumn Header="Current value" Binding="{Binding DisplayValue}" Width="*"/></DataGrid.Columns>
-    </DataGrid>
-    <GroupBox Grid.Row="3" Header="Pilot change | only firmware-reported values" Margin="0,10,0,6" Padding="8">
-      <StackPanel>
-        <TextBlock x:Name="SelectedInfo" Text="Select a setting to inspect." TextWrapping="Wrap" Margin="0,0,0,6"/>
-        <DockPanel>
-          <WrapPanel DockPanel.Dock="Right"><Button x:Name="ReadChoicesButton" Content="Read choices" Padding="10,4" Margin="6,0,0,0" Click="ChoicesClick" IsEnabled="False"/><Button x:Name="ApplyButton" Content="Apply" ToolTipService.ShowOnDisabled="True" Padding="10,4" Margin="6,0,0,0" Click="ApplyClick" IsEnabled="False"/></WrapPanel>
-          <ComboBox x:Name="Choices" MinHeight="29" IsEnabled="False" AutomationProperties.Name="Firmware-supported value" SelectionChanged="ChoiceChanged"/>
+    <TabControl x:Name="Navigation" SelectionChanged="NavigationChanged" Padding="5" TabStripPlacement="Top">
+      <TabItem x:Name="ComputersTab" Header="Computers">
+        <DockPanel Margin="8">
+          <StackPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+            <TextBlock Text="Computers" Style="{StaticResource SectionTitle}"/>
+            <Border BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}" BorderThickness="1" CornerRadius="5" Padding="8" Margin="0,0,0,6">
+              <DockPanel>
+                <Button x:Name="LocalComputerButton" DockPanel.Dock="Right" Content="Local BIOS" Style="{StaticResource ActionButton}" Click="LocalComputerClick" Margin="6,0,0,0"/>
+                <StackPanel><TextBlock x:Name="LocalComputerName" FontWeight="SemiBold" TextWrapping="Wrap"/><TextBlock Text="Local device · no domain session required" TextWrapping="Wrap"/></StackPanel>
+              </DockPanel>
+            </Border>
+          </StackPanel>
+          <ContentControl x:Name="DirectoryHost" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
         </DockPanel>
-        <TextBlock x:Name="ApplyReason" TextWrapping="Wrap" Margin="0,6,0,0" AutomationProperties.Name="Apply availability"/>
-      </StackPanel>
-    </GroupBox>
-    <Expander Grid.Row="4" Header="Diagnostics and detected WMI classes" Margin="0,4,0,4"><TextBox x:Name="Diagnostics" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" MaxHeight="100"/></Expander>
-    <TextBlock Grid.Row="5" x:Name="Status" Text="Ready. No inventory requested." TextWrapping="Wrap" Margin="0,5,0,0"/>
-  </Grid>
+      </TabItem>
+      <TabItem x:Name="BiosTab" Header="BIOS Settings">
+        <Grid Margin="8">
+          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+          <StackPanel Grid.Row="0" Margin="0,0,0,8">
+            <TextBlock Text="Local BIOS settings" Style="{StaticResource SectionTitle}"/>
+            <TextBlock x:Name="DeviceInfo" Text="Select Scan to read local hardware." TextWrapping="Wrap" FontWeight="SemiBold"/>
+            <TextBlock x:Name="Capabilities" TextWrapping="Wrap" Margin="0,3,0,0"/>
+          </StackPanel>
+          <StackPanel Grid.Row="1" Margin="0,0,0,6">
+            <WrapPanel>
+              <Button x:Name="ScanButton" Content="Scan" Style="{StaticResource ActionButton}" Click="ScanClick"/>
+              <Button x:Name="ProfileButton" Content="Profiles" Style="{StaticResource ActionButton}" Click="ProfileClick" IsEnabled="False"/>
+              <Button x:Name="CompareButton" Content="Compare" Style="{StaticResource ActionButton}" Click="CompareClick" IsEnabled="False"/>
+              <Button x:Name="ExportButton" Content="Export" Style="{StaticResource ActionButton}" Click="ExportClick" IsEnabled="False"/>
+            </WrapPanel>
+            <DockPanel><TextBlock Text="Search settings" VerticalAlignment="Center" Margin="0,0,8,0"/><TextBox x:Name="SearchBox" ToolTip="Filter by setting name or value" TextChanged="FilterChanged" Padding="6" AutomationProperties.Name="Search BIOS settings"/></DockPanel>
+          </StackPanel>
+          <DataGrid Grid.Row="2" x:Name="SettingsGrid" AutoGenerateColumns="False" IsReadOnly="True" SelectionMode="Single" CanUserAddRows="False" SelectionChanged="SelectedChanged" HeadersVisibility="Column" EnableRowVirtualization="True" EnableColumnVirtualization="True" MinHeight="50">
+            <DataGrid.Columns><DataGridTextColumn Header="BIOS setting" Binding="{Binding Name}" Width="2*"/><DataGridTextColumn Header="Current value" Binding="{Binding DisplayValue}" Width="*"/></DataGrid.Columns>
+          </DataGrid>
+          <GroupBox Grid.Row="3" Header="Change selected setting" Margin="0,6,0,4" Padding="7">
+            <StackPanel>
+              <TextBlock x:Name="SelectedInfo" Text="Select a setting to inspect." TextWrapping="Wrap" Margin="0,0,0,4"/>
+              <DockPanel>
+                <Button x:Name="ApplyButton" DockPanel.Dock="Right" Content="Apply" ToolTipService.ShowOnDisabled="True" Padding="10,4" Margin="6,0,0,0" Click="ApplyClick" IsEnabled="False"/>
+                <ComboBox x:Name="Choices" MinHeight="29" IsEnabled="False" ToolTip="Open the list to retrieve firmware-supported values when necessary." AutomationProperties.Name="Firmware-supported value" SelectionChanged="ChoiceChanged" DropDownOpened="ChoicesOpened"/>
+              </DockPanel>
+              <TextBlock x:Name="ApplyReason" TextWrapping="Wrap" Margin="0,4,0,0" AutomationProperties.Name="Apply availability"/>
+            </StackPanel>
+          </GroupBox>
+          <Expander Grid.Row="4" Header="Diagnostics and detected WMI classes" Margin="0,3,0,3"><TextBox x:Name="Diagnostics" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" MaxHeight="100"/></Expander>
+          <TextBlock Grid.Row="5" x:Name="Status" Text="Ready. No inventory requested." TextWrapping="Wrap" Margin="0,3,0,0"/>
+        </Grid>
+      </TabItem>
+      <TabItem x:Name="UpdatesTab" Header="BIOS Updates">
+        <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel Margin="12">
+          <TextBlock Text="BIOS Updates" Style="{StaticResource SectionTitle}"/>
+          <TextBlock Text="Review updates for the local computer. Fleet review and deployment use the selected domain computers in Computers." TextWrapping="Wrap" Margin="0,0,0,10"/>
+          <Button x:Name="FirmwareButton" Content="Check / review Lenovo BIOS updates" HorizontalAlignment="Left" Style="{StaticResource ActionButton}" Click="FirmwareClick"/>
+        </StackPanel></ScrollViewer>
+      </TabItem>
+      <TabItem x:Name="DashboardTab" Header="Dashboard">
+        <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel Margin="12">
+          <TextBlock Text="Dashboard" Style="{StaticResource SectionTitle}"/>
+          <TextBlock Text="Reports and history" FontWeight="SemiBold" Margin="0,0,0,6"/>
+          <WrapPanel>
+            <Button x:Name="DashboardButton" Content="Firmware reports / history" Style="{StaticResource ActionButton}" Click="DashboardClick"/>
+            <Button x:Name="PilotDashboardButton" Content="Pilot results / acceptance" Style="{StaticResource ActionButton}" Click="PilotDashboardClick"/>
+          </WrapPanel>
+          <TextBlock Text="Infrastructure" FontWeight="SemiBold" Margin="0,14,0,6"/>
+          <WrapPanel>
+            <Button x:Name="HealthButton" Content="Deployment health" Style="{StaticResource ActionButton}" Click="HealthClick"/>
+            <Button x:Name="ClientSetupButton" Content="Client setup" Style="{StaticResource ActionButton}" Click="ClientSetupClick"/>
+          </WrapPanel>
+        </StackPanel></ScrollViewer>
+      </TabItem>
+      <TabItem x:Name="MediaTab" Header="WinPE / PXE">
+        <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel Margin="12">
+          <TextBlock Text="WinPE / PXE" Style="{StaticResource SectionTitle}"/>
+          <TextBlock Text="Prepare trusted boot media, WIM or ISO; use the restricted local boot tools when needed." TextWrapping="Wrap" Margin="0,0,0,10"/>
+          <WrapPanel>
+            <Button x:Name="WimButton" Content="Prepare WinPE / WIM / ISO" Style="{StaticResource ActionButton}" Click="WimClick"/>
+            <Button x:Name="BootButton" Content="Boot Manager" Style="{StaticResource ActionButton}" Click="BootClick"/>
+          </WrapPanel>
+        </StackPanel></ScrollViewer>
+      </TabItem>
+      <TabItem x:Name="SettingsTab" Header="Settings">
+        <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel Margin="12">
+          <TextBlock Text="Settings" Style="{StaticResource SectionTitle}"/>
+          <TextBlock Text="Credentials" FontWeight="SemiBold" Margin="0,0,0,6"/>
+          <TextBlock Text="Domain credentials and BIOS supervisor passwords are separate, session-only credentials." TextWrapping="Wrap" Margin="0,0,0,6"/>
+          <WrapPanel>
+            <Button x:Name="DomainSessionButton" Content="Domain Session" Style="{StaticResource ActionButton}" Click="DomainSessionClick"/>
+            <Button x:Name="PasswordButton" Content="BIOS Password" Style="{StaticResource ActionButton}" Click="PasswordClick"/>
+          </WrapPanel>
+          <TextBlock Text="Application" FontWeight="SemiBold" Margin="0,14,0,6"/>
+          <WrapPanel>
+            <Button x:Name="AppUpdateButton" Content="Application Updates" Style="{StaticResource ActionButton}" Click="AppUpdateClick"/>
+            <TextBlock Text="Theme" VerticalAlignment="Center" Margin="8,0,6,4"/>
+            <ComboBox x:Name="ThemePicker" SelectedIndex="0" MinWidth="110" Margin="0,0,6,4" SelectionChanged="ThemeChanged">
+              <ComboBoxItem Content="System" Tag="System"/><ComboBoxItem Content="Light" Tag="Light"/><ComboBoxItem Content="Dark" Tag="Dark"/>
+            </ComboBox>
+          </WrapPanel>
+        </StackPanel></ScrollViewer>
+      </TabItem>
+    </TabControl>
+  </DockPanel>
 </Window>
