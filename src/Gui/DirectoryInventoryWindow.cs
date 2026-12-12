@@ -33,7 +33,7 @@ internal sealed class DirectoryComputerView:INotifyPropertyChanged
     public event PropertyChangedEventHandler? PropertyChanged;
 }
 
-internal sealed class DirectoryInventoryWindow:Window
+internal sealed class DirectoryInventoryView:UserControl
 {
     private readonly TextBox controller=new(){Text="auto"},prefix=new(),baseDn=new(),host=new(){MaxLength=253},
         filter=new(){MinWidth=150,MaxLength=256};
@@ -44,7 +44,13 @@ internal sealed class DirectoryInventoryWindow:Window
     private readonly Func<string,string?,RemoteInventoryReport> scanManual;
     private readonly Func<string,string,string?,DirectoryInventoryReport> listComputers;
     private readonly Func<IEnumerable<string>,Action<DirectoryAccessObservation>,CancellationToken,Task> checkPage;
-    private readonly bool autoLoad;
+    private readonly bool autoProbe;
+    private bool lastActive;
+    internal event Action? ActivityChanged;
+    internal event Action? SessionChanged;
+    internal bool IsActive=>busy||Checking;
+    internal bool CanClose=>!busy;
+    private Window DialogOwner=>Window.GetWindow(this)??throw new InvalidOperationException("Directory view is not attached to a window.");
     private bool synchronizingSelection,updatingScope,closed;
     private readonly TextBlock status=new(){TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,6,0,6)};
     private readonly TextBlock rosterInfo=new(){TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,3,0,3)};
@@ -73,31 +79,29 @@ internal sealed class DirectoryInventoryWindow:Window
     private object? reportValue;
     private bool Checking=>checkCancellation is not null;
 
-    public DirectoryInventoryWindow():this(RemoteDomainSession.Controller??"auto"){}
-    internal DirectoryInventoryWindow(string dc):this(RemoteBiosInventory.ScanManual,ActiveDirectoryInventory.ListComputers,
-        RemoteBiosInventory.CheckAccessPageAsync,true,dc){}
-    internal DirectoryInventoryWindow(Func<string,string?,RemoteInventoryReport> scanManual):this(scanManual,
-        (_,_,_)=>throw new InvalidOperationException("Unexpected directory read."),
-        (_,_,_)=>throw new InvalidOperationException("Unexpected access check."),false,"auto"){}
-    internal DirectoryInventoryWindow(Func<string,string?,RemoteInventoryReport> scanManual,
+    internal DirectoryInventoryView(bool autoLoad,bool embedded,string initialController="auto"):
+        this(RemoteBiosInventory.ScanManual,ActiveDirectoryInventory.ListComputers,
+            RemoteBiosInventory.CheckAccessPageAsync,autoLoad,initialController,embedded,true){}
+    internal DirectoryInventoryView(Func<string,string?,RemoteInventoryReport> scanManual,
         Func<string,string,string?,DirectoryInventoryReport> listComputers,
         Func<IEnumerable<string>,Action<DirectoryAccessObservation>,CancellationToken,Task> checkPage,
-        bool autoLoad,string initialController="auto")
+        bool autoLoad,string initialController="auto",bool embedded=false,bool? autoProbe=null)
     {
-        this.scanManual=scanManual;this.listComputers=listComputers;this.checkPage=checkPage;this.autoLoad=autoLoad;
+        this.scanManual=scanManual;this.listComputers=listComputers;this.checkPage=checkPage;
+        this.autoProbe=autoProbe??autoLoad;
         controller.Text=initialController;
-        Title="Remote / Active Directory — inventory";
-        Width=1080;Height=760;MinWidth=640;MinHeight=480;
-        WindowStartupLocation=WindowStartupLocation.CenterOwner;UseLayoutRounding=true;FontSize=13;
-        var root=new Grid{Margin=new Thickness(14)};
+        UseLayoutRounding=true;FontSize=13;
+        var root=new Grid{Margin=new Thickness(embedded?0:14)};
         foreach(var height in new[]{GridLength.Auto,GridLength.Auto,new GridLength(1,GridUnitType.Star),
-            GridLength.Auto,new GridLength(0.45,GridUnitType.Star),GridLength.Auto})
+            GridLength.Auto,GridLength.Auto,GridLength.Auto})
             root.RowDefinitions.Add(new RowDefinition{Height=height});
         var heading=new StackPanel();
         heading.Children.Add(new TextBlock{Text="Remote BIOS inventory",FontSize=22,FontWeight=FontWeights.SemiBold});
         heading.Children.Add(new TextBlock{Text="AD accounts load when connecting. Status checks verify Windows identity and namespace access; only Read BIOS reads settings.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,3,0,5)});
         sessionInfo.Text=RemoteDomainSession.Description;
-        heading.Children.Add(sessionInfo);root.Children.Add(heading);
+        heading.Children.Add(sessionInfo);
+        if(embedded)heading.Visibility=Visibility.Collapsed;
+        root.Children.Add(heading);
         var searchRow=new WrapPanel();
         UiBrand.IconButton(session,"\uE77B");
         foreach(var (button,glyph) in new (Button,string)[]{(discover,"\uE968"),(browse,"\uE8B7"),(search,"\uE72C"),
@@ -165,9 +169,19 @@ internal sealed class DirectoryInventoryWindow:Window
         parallelOptions.Children.Add(degree);
         scanArea.Children.Add(scanRow);scanArea.Children.Add(parallelOptions);scanArea.Children.Add(status);scanArea.Children.Add(progress);
         Grid.SetRow(scanArea,3);root.Children.Add(scanArea);
-        Grid.SetRow(report,4);root.Children.Add(report);
-        var actions=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,8,0,0)};
-        foreach(var button in new[]{copy,export,close})actions.Children.Add(button);
+        report.MaxHeight=180;
+        var details=new Expander{Header="Details / diagnostics",Content=report,IsExpanded=false};
+        Grid.SetRow(details,4);root.Children.Add(details);
+        var actions=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,5,0,0)};
+        var exportMenu=new Button{Content="Export...",Padding=new Thickness(9,4,9,4),Margin=new Thickness(4,0,0,0)};
+        var menu=new ContextMenu();
+        var copyItem=new MenuItem{Header="Copy JSON"},saveItem=new MenuItem{Header="Save JSON..."};
+        menu.Items.Add(copyItem);menu.Items.Add(saveItem);exportMenu.ContextMenu=menu;
+        exportMenu.Click+=(_,_)=>{menu.PlacementTarget=exportMenu;menu.IsOpen=true;};
+        copyItem.Click+=(_,_)=>copy.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        saveItem.Click+=(_,_)=>export.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        exportMenu.SetBinding(UIElement.IsEnabledProperty,new Binding(nameof(UIElement.IsEnabled)){Source=export});
+        actions.Children.Add(exportMenu);actions.Children.Add(close);
         Grid.SetRow(actions,5);root.Children.Add(actions);Content=root;
         foreach(var input in new[]{controller,prefix,baseDn})
             input.TextChanged+=(_,_)=>{if(!updatingScope){ClearDirectory();Update();}};
@@ -201,17 +215,10 @@ internal sealed class DirectoryInventoryWindow:Window
             await CheckCurrentPageAsync(false);
         };
         session.Click+=async(_,_)=>{
-            if(busy||Checking)return;
-            var dialog=new RemoteDomainSessionWindow(){Owner=this};
+            if(IsActive)return;
+            var dialog=new RemoteDomainSessionWindow(){Owner=DialogOwner};
             if(dialog.ShowDialog()==true)
-            {
-                authenticatedContext=null;
-                updatingScope=true;
-                try{controller.Text=dialog.ConnectedController??"auto";baseDn.Clear();prefix.Clear();}
-                finally{updatingScope=false;}
-                sessionInfo.Text=RemoteDomainSession.Description;
-                await SearchAsync();
-            }
+                await ReloadSessionAsync(dialog.ConnectedController);
         };
         discover.Click+=async(_,_)=>await DiscoverAsync();
         browse.Click+=async(_,_)=>await BrowseAsync();
@@ -220,19 +227,18 @@ internal sealed class DirectoryInventoryWindow:Window
         firmware.Click+=(_,_)=>{
             if(busy||Checking)return;
             var targets=SelectedTargets();
-            if(targets.Length>0)new FleetFirmwareWindow(targets){Owner=this}.ShowDialog();
+            if(targets.Length>0)new FleetFirmwareWindow(targets){Owner=DialogOwner}.ShowDialog();
         };
         deployment.Click+=(_,_)=>{
             if(busy||Checking)return;
             var targets=SelectedTargets();
-            if(targets.Length>0)new FleetDeploymentWindow(targets){Owner=this}.ShowDialog();
+            if(targets.Length>0)new FleetDeploymentWindow(targets){Owner=DialogOwner}.ShowDialog();
         };
         copy.Click+=(_,_)=>{try{if(reportValue is not null)Clipboard.SetText(JsonSerializer.Serialize(reportValue,Codec.Json));}catch(Exception ex){status.Text=ex.Message;}};
         export.Click+=(_,_)=>Export();
-        compliance.Click+=(_,_)=>{if(!busy&&!Checking)new FleetComplianceWindow(){Owner=this}.ShowDialog();};
-        close.Click+=(_,_)=>Close();
-        Closing+=(_,e)=>{if(busy){e.Cancel=true;status.Text="A network query is still running."; }};
-        Closed+=(_,_)=>{closed=true;checkCancellation?.Cancel();};
+        compliance.Click+=(_,_)=>{if(!busy&&!Checking)new FleetComplianceWindow(){Owner=DialogOwner}.ShowDialog();};
+        close.Visibility=embedded?Visibility.Collapsed:Visibility.Visible;
+        close.Click+=(_,_)=>DialogOwner.Close();
         status.Text="Enter a computer name or IP, or connect to AD. No BIOS reads while typing or selecting.";
         if(autoLoad)
         {
@@ -242,6 +248,19 @@ internal sealed class DirectoryInventoryWindow:Window
         Update();
     }
 
+    internal async Task ReloadSessionAsync(string? dc)
+    {
+        if(IsActive||closed)return;
+        authenticatedContext=null;
+        updatingScope=true;
+        try{controller.Text=dc??"auto";baseDn.Clear();prefix.Clear();}
+        finally{updatingScope=false;}
+        sessionInfo.Text=RemoteDomainSession.Description;
+        SessionChanged?.Invoke();
+        await SearchAsync();
+    }
+    internal void Shutdown(){closed=true;checkCancellation?.Cancel();}
+    internal void CancelQueuedChecks(){if(Checking)checkCancellation?.Cancel();}
     private static Button MakeButton(string text)=>new(){Content=text,Padding=new Thickness(10,4,10,4),
         Margin=new Thickness(5,0,0,4),MinHeight=28};
     private static void SetId(DependencyObject item,string id,string label)
@@ -284,7 +303,7 @@ internal sealed class DirectoryInventoryWindow:Window
         string label=multiple?$"Read BIOS ({selected.Length})":"Read BIOS";
         if(!Equals(System.Windows.Automation.AutomationProperties.GetName(scan),label)||scan.Content is string)
             UiBrand.IconButton(scan,"\uE9F9",label);
-        scan.IsEnabled=idle&&readTargets.Length>0;
+        scan.IsEnabled=!busy&&readTargets.Length>0&&(!Checking||readTargets.Length==1);
         parallelOptions.Visibility=multiple?Visibility.Visible:Visibility.Collapsed;
         degree.IsEnabled=idle;
         deployment.IsEnabled=firmware.IsEnabled=idle&&selected.Length>0;
@@ -292,6 +311,7 @@ internal sealed class DirectoryInventoryWindow:Window
         copy.IsEnabled=export.IsEnabled=!busy&&reportValue is not null;
         session.IsEnabled=idle;close.IsEnabled=!busy;progress.IsIndeterminate=busy||Checking;
         UpdateCounts();
+        if(lastActive!=IsActive){lastActive=IsActive;ActivityChanged?.Invoke();}
     }
     private string[] SelectedTargets()
     {
@@ -372,7 +392,7 @@ internal sealed class DirectoryInventoryWindow:Window
     {
         var context=await DiscoverContext();
         if(context?.Controller is not string dc)return;
-        var dialog=new DirectoryControllerWindow(context){Owner=this};
+        var dialog=new DirectoryControllerWindow(context){Owner=DialogOwner};
         if(dialog.ShowDialog()==true&&dialog.SelectedController is string selected)
         {
             controller.Text=selected;
@@ -386,7 +406,7 @@ internal sealed class DirectoryInventoryWindow:Window
             known.Equals(controller.Text.Trim(),StringComparison.OrdinalIgnoreCase)?
             authenticatedContext:await DiscoverContext();
         if(context?.Controller is not string dc||context.NamingContext is not string nc)return;
-        var dialog=new DirectoryOuWindow(dc,nc){Owner=this};
+        var dialog=new DirectoryOuWindow(dc,nc){Owner=DialogOwner};
         if(dialog.ShowDialog()==true&&dialog.SelectedDn is string dn)
         {
             controller.Text=dc;baseDn.Text=dn;
@@ -421,7 +441,7 @@ internal sealed class DirectoryInventoryWindow:Window
         checkInfo.Text="Status checks do not read BIOS settings; No response is not proof a computer is offline.";
         RenderPage();
     }
-    private Task AutoCheckAsync()=>autoLoad&&autoCheck.IsChecked==true?CheckCurrentPageAsync(true):Task.CompletedTask;
+    private Task AutoCheckAsync()=>autoProbe&&autoCheck.IsChecked==true?CheckCurrentPageAsync(true):Task.CompletedTask;
     private async Task CheckCurrentPageAsync(bool onlyUnchecked)
     {
         if(closed||busy||Checking)return;
@@ -452,23 +472,29 @@ internal sealed class DirectoryInventoryWindow:Window
             checkCancellation=null;
             if(!closed)
             {
-                if((accessFilter.SelectedItem as string)!="All statuses")RenderPage();
+                if(!busy&&(accessFilter.SelectedItem as string)!="All statuses")RenderPage();
                 Update();
             }
         }
     }
     private async Task ScanAsync()
     {
-        if(!scan.IsEnabled||busy||Checking)return;
+        if(!scan.IsEnabled||busy||closed)return;
         var targets=ReadTargets(SelectedTargets(),computers.SelectedItems.Count>1);
         if(targets.Length==0)return;
         if(targets.Length>1)
         {
+            if(Checking)return;
             int parallel=degree.SelectedItem is int d?d:RemoteBatchInventory.DefaultParallelism;
-            new RemoteBatchWindow(targets,parallel,true){Owner=this}.ShowDialog();
+            new RemoteBatchWindow(targets,parallel,true){Owner=DialogOwner}.ShowDialog();
             return;
         }
         string target=targets[0];
+        if(Checking)
+        {
+            checkCancellation?.Cancel();
+            checkInfo.Text="Priority BIOS read requested. Queued access checks stopped; active observations may finish.";
+        }
         string? domainHint=directory?.Domain??authenticatedContext?.Domain??Environment.GetEnvironmentVariable("USERDNSDOMAIN");
         Begin("Resolving target and reading BIOS: "+target);
         try
@@ -477,7 +503,12 @@ internal sealed class DirectoryInventoryWindow:Window
             ShowReport(result);status.Text=result.Status+": "+result.Message;
         }
         catch(Exception ex){status.Text=ex.GetType().Name+": "+RemoteWmiDiagnostics.SingleLine(ex.Message);}
-        finally{busy=false;Update();}
+        finally
+        {
+            busy=false;
+            if(!closed&&!Checking&&(accessFilter.SelectedItem as string)!="All statuses")RenderPage();
+            Update();
+        }
     }
     private void Export()
     {
@@ -485,7 +516,7 @@ internal sealed class DirectoryInventoryWindow:Window
         var picker=new SaveFileDialog{Filter="JSON report (*.json)|*.json",AddExtension=true,
             FileName="Lenovo-Inventory-"+DateTime.UtcNow.ToString("yyyyMMdd-HHmmss")+".json",
             OverwritePrompt=true};
-        if(picker.ShowDialog(this)!=true)return;
+        if(picker.ShowDialog(DialogOwner)!=true)return;
         try
         {
             using var output=new FileStream(picker.FileName,FileMode.CreateNew,FileAccess.Write,FileShare.None);
@@ -494,4 +525,31 @@ internal sealed class DirectoryInventoryWindow:Window
         }
         catch(Exception ex){status.Text="Export not completed: "+ex.Message;}
     }
+}
+
+
+// Compatibility host for the existing diagnostic/test entry points. The main
+// application embeds the same control instead of opening a second inventory window.
+internal sealed class DirectoryInventoryWindow:Window
+{
+    private readonly DirectoryInventoryView view;
+    public DirectoryInventoryWindow():this(RemoteDomainSession.Controller??"auto"){}
+    internal DirectoryInventoryWindow(string dc):this(new DirectoryInventoryView(true,false,dc)){}
+    internal DirectoryInventoryWindow(Func<string,string?,RemoteInventoryReport> scanManual):this(
+        new DirectoryInventoryView(scanManual,(_,_,_)=>throw new InvalidOperationException("Unexpected directory read."),
+            (_,_,_)=>throw new InvalidOperationException("Unexpected access check."),false)){}
+    internal DirectoryInventoryWindow(Func<string,string?,RemoteInventoryReport> scanManual,
+        Func<string,string,string?,DirectoryInventoryReport> listComputers,
+        Func<IEnumerable<string>,Action<DirectoryAccessObservation>,CancellationToken,Task> checkPage,
+        bool autoLoad,string initialController="auto"):this(new DirectoryInventoryView(scanManual,listComputers,checkPage,autoLoad,initialController)){}
+    private DirectoryInventoryWindow(DirectoryInventoryView view)
+    {
+        this.view=view;Title="Remote / Active Directory — inventory";
+        Width=1080;Height=760;MinWidth=640;MinHeight=480;
+        WindowStartupLocation=WindowStartupLocation.CenterOwner;UseLayoutRounding=true;FontSize=13;
+        Content=view;
+        Closing+=(_,e)=>{if(!view.CanClose)e.Cancel=true;};
+        Closed+=(_,_)=>view.Shutdown();
+    }
+    internal void PresentDirectory(DirectoryInventoryReport result)=>view.PresentDirectory(result);
 }

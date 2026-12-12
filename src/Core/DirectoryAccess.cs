@@ -4,7 +4,8 @@ public sealed record DirectoryAccessObservation(string Target,string State,strin
 
 public static class DirectoryAccess
 {
-    public const int MaxParallelism=8;
+    // Seven page workers leave one slot for an explicit priority BIOS read.
+    public const int MaxParallelism=7;
     public static string ClassifyFailure(int hresult,bool identityVerified)=>unchecked((uint)hresult) switch
     {
         0x80070005 or 0x80041003 or 0x80041062 or 0x8007052E or 0x8009030C=>"No access",
