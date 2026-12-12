@@ -16,6 +16,7 @@ static int Help()
     fleet-profile-apply <manifest.json> <approved-sha256> <local-journal-parent> [--stdin] --silent
     fleet-profile-dispatch <manifest.json> <approved-sha256> <local-journal-parent> <check|apply> --silent
     fleet-profile-observe <manifest.json> <approved-sha256> --silent
+    fleet-profile-publish <manifest.json> <approved-sha256> <report-share-root> <local-spool-directory> --silent
     compliance-profile <batch.json> <profile.json> --silent
     compliance-snapshot <batch.json> <reference.json> --silent
     export <new-file.json>
@@ -195,6 +196,12 @@ try
             return manifest.Targets.Any(t=>t.Status=="NotStarted")?130:manifest.ExitCode;
         }
         finally{Console.CancelKeyPress-=handler;}
+    }
+    if(args is ["fleet-profile-publish",var profilePublishManifest,var profilePublishHash,var profilePublishShare,var profilePublishSpool,"--silent"])
+    {
+        var result=FleetProfileReportPublisher.Publish(profilePublishManifest,profilePublishHash,profilePublishShare,profilePublishSpool);
+        Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));
+        return result.ExitCode;
     }
     if(args.Length==4&&args[0]=="fleet-profile-observe"&&args[3]=="--silent")
     {

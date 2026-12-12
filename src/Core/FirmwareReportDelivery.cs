@@ -92,10 +92,14 @@ public static class FirmwareReportDelivery
 
     // Caller supplies an existing, access-controlled directory. No overwrite.
     // Exact existing bytes are an idempotent delivery acknowledgement, not attestation.
-    public static string PublishBytes(string directory,byte[] bytes,bool pending=false)
+    public static string PublishBytes(string directory,byte[] bytes,bool pending=false)=>
+        PublishNamedBytes(directory,bytes,FileName(Digest(bytes),pending),FirmwareDashboard.MaxBytes);
+
+    internal static string PublishNamedBytes(string directory,byte[] bytes,string name,int maxBytes)
     {
-        if(bytes.Length is <=0 or >FirmwareDashboard.MaxBytes)throw new InvalidDataException("Report size outside limit.");
-        string destination=Path.Combine(directory,FileName(Digest(bytes),pending));
+        if(bytes.Length<=0||bytes.Length>maxBytes||maxBytes>FirmwareDashboard.MaxBytes||
+            Path.GetFileName(name)!=name)throw new InvalidDataException("Invalid report size or filename.");
+        string destination=Path.Combine(directory,name);
         bool ExistingMatches()
         {
             byte[] existing;

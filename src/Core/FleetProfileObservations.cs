@@ -78,7 +78,30 @@ public static class FleetProfileObservations
         var latest=new Dictionary<string,FleetProfileObservation>(StringComparer.OrdinalIgnoreCase);
         var conflicts=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         int count=0,rejected=0;bool truncated=false;
-        foreach(var file in source.EnumerateFiles("Profile-*.json",SearchOption.TopDirectoryOnly))
+        IEnumerable<(FileInfo File,string? ExpectedTarget)> Files()
+        {
+            foreach(var file in source.EnumerateFiles("Profile-*.json",SearchOption.TopDirectoryOnly))
+                yield return(file,null);
+            // Only inspect explicitly known device folders, never recurse.
+            foreach(var row in manifest.Targets)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                if(!FirmwareSilentPolicy.ValidRelativePath(row.Target))continue;
+                var dir=new DirectoryInfo(Path.Combine(source.FullName,row.Target.ToLowerInvariant()));
+                if(!dir.Exists)continue;
+                FileInfo[] pending;
+                try
+                {
+                    if((dir.Attributes&(FileAttributes.ReparsePoint|FileAttributes.Offline))!=0)
+                    {rejected++;continue;}
+                    pending=dir.EnumerateFiles("Profile-*.json",SearchOption.TopDirectoryOnly).Take(MaxFiles+1).ToArray();
+                }
+                catch(Exception ex) when(ex is IOException or UnauthorizedAccessException)
+                {rejected++;continue;}
+                foreach(var file in pending)yield return(file,row.Target);
+            }
+        }
+        foreach(var (file,expectedTarget) in Files())
         {
             cancellation.ThrowIfCancellationRequested();
             if(++count>MaxFiles){truncated=true;break;}
@@ -94,6 +117,9 @@ public static class FleetProfileObservations
                 var report=JsonSerializer.Deserialize<FleetProfileObservation>(bytes,Codec.Json)
                     ??throw new InvalidDataException("Empty observation.");
                 Validate(report,manifest,hash,now);
+                if(expectedTarget is not null&&(!string.Equals(report.Target,expectedTarget,StringComparison.OrdinalIgnoreCase)||
+                    file.Name!=FleetProfileReportDelivery.FileName(bytes)))
+                    throw new InvalidDataException("Device folder or report filename mismatch.");
                 if(!latest.TryGetValue(report.Target,out var old)||report.CapturedUtc>old.CapturedUtc)
                 {latest[report.Target]=report;conflicts.Remove(report.Target);}
                 else if(report.CapturedUtc==old.CapturedUtc&&!report.Settings.SequenceEqual(old.Settings))

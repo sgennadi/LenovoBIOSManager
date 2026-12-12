@@ -1148,6 +1148,19 @@ try
     File.WriteAllText(Path.Combine(observationFolder,"Profile-bad.json"),"{");
     var observationDashboard=FleetProfileObservations.Import(observationFolder,deployManifest,observationPin,routeNow);
     Check(observationDashboard.Devices.Single().Status=="ConflictingReports"&&observationDashboard.RejectedFiles==1,"profile dashboard isolates conflicts and malformed files");
+    string profileSpool=Path.Combine(observationFolder,"spool"),profileDevice=Path.Combine(observationFolder,deployTarget);
+    Directory.CreateDirectory(profileSpool);Directory.CreateDirectory(profileDevice);
+    var later=observed with{CapturedUtc=routeNow.AddSeconds(1)};
+    string queuedProfile=FleetProfileReportDelivery.Save(profileSpool,later,deployManifest,observationPin,routeNow,true);
+    Check(FleetProfileReportDelivery.Save(profileSpool,later,deployManifest,observationPin,routeNow,true)==queuedProfile,"profile spool repeat is idempotent");
+    Check(!FleetProfileReportDelivery.DeliverPending(queuedProfile,profileDevice,deployTarget,deployManifest,new string('E',64),routeNow,()=>{},()=>throw new Exception("Unexpected delivery"))&&File.Exists(queuedProfile),"other profile manifest stays queued");
+    bool offlineProfile=false;
+    try{FleetProfileReportDelivery.DeliverPending(queuedProfile,profileDevice,deployTarget,deployManifest,observationPin,routeNow,()=>{},()=>throw new IOException("offline"));}catch(IOException){offlineProfile=true;}
+    Check(offlineProfile&&File.Exists(queuedProfile),"profile report survives destination failure");
+    Check(FleetProfileReportDelivery.DeliverPending(queuedProfile,profileDevice,deployTarget,deployManifest,observationPin,routeNow,()=>{},()=>{})&&!File.Exists(queuedProfile),"profile report removed from spool only after delivery");
+    Check(FleetProfileObservations.Import(observationFolder,deployManifest,observationPin,routeNow).Devices.Single().Status=="ObservedMatched","profile dashboard imports latest device-folder report");
+    File.Copy(Directory.GetFiles(profileDevice).Single(),Path.Combine(profileDevice,"Profile-invalid-name.json"));
+    Check(FleetProfileObservations.Import(observationFolder,deployManifest,observationPin,routeNow).RejectedFiles==2,"device folder digest mismatch rejected");
 }
 finally{Directory.Delete(observationFolder,true);}
 var autoMode=FleetProfileAuthorization.AutoDetect;
