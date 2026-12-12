@@ -15,24 +15,24 @@ Check(!Policy.IsPilotSetting("SecureBoot"),"descriptive help does not authorize 
 Check(!System.Text.Json.JsonSerializer.Serialize(valid.Settings[0]).Contains("Description"),"BIOS help does not alter exported inventory schema");
 var remoteNow=DateTimeOffset.UtcNow;
 var remoteFixture=new RemoteSettingSnapshot("pc.example.invalid",new string('A',64),remoteNow.AddHours(-1),valid,choices);
-var remoteCalls=new List<string>();
-RemoteSettingSnapshot RemoteRead(){remoteCalls.Add("read");return remoteFixture;}
-string RemoteReserve(RemoteSettingSnapshot state,Change requested){remoteCalls.Add("reserve");return "fixture";}
-string RemoteStage(Change requested){remoteCalls.Add("stage");return "Success";}
-string RemoteSave(){remoteCalls.Add("save");return "Success";}
+var remoteEditCalls=new List<string>();
+RemoteSettingSnapshot RemoteRead(){remoteEditCalls.Add("read");return remoteFixture;}
+string RemoteReserve(RemoteSettingSnapshot state,Change requested){remoteEditCalls.Add("reserve");return "fixture";}
+string RemoteStage(Change requested){remoteEditCalls.Add("stage");return "Success";}
+string RemoteSave(){remoteEditCalls.Add("save");return "Success";}
 DateTimeOffset RemoteClock()=>remoteNow;
 Check(RemoteSettingEdit.Apply(remoteFixture,change,RemoteRead,RemoteReserve,RemoteStage,RemoteSave,RemoteClock).Status=="SavedPendingReboot"&&
-    remoteCalls.SequenceEqual(new[]{"read","reserve","read","stage","save"}),"remote apply uses fresh reads and durable intent before Set/Save");
-remoteCalls.Clear();
-Check(RemoteSettingEdit.Apply(remoteFixture,change,()=>remoteFixture with{BootUtc=remoteNow},RemoteReserve,RemoteStage,RemoteSave,RemoteClock).Status=="Blocked"&&remoteCalls.Count==0,
+    remoteEditCalls.SequenceEqual(new[]{"read","reserve","read","stage","save"}),"remote apply uses fresh reads and durable intent before Set/Save");
+remoteEditCalls.Clear();
+Check(RemoteSettingEdit.Apply(remoteFixture,change,()=>remoteFixture with{BootUtc=remoteNow},RemoteReserve,RemoteStage,RemoteSave,RemoteClock).Status=="Blocked"&&remoteEditCalls.Count==0,
     "remote apply blocks changed boot before intent");
 Check(RemoteSettingEdit.Apply(remoteFixture,change,()=>remoteFixture with{DeviceHash=new string('B',64)},RemoteReserve,RemoteStage,RemoteSave,RemoteClock).Status=="Blocked",
     "remote apply blocks changed UUID");
 Check(RemoteSettingEdit.Apply(remoteFixture,change,RemoteRead,(_,_)=>throw new IOException(),RemoteStage,RemoteSave,RemoteClock).Status=="Blocked"&&
-    !remoteCalls.Contains("stage"),"remote apply requires successful reservation");
-remoteCalls.Clear();
+    !remoteEditCalls.Contains("stage"),"remote apply requires successful reservation");
+remoteEditCalls.Clear();
 Check(RemoteSettingEdit.Apply(remoteFixture,change,RemoteRead,RemoteReserve,_=>"Access Denied",RemoteSave,RemoteClock).Status=="StageFailed"&&
-    !remoteCalls.Contains("save"),"remote failed Set never saves");
+    !remoteEditCalls.Contains("save"),"remote failed Set never saves");
 Check(RemoteSettingEdit.Reason(remoteFixture with{Inventory=valid with{PasswordState=2}},change,remoteNow)!=null,"remote pilot blocks protected BIOS");
 Check(RemoteSettingEdit.Reason(remoteFixture,change,remoteNow.AddMinutes(11))!=null,"remote pilot blocks stale review");
 
