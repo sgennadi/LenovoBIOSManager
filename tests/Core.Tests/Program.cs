@@ -1158,7 +1158,8 @@ try
     try{FleetProfileReportDelivery.DeliverPending(queuedProfile,profileDevice,deployTarget,deployManifest,observationPin,routeNow,()=>{},()=>throw new IOException("offline"));}catch(IOException){offlineProfile=true;}
     Check(offlineProfile&&File.Exists(queuedProfile),"profile report survives destination failure");
     Check(FleetProfileReportDelivery.DeliverPending(queuedProfile,profileDevice,deployTarget,deployManifest,observationPin,routeNow,()=>{},()=>{})&&!File.Exists(queuedProfile),"profile report removed from spool only after delivery");
-    Check(FleetProfileObservations.Import(observationFolder,deployManifest,observationPin,routeNow).Devices.Single().Status=="ObservedMatched","profile dashboard imports latest device-folder report");
+    var latestProfileRow=FleetProfileObservations.Import(observationFolder,deployManifest,observationPin,routeNow).Devices.Single();
+    Check(latestProfileRow.Status=="ObservedMatched"&&latestProfileRow.Settings.SequenceEqual(later.Settings),"profile dashboard imports latest device-folder report with per-setting details");
     File.Copy(Directory.GetFiles(profileDevice).Single(),Path.Combine(profileDevice,"Profile-invalid-name.json"));
     Check(FleetProfileObservations.Import(observationFolder,deployManifest,observationPin,routeNow).RejectedFiles==2,"device folder digest mismatch rejected");
     string reportPlanFolder=Path.Combine(observationFolder,"report-plan");Directory.CreateDirectory(reportPlanFolder);

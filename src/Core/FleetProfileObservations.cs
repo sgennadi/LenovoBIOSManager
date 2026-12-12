@@ -10,7 +10,10 @@ public sealed record FleetProfileObservation(int Schema,string ManifestSha256,st
         Settings.Any(r=>r.Status=="Unavailable")?"Unavailable":"Differences";
     public int Matched=>Settings.Count(r=>r.Status=="Matched");
 }
-public sealed record FleetProfileObservationRow(string Target,string Status,int Matched,int Total,DateTimeOffset? CapturedUtc);
+public sealed record FleetProfileObservationRow(string Target,string Status,int Matched,int Total,DateTimeOffset? CapturedUtc)
+{
+    public ProfileObservedSetting[] Settings {get;init;}=[];
+}
 public sealed record FleetProfileObservationDashboard(FleetProfileObservationRow[] Devices,int RejectedFiles,bool Truncated);
 
 public static class FleetProfileObservations
@@ -136,7 +139,7 @@ public static class FleetProfileObservations
                 return new FleetProfileObservationRow(row.Target,"Waiting",0,total,null);
             if(conflicts.Contains(row.Target))
                 return new FleetProfileObservationRow(row.Target,"ConflictingReports",0,total,report.CapturedUtc);
-            return new FleetProfileObservationRow(row.Target,report.Status,report.Matched,total,report.CapturedUtc);
+            return new FleetProfileObservationRow(row.Target,report.Status,report.Matched,total,report.CapturedUtc){Settings=report.Settings};
         }).ToArray();
         return new(devices,rejected,truncated);
     }
