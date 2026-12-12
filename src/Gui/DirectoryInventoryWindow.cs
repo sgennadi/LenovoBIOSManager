@@ -193,8 +193,12 @@ internal sealed class DirectoryInventoryView:UserControl
         report.MaxHeight=160;
         remoteSettings.Columns.Add(new DataGridTextColumn{Header="BIOS setting",Binding=new Binding("Name"),Width=new DataGridLength(2,DataGridLengthUnitType.Star)});
         remoteSettings.Columns.Add(new DataGridTextColumn{Header="Current value",Binding=new Binding("DisplayValue"),Width=new DataGridLength(1,DataGridLengthUnitType.Star)});
+        remoteSettings.Columns.Add(new DataGridTextColumn{Header="Description",Binding=new Binding("Description"),Width=new DataGridLength(3,DataGridLengthUnitType.Star)});
+        var remoteHelp=new TextBlock{TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,4,0,4)};
+        remoteSettings.SelectionChanged+=(_,_)=>remoteHelp.Text=remoteSettings.SelectedItem is Setting setting?
+            setting.Description+"\n"+setting.CurrentValueDescription:"";
         SetId(remoteSettings,"RemoteSettingsGrid","Remote BIOS settings (read only)");
-        remoteResult.Children.Add(remoteSummary);remoteResult.Children.Add(resultDiagnostic);remoteResult.Children.Add(remoteSettings);
+        remoteResult.Children.Add(remoteSummary);remoteResult.Children.Add(resultDiagnostic);remoteResult.Children.Add(remoteSettings);remoteResult.Children.Add(remoteHelp);
         var resultBody=new StackPanel();
         SetId(selectedDiagnostic,"SelectedAccessDiagnostic","Selected AD computer access diagnostics");
         SetId(resultDiagnostic,"RemoteReadDiagnostic","Last explicit remote BIOS diagnostic");

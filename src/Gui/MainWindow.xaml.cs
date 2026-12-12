@@ -101,6 +101,9 @@ public partial class MainWindow : Window
             UiBrand.IconButton(ApplyButton,"\uE73E",label);
         ApplyButton.ToolTip=reason??"Review and confirm the selected firmware change.";
         if(ApplyReason is not null)ApplyReason.Text=reason??"Ready to review and confirm the change.";
+        if(ValueHelp is not null)ValueHelp.Text=selected is null?"":Choices.SelectedItem is string value?
+            "New value — "+BiosSettingHelp.ValueSummary(selected.Name,value):
+            "Current value — "+selected.CurrentValueDescription;
     }
     private async Task ScanAsync()
     {
@@ -198,7 +201,7 @@ public partial class MainWindow : Window
     private void Filter()
     {
         var query = SearchBox.Text.Trim();
-        SettingsGrid.ItemsSource = inventory?.Settings.Where(s=>s.Name.Contains(query,StringComparison.OrdinalIgnoreCase)||s.Value.Contains(query,StringComparison.OrdinalIgnoreCase)).ToArray();
+        SettingsGrid.ItemsSource = inventory?.Settings.Where(s=>s.Name.Contains(query,StringComparison.OrdinalIgnoreCase)||s.DisplayValue.Contains(query,StringComparison.OrdinalIgnoreCase)||s.Description.Contains(query,StringComparison.OrdinalIgnoreCase)).ToArray();
     }
     private void SelectedChanged(object sender,SelectionChangedEventArgs e)
     {
@@ -207,7 +210,7 @@ public partial class MainWindow : Window
         Choices.ItemsSource = null; Choices.IsEnabled = false;
         if(SettingsGrid.SelectedItem is Setting s)
         {
-            SelectedInfo.Text=$"{s.Name} = {s.DisplayValue} | {(Policy.IsPilotSetting(s.Name)?"Pilot allow-list":"Inventory only")}";
+            SelectedInfo.Text=$"{s.Name} = {s.DisplayValue} | {(Policy.IsPilotSetting(s.Name)?"Pilot allow-list":"Inventory only")}\n{s.Description}";
             // The desktop list is in the already-read row. Selection is a
             // pure in-memory operation; never initiate WMI here.
             if(inventory?.HasClass("Lenovo_GetBiosSelections")==false)

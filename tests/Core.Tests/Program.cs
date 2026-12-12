@@ -7,6 +7,12 @@ int tests = 0;
 void Check(bool condition,string label){if(!condition)throw new Exception("FAIL: "+label);Console.WriteLine("PASS: "+label);tests++;}
 Check(Codec.ParseSetting("BootOrder,USB:HDD,other")?.Value=="USB:HDD,other","preserve comma-containing values");
 Check(Codec.ParseSetting("invalid")==null,"reject malformed row");
+Check(BiosSettingHelp.Describe("WakeOnLAN").Contains("network wake"),"BIOS help describes known setting");
+Check(BiosSettingHelp.DescribeValue("AfterPowerLoss","Last State").Contains("before the outage"),"BIOS help interprets known power choice");
+Check(BiosSettingHelp.DescribeValue("SecureBoot","Custom")==BiosSettingHelp.UnknownValue,"unknown choice is not guessed");
+Check(BiosSettingHelp.DescribeValue("UnrecognizedFeature","Enable")==BiosSettingHelp.UnknownValue,"unknown setting is not guessed");
+Check(!Policy.IsPilotSetting("SecureBoot"),"descriptive help does not authorize firmware writes");
+Check(!System.Text.Json.JsonSerializer.Serialize(valid.Settings[0]).Contains("Description"),"BIOS help does not alter exported inventory schema");
 
 var pilotInventory=valid with {Classes=[..valid.Classes,"Lenovo_BiosSetting","Lenovo_BiosPasswordSettings",
     "Lenovo_PrivateFixture"],ProductName="ThinkCentre Test",Settings=[valid.Settings[0],

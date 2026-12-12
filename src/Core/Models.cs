@@ -6,6 +6,10 @@ public sealed record Setting(string Name, string Value, string Raw)
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public string DisplayValue=>DesktopOptions.Read(this)?.Current??Value;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string Description=>BiosSettingHelp.Describe(Name);
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string CurrentValueDescription=>BiosSettingHelp.ValueSummary(Name,DisplayValue);
 }
 public sealed record Inventory(string Manufacturer, string Model, string BiosVersion,
     uint? PasswordState, string[] Classes, Setting[] Settings, string[] Warnings,

@@ -54,6 +54,7 @@
                 <Button x:Name="ApplyButton" DockPanel.Dock="Right" Content="Apply" ToolTipService.ShowOnDisabled="True" Padding="10,4" Margin="6,0,0,0" Click="ApplyClick" IsEnabled="False"/>
                 <ComboBox x:Name="Choices" MinHeight="29" IsEnabled="False" ToolTip="Open the list to retrieve firmware-supported values when necessary." AutomationProperties.Name="Firmware-supported value" SelectionChanged="ChoiceChanged" DropDownOpened="ChoicesOpened"/>
               </DockPanel>
+              <TextBlock x:Name="ValueHelp" TextWrapping="Wrap" Margin="0,4,0,0" AutomationProperties.Name="Selected BIOS value description"/>
               <TextBlock x:Name="ApplyReason" TextWrapping="Wrap" Margin="0,4,0,0" AutomationProperties.Name="Apply availability"/>
             </StackPanel>
           </GroupBox>
