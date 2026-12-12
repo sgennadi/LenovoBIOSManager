@@ -1835,6 +1835,22 @@ using(var rosterCancellation=new CancellationTokenSource())
 }
 
 
+
+Check(BiosSettingHelp.Find("TXTFeature")?.Description.Contains("Trusted Execution") == true&&
+    BiosSettingHelp.Meaning("TXTFeature","Enabled").Contains("TXT capability")&&
+    BiosSettingHelp.Meaning("TXTFeature","Disabled").Contains("Disable TXT"),"TXT setting and both observed values have distinct explanations");
+Check(BiosSettingHelp.Meaning("SmartUSBProtection","Read Only").Contains("block writing")&&
+    BiosSettingHelp.Meaning("SmartUSBProtection","No Access").Contains("Block USB storage")&&
+    BiosSettingHelp.Meaning("SmartUSBProtection","Disabled").Contains("reading and writing"),"smart USB values describe distinct effects");
+Check(BiosSettingHelp.Find("USBPort10") is not null&&BiosSettingHelp.Find("USBPort11") is null&&
+    BiosSettingHelp.Find("WakeonLAN")==BiosSettingHelp.Find("WakeOnLAN"),"numbered documented USB and case-insensitive help lookup");
+Check(BiosSettingHelp.Find("PrivateFixtureSetting") is null&&
+    BiosSettingHelp.Meaning("PrivateFixtureSetting","Enabled").Contains("not verified")&&
+    BiosSettingHelp.Meaning("TXTFeature","FutureMode").Contains("not documented"),"unknown settings and values do not get invented model-specific meanings");
+Check(!Policy.IsPilotSetting("TXTFeature")&&!Policy.IsPilotSetting("SmartUSBProtection")&&
+    !Policy.IsPilotSetting("WakeOnLan")&&BiosSettingHelp.Find("WakeOnLan") is not null,
+    "advisory help and case-insensitive help lookup never extend exact write authorization");
+
 var dnsFailure=new RemoteNetworkObservation(RemoteDnsState.Timeout,RemoteRpcState.NotTested,"Fixture");
 var rpcFailure=new RemoteNetworkObservation(RemoteDnsState.Resolved,RemoteRpcState.Refused,"Fixture");
 var rpcOpen=new RemoteNetworkObservation(RemoteDnsState.Resolved,RemoteRpcState.Reachable,"Fixture");

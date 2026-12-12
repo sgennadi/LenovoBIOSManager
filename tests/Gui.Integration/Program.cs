@@ -138,6 +138,7 @@ internal static class Program
                                 name+" native window loaded "+theme);
                             Assert(window.Icon is not null&&window.Title.EndsWith(" | "+UiBrand.Version,StringComparison.Ordinal),
                                 name+" shared application icon and version");
+                            Assert(window.ResizeMode is ResizeMode.CanResize or ResizeMode.CanResizeWithGrip,"application window can be resized");
                             Assert(window.ActualWidth>0&&window.ActualHeight>0&&window.UseLayoutRounding,
                                 name+" native monitor layout initialized");
                             // Render at the current native DPI and 192 DPI
@@ -540,9 +541,11 @@ internal static class Program
     {
         var row=Codec.ParseSetting("WakeonLAN,Disabled;[Optional:Automatic,Disabled,Primary]")!;
         var other=Codec.ParseSetting("SecureBoot,Enabled;[Optional:Enabled,Disabled]")!;
+        var txt=Codec.ParseSetting("TXTFeature,Enabled;[Optional:Enabled,Disabled]")!;
+        var unknown=Codec.ParseSetting("PrivateFixtureSetting,Mode1;[Optional:Mode1,Mode2]")!;
         var inventory=new Inventory("LENOVO","Synthetic desktop","TEST",2,
             ["Lenovo_BiosSetting","Lenovo_BiosPasswordSettings","Lenovo_SetBiosSetting","Lenovo_SaveBiosSettings","Lenovo_WmiOpcodeInterface"],
-            [row,other],[],DateTimeOffset.UtcNow){ProductName="ThinkCentre M70t Gen 5 (synthetic)",SystemFamily="ThinkCentre"};
+            [row,other,txt,unknown],[],DateTimeOffset.UtcNow){ProductName="ThinkCentre M70t Gen 5 (synthetic)",SystemFamily="ThinkCentre"};
         var window=new MainWindow(){ShowActivated=false,ShowInTaskbar=false,WindowStartupLocation=WindowStartupLocation.Manual,
             Left=10,Top=10,Width=960,Height=700};
         try
@@ -568,7 +571,27 @@ internal static class Program
                 "selecting another row clears old choice");
             choices.SelectedItem="Disabled";Pump();
             Assert(!apply.IsEnabled&&reason.Text.Contains("permitted write list"),"read-only security row explains block");
-            Console.WriteLine("PASS: native desktop selection workflow; no BIOS reads or writes requested.");
+            var help=(BiosHelpPanel)((ContentControl)window.FindName("SettingHelpHost")).Content;
+            grid.SelectedItem=txt;Pump();grid.ScrollIntoView(txt);window.UpdateLayout();
+            Assert(help.IsVisible&&help.DescriptionText.Contains("Trusted Execution")&&
+                help.ValueMeaningsText.Contains("Enabled - Enable TXT")&&help.ValueMeaningsText.Contains("Disabled - Disable TXT"),
+                "read-only TXT setting shows its current meaning and all observed options");
+            choices.SelectedItem="Disabled";Pump();
+            Assert(help.SelectedMeaningText.Contains("Disable TXT")&&!apply.IsEnabled&&reason.Text.Contains("permitted write list"),
+                "value help changes with selection without changing write policy");
+            grid.SelectedItem=unknown;Pump();
+            Assert(help.DescriptionText.Contains("No verified setting-specific")&&
+                help.ValueMeaningsText.Contains("Mode1")&&help.ValueMeaningsText.Contains("Mode2")&&
+                help.ValueMeaningsText.Contains("not documented")&&!apply.IsEnabled,"unknown firmware labels retained with honest fallback");
+            if(!SystemParameters.HighContrast)
+            {
+                Assert(window.TryFindResource("DataGridRowSelectedBackgroundThemeBrush") is SolidColorBrush selected&&
+                    selected.Color==AppPalette.Selection&&window.TryFindResource(SystemColors.HighlightBrushKey) is SolidColorBrush highlight&&
+                    highlight.Color==AppPalette.Selection,"application grid and system selection resource uses blue palette");
+                Assert(window.TryFindResource("CheckBoxCheckBackgroundFillChecked") is SolidColorBrush checkBrush&&
+                    checkBrush.Color.B>checkBrush.Color.R,"checkbox palette is blue rather than system pink");
+            }
+            Console.WriteLine("PASS: native desktop selection workflow, advisory value explanations and application accent resources; no BIOS reads or writes requested.");
         }
         finally{window.Close();}
     }

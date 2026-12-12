@@ -1,6 +1,13 @@
-# Lenovo BIOS Manager 0.1.0-preview.7
+# Lenovo BIOS Manager 0.1.0-preview.8
 
 Independent, unofficial C# implementation for local Lenovo firmware inventory. No Lenovo source code included. Experimental preview; Windows CI and simulated tests are not production hardware acceptance. Windows 10/11 x64, .NET 10 SDK for build. The GUI uses WPF with PerMonitorV2 DPI awareness, the CLI uses native .NET and System.Management (no PowerShell runtime needed). Network access is used for explicitly requested catalog, media, application release, remote inventory and reporting workflows; read the relevant sections before use.
+
+## Changes in preview.8
+
+- Add offline setting/value help to the local BIOS Settings selection and remote read-only settings. Show the current value, selected value and explanations for the options actually returned by the firmware; never populate firmware choices from the help dictionary. Initial curated coverage includes commonly used ThinkCentre CPU, power, USB, startup, graphics and security settings, with links to the Lenovo BIOS Settings Dictionary. Unknown names or values are clearly marked unverified; general label meanings are not model-specific claims. Help does not alter policy, permissions, WMI reads or writes.
+- Use a muted application-only blue/slate accent for Fluent selections, checkboxes and other common accent resources. Retain Light, Dark and System themes and do not override Windows high contrast.
+- Scope LDAP paging to the authenticated domain naming context and disclose exact incomplete-list reasons. Use bounded DNS/TCP 135 observations before the automatic WMI access probe; direct explicit BIOS reads retain the existing Kerberos workflow.
+- Enable application window resizing/maximize and adaptive report/preflight heights. Real monitor and domain tests remain pending.
 
 ## Changes in preview.7
 

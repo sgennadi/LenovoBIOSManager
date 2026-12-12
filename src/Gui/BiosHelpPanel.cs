@@ -17,6 +17,9 @@ internal sealed class BiosHelpPanel:UserControl
     private readonly Button reference=new(){Content="Lenovo BIOS Settings Dictionary",HorizontalAlignment=HorizontalAlignment.Left,
         Padding=new Thickness(7,3,7,3),Margin=new Thickness(0,3,0,0)};
     private string source=BiosSettingHelp.Reference;
+    internal string DescriptionText=>summary.Text;
+    internal string ValueMeaningsText=>meanings.Text;
+    internal string SelectedMeaningText=>selection.Text;
 
     internal BiosHelpPanel()
     {

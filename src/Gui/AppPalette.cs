@@ -30,6 +30,11 @@ internal static class AppPalette
         var hover=Color.FromRgb(66,117,165);
         var pressed=Color.FromRgb(41,81,119);
         var white=Colors.White;
+        // Text accents need a lighter shade on dark surfaces. The chosen
+        // theme's existing text brush is only inspected, never replaced.
+        bool dark=app.TryFindResource("TextFillColorPrimaryBrush") is SolidColorBrush text&&
+            (text.Color.R+text.Color.G+text.Color.B)>384;
+        var textAccent=dark?Color.FromRgb(158,201,239):Color.FromRgb(42,85,126);
         void Put(object key,object value){resources[key]=value;owned.Add(key);}
         void Brush(object key,Color color)
         {
@@ -67,6 +72,8 @@ internal static class AppPalette
         {
             Brush(prefix,accent);Brush(prefix+"PointerOver",hover);Brush(prefix+"Pressed",pressed);
         }
+        foreach(string key in new[]{"AccentTextFillColorPrimaryBrush","AccentTextFillColorSecondaryBrush","AccentTextFillColorTertiaryBrush",
+            "HyperlinkForeground","HyperlinkForegroundPointerOver","HyperlinkForegroundPressed"})Brush(key,textAccent);
         Brush("AccentFillColorSecondaryBrush",hover);Brush("AccentFillColorTertiaryBrush",pressed);
         Brush("ListBoxItemSelectedBackgroundPointerOverThemeBrush",hover);Brush("ListBoxItemSelectedBackgroundPressedThemeBrush",pressed);
         Brush("RadioButtonOuterEllipseCheckedStrokePointerOver",hover);Brush("RadioButtonCheckOuterEllipseCheckedFillPointerOver",hover);
