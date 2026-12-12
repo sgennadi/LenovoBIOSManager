@@ -104,12 +104,13 @@ internal static class Program
                         var root=(FrameworkElement)window.Content!;
                         if(window is MainWindow)
                         {
-                            foreach(string key in new[]{"ScanButton","FirmwareButton","DirectoryButton","DomainSessionButton","DashboardButton",
+                            foreach(string key in new[]{"ScanButton","FirmwareButton","LocalComputerButton","DomainSessionButton","DashboardButton",
                                 "AppUpdateButton","HealthButton","PilotDashboardButton","ClientSetupButton","PasswordButton","WimButton","BootButton",
-                                "ProfileButton","CompareButton","ExportButton","ReadChoicesButton","ApplyButton"})
+                                "ProfileButton","CompareButton","ExportButton","ApplyButton"})
                                 Assert(window.FindName(key) is Button,"main menu control "+key);
                             Assert(window.FindName("ApplyButton") is Button{IsEnabled:false},"no BIOS apply before inventory");
-                            ((Expander)window.FindName("AdvancedPanel")).IsExpanded=true;
+                            Assert(window.FindName("Navigation") is TabControl{Items.Count:6},"six-section main navigation");
+                            Assert(window.FindName("DirectoryHost") is ContentControl{Content:DirectoryInventoryView},"directory workspace embedded");
                         }
                         foreach(var (w,h) in new[]{(1280d,800d),(960d,540d),(640d,480d)})
                         {
@@ -161,13 +162,125 @@ internal static class Program
             var previousContext=System.Threading.SynchronizationContext.Current;
             System.Threading.SynchronizationContext.SetSynchronizationContext(
                 new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
-            try{ExerciseDesktopSelection();ExerciseManualRemoteTarget();ExerciseAutomaticDirectoryRoster();ExerciseBiosPasswordSession();ExerciseAcceptanceEditor();}
+            try{ExerciseUnifiedWorkspace();ExerciseDesktopSelection();ExerciseManualRemoteTarget();ExerciseAutomaticDirectoryRoster();ExercisePriorityRemoteRead();ExerciseBiosPasswordSession();ExerciseAcceptanceEditor();}
             finally{System.Threading.SynchronizationContext.SetSynchronizationContext(previousContext);}
             Console.WriteLine($"PASS: {factories.Length} window types, {layouts} logical layout measurements, {shown} native window/theme opens. Local acceptance editor workflow tested separately; no firmware or deployment buttons clicked.");
         }
         finally{app.Shutdown();}
     }
 
+
+
+    private static void ExerciseUnifiedWorkspace()
+    {
+        int listReads=0,remoteReads=0,choiceReads=0;
+        var directory=new DirectoryInventoryView((target,domain)=>{Interlocked.Increment(ref remoteReads);throw new Exception("unexpected remote read");},
+            (_,_,_)=>{Interlocked.Increment(ref listReads);throw new Exception("unexpected AD read");},
+            (_,_,_)=>throw new Exception("unexpected probe"),false,embedded:true);
+        var row=new Setting("WakeOnLAN","Disable","WakeOnLAN,Disable");
+        var other=new Setting("AfterPowerLoss","Off","AfterPowerLoss,Off");
+        var inventory=new Inventory("LENOVO","Synthetic","TEST",0,
+            ["Lenovo_BiosSetting","Lenovo_GetBiosSelections","Lenovo_SetBiosSetting","Lenovo_SaveBiosSettings"],
+            [row,other],[],DateTimeOffset.UtcNow){ProductName="ThinkCentre Test",SystemFamily="ThinkCentre"};
+        var window=new MainWindow(directory,(_,name)=>{
+            Interlocked.Increment(ref choiceReads);
+            return name=="WakeOnLAN"?new ChoiceReport("Selection API",["Disable","Enable"],true,"Fixture"):
+                new ChoiceReport("Selection API",["Off","On"],true,"Fixture");
+        }){ShowActivated=false,ShowInTaskbar=false};
+        try
+        {
+            window.Show();Pump();window.UpdateLayout();
+            var tabs=(TabControl)window.FindName("Navigation");
+            var grid=(DataGrid)window.FindName("SettingsGrid");
+            var choices=(ComboBox)window.FindName("Choices");
+            var apply=(Button)window.FindName("ApplyButton");
+            Assert(tabs.Items.Count==6&&ReferenceEquals(tabs.SelectedItem,window.FindName("ComputersTab"))&&
+                window.FindName("AdvancedPanel") is null&&listReads==0&&remoteReads==0,
+                "unified shell starts on Computers without network calls");
+            foreach(var tab in tabs.Items.Cast<TabItem>())
+            {
+                tabs.SelectedItem=tab;Pump();window.UpdateLayout();
+                Assert(tab.Content is FrameworkElement element&&element.ActualWidth>0&&element.ActualHeight>0,
+                    "unified navigation content is visible: "+tab.Header);
+            }
+            tabs.SelectedItem=window.FindName("ComputersTab");
+            ((Button)window.FindName("LocalComputerButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
+            Assert(ReferenceEquals(tabs.SelectedItem,window.FindName("BiosTab"))&&grid.Items.Count==0&&!apply.IsEnabled,
+                "selecting local computer navigates without BIOS scan");
+            window.PresentInventory(inventory);grid.SelectedItem=row;Pump();
+            Assert(choices.IsEnabled&&choices.Items.Count==0&&choiceReads==0&&!apply.IsEnabled,
+                "selecting API setting performs no query");
+            choices.IsDropDownOpen=true;
+            WaitFor(()=>choiceReads==1&&choices.IsEnabled&&choices.Items.Count==2,"open list fetches explicit choices");
+            choices.IsDropDownOpen=false;
+            Assert(choices.Items.Cast<string>().SequenceEqual(new[]{"Disable","Enable"})&&!apply.IsEnabled,"explicit choices with no auto-selected change");
+            grid.SelectedItem=other;Pump();
+            Assert(choiceReads==1&&choices.Items.Count==0,"new row selection does not query");
+            choices.IsDropDownOpen=true;
+            WaitFor(()=>choiceReads==2&&choices.IsEnabled&&choices.Items.Count==2,"second explicit choice query");
+            choices.IsDropDownOpen=false;
+            grid.SelectedItem=row;Pump();
+            Assert(choices.Items.Cast<string>().SequenceEqual(new[]{"Disable","Enable"})&&choiceReads==2,
+                "cached exact row choices restored without WMI");
+            choices.IsDropDownOpen=true;Pump();choices.IsDropDownOpen=false;
+            Assert(choiceReads==2,"opening cached list does not query again");
+            window.PresentInventory(inventory with{CapturedAt=DateTimeOffset.UtcNow});grid.SelectedItem=row;Pump();
+            Assert(choices.Items.Count==0&&choiceReads==2,"new inventory invalidates choices");
+            choices.IsDropDownOpen=true;
+            WaitFor(()=>choiceReads==3&&choices.IsEnabled&&choices.Items.Count==2,"fresh inventory retrieves choices again");
+            choices.IsDropDownOpen=false;
+            Assert(listReads==0&&remoteReads==0,"local navigation and cached choices never touch remote computers");
+            Console.WriteLine("PASS: six-section unified shell, explicit local/remote separation and lazy firmware choice caching.");
+        }
+        finally{window.Close();}
+    }
+
+    private static void ExercisePriorityRemoteRead()
+    {
+        int reads=0;CancellationToken cancellation=default;
+        bool checkStarted=false;
+        var held=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var setting=new Setting("WakeOnLAN","Disable","WakeOnLAN,Disable");
+        var inventory=new Inventory("LENOVO","Synthetic","TEST",0,[],[setting],[],DateTimeOffset.UtcNow);
+        var view=new DirectoryInventoryView((target,domain)=>{
+            Interlocked.Increment(ref reads);return new("Complete","Fixture remote inventory",target,inventory);
+        },(_,_,_)=>throw new Exception("unexpected LDAP call"),(_,_,token)=>{
+            cancellation=token;checkStarted=true;return held.Task;
+        },false,embedded:true);
+        var window=new MainWindow(view,null){ShowActivated=false,ShowInTaskbar=false,Width=1100,Height=780};
+        try
+        {
+            window.Show();Pump();window.UpdateLayout();
+            var row=new DirectoryComputer("PC01","pc01.example.invalid","CN=PC01,DC=example,DC=invalid","Windows",true);
+            view.PresentDirectory(new("Complete","Fixture",Domain:"example.invalid",Computers:[row]));
+            IEnumerable<DependencyObject> Visuals(DependencyObject node)
+            {
+                yield return node;
+                for(int i=0;i<VisualTreeHelper.GetChildrenCount(node);i++)
+                    foreach(var child in Visuals(VisualTreeHelper.GetChild(node,i)))yield return child;
+            }
+            T Find<T>(string id) where T:DependencyObject=>Visuals(window).OfType<T>()
+                .Single(x=>System.Windows.Automation.AutomationProperties.GetAutomationId(x)==id);
+            var check=Find<Button>("CheckRosterStatus");var host=Find<TextBox>("ManualComputerTarget");
+            var read=Find<Button>("ReadRemoteBios");
+            check.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
+            Assert(checkStarted&&!cancellation.IsCancellationRequested&&view.IsActive,"access observation remains active");
+            host.Text="pc01.example.invalid";Pump();
+            Assert(read.IsEnabled&&reads==0,"explicit single-target read remains available during status check");
+            read.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            WaitFor(()=>reads==1&&cancellation.IsCancellationRequested&&view.CanClose,"priority read cancels pending status checks");
+            Pump();window.UpdateLayout();
+            var remoteGrid=Find<DataGrid>("RemoteSettingsGrid");
+            Assert(remoteGrid.IsReadOnly&&remoteGrid.Items.Count==1&&view.IsActive,"remote result is readable while remaining status query finishes");
+            Assert(((DataGrid)window.FindName("SettingsGrid")).Items.Count==0&&!((Button)window.FindName("ApplyButton")).IsEnabled,
+                "remote results never become local writable inventory");
+            held.TrySetResult();
+            WaitFor(()=>!view.IsActive,"in-flight access observation finishes");
+            Assert(reads==1,"no automatic repeat of the BIOS read");
+            Console.WriteLine("PASS: priority single-device read, cancelled access queue and isolated read-only remote settings.");
+        }
+        finally{held.TrySetResult();Pump();window.Close();}
+    }
 
     private static void ExerciseDesktopSelection()
     {
@@ -183,13 +296,12 @@ internal static class Program
             window.Show();Pump();window.UpdateLayout();
             var grid=(DataGrid)window.FindName("SettingsGrid");
             var choices=(ComboBox)window.FindName("Choices");
-            var read=(Button)window.FindName("ReadChoicesButton");
             var apply=(Button)window.FindName("ApplyButton");
             var reason=(TextBlock)window.FindName("ApplyReason");
             Assert(grid.Items.Count==0&&!apply.IsEnabled,"local window starts without reading BIOS");
             window.PresentInventory(inventory);
             grid.SelectedItem=row;Pump();
-            Assert(read.Visibility==Visibility.Collapsed&&choices.IsEnabled&&choices.Items.Cast<string>().SequenceEqual(new[]{"Automatic","Disabled","Primary"}),
+            Assert(window.FindName("ReadChoicesButton") is null&&choices.IsEnabled&&choices.Items.Cast<string>().SequenceEqual(new[]{"Automatic","Disabled","Primary"}),
                 "desktop selection uses embedded choices without Read choices");
             Assert(choices.SelectedItem is null&&!apply.IsEnabled,"explicit new value required");
             choices.SelectedItem="Automatic";Pump();

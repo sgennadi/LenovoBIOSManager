@@ -58,6 +58,10 @@ internal sealed class DirectoryInventoryView:UserControl
     private readonly DataGrid computers=new(){AutoGenerateColumns=false,IsReadOnly=true,CanUserAddRows=false,
         SelectionMode=DataGridSelectionMode.Extended,EnableRowVirtualization=true,MinHeight=80};
     private readonly Expander details=new(){Header="Details / diagnostics",IsExpanded=false};
+    private readonly TextBlock remoteSummary=new(){TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,3,0,4)};
+    private readonly DataGrid remoteSettings=new(){AutoGenerateColumns=false,IsReadOnly=true,CanUserAddRows=false,
+        EnableRowVirtualization=true,EnableColumnVirtualization=true,MaxHeight=170};
+    private readonly StackPanel remoteResult=new(){Visibility=Visibility.Collapsed};
     private readonly TextBox report=new(){IsReadOnly=true,TextWrapping=TextWrapping.Wrap,
         VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
     private readonly Button search=MakeButton("Refresh AD"),scan=MakeButton("Read BIOS"),
@@ -147,7 +151,9 @@ internal sealed class DirectoryInventoryView:UserControl
         foreach(var b in new[]{previous,next,check})paging.Children.Add(b);
         paging.Children.Add(autoCheck);filters.Children.Add(paging);
         filters.Children.Add(rosterInfo);filters.Children.Add(checkInfo);
-        DockPanel.SetDock(filters,Dock.Top);rosterPanel.Children.Add(filters);
+        var filterScroll=new ScrollViewer{Content=filters,MaxHeight=160,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
+        DockPanel.SetDock(filterScroll,Dock.Top);rosterPanel.Children.Add(filterScroll);
         SetId(computers,"DirectoryComputers","Directory computers");
         Column("Computer","Name",1.1);
         Column("DNS hostname","DnsHostName",1.7);
@@ -170,8 +176,16 @@ internal sealed class DirectoryInventoryView:UserControl
         parallelOptions.Children.Add(degree);
         scanArea.Children.Add(scanRow);scanArea.Children.Add(parallelOptions);scanArea.Children.Add(status);scanArea.Children.Add(progress);
         Grid.SetRow(scanArea,3);root.Children.Add(scanArea);
-        report.MaxHeight=180;
-        details.Content=report;
+        report.MaxHeight=160;
+        remoteSettings.Columns.Add(new DataGridTextColumn{Header="BIOS setting",Binding=new Binding("Name"),Width=new DataGridLength(2,DataGridLengthUnitType.Star)});
+        remoteSettings.Columns.Add(new DataGridTextColumn{Header="Current value",Binding=new Binding("DisplayValue"),Width=new DataGridLength(1,DataGridLengthUnitType.Star)});
+        SetId(remoteSettings,"RemoteSettingsGrid","Remote BIOS settings (read only)");
+        remoteResult.Children.Add(remoteSummary);remoteResult.Children.Add(remoteSettings);
+        var resultBody=new StackPanel();
+        resultBody.Children.Add(remoteResult);
+        resultBody.Children.Add(new Expander{Header="Raw JSON",Content=report});
+        details.Content=new ScrollViewer{Content=resultBody,MaxHeight=220,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
+        SetId(details,"RemoteDetails","Inventory details and diagnostics");
         Grid.SetRow(details,4);root.Children.Add(details);
         var actions=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,5,0,0)};
         var exportMenu=new Button{Content="Export...",Padding=new Thickness(9,4,9,4),Margin=new Thickness(4,0,0,0)};
@@ -360,17 +374,35 @@ internal sealed class DirectoryInventoryView:UserControl
     }
     private void ClearDirectory()
     {
-        directory=null;roster=[];page=0;reportValue=null;report.Clear();
+        directory=null;roster=[];page=0;ClearReport();
         synchronizingSelection=true;
         try{computers.ItemsSource=null;host.Clear();}
         finally{synchronizingSelection=false;}
         checkInfo.Text="";RenderPage();
     }
-    private void Begin(string message){busy=true;reportValue=null;report.Clear();status.Text=message;Update();}
+    private void ClearReport()
+    {
+        reportValue=null;report.Clear();remoteSettings.ItemsSource=null;remoteSummary.Text="";
+        remoteResult.Visibility=Visibility.Collapsed;details.IsExpanded=false;
+    }
+    private void Begin(string message){busy=true;ClearReport();status.Text=message;Update();}
     private void ShowReport(object value)
     {
         reportValue=value;
-        details.IsExpanded=value is RemoteInventoryReport;
+        if(value is RemoteInventoryReport remote)
+        {
+            remoteResult.Visibility=Visibility.Visible;
+            remoteSummary.Text=remote.Target+" | "+remote.Status+" | Remote (read-only)"+
+                (remote.Inventory is Inventory snapshot?
+                    $"\n{snapshot.Manufacturer} | {snapshot.Model} {snapshot.ProductName} | BIOS {snapshot.BiosVersion} | {snapshot.PasswordDescription} | {snapshot.Settings.Length} settings":"");
+            remoteSettings.ItemsSource=remote.Inventory?.Settings;
+            remoteSettings.Visibility=remote.Inventory?.Settings.Length>0?Visibility.Visible:Visibility.Collapsed;
+            details.IsExpanded=true;
+        }
+        else
+        {
+            remoteSettings.ItemsSource=null;remoteResult.Visibility=Visibility.Collapsed;details.IsExpanded=false;
+        }
         report.Text=value is DirectoryInventoryReport list?
             JsonSerializer.Serialize(new{list.Status,list.Message,list.Controller,list.Domain,list.BaseDn,ComputerCount=list.Computers?.Length??0,
                 Note="Copy or Export JSON for the full AD account list."},Codec.Json):

@@ -99,7 +99,10 @@ public partial class MainWindow : Window
     {
         if(Blocked)return;
         Navigation.SelectedItem=BiosTab;
-        inventory=null;choiceCache.Clear();SettingsGrid.ItemsSource=null;SetBusy(true);Status.Text="Reading local WMI...";
+        inventory=null;choiceCache.Clear();SettingsGrid.ItemsSource=null;
+        LocalComputerName.Text=Environment.MachineName+" (local computer)";
+        DeviceInfo.Text="Reading local BIOS...";Capabilities.Text="";Diagnostics.Clear();
+        SetBusy(true);Status.Text="Reading local WMI...";
         try
         {
             PresentInventory(await Task.Run(provider.Scan));

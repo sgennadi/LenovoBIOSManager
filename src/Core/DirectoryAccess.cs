@@ -27,7 +27,7 @@ public static class DirectoryAccess
             .Any(value=>value.Contains(query.Trim(),StringComparison.OrdinalIgnoreCase));
     }
 
-    // At most one visible page, and eight workers. A cancellation stops
+    // At most one visible page, and seven workers. A cancellation stops
     // queued targets; synchronous WMI calls must finish. Results are advisory.
     public static async Task CheckPageAsync(IEnumerable<string> values,Func<string,DirectoryAccessObservation> probe,
         Action<DirectoryAccessObservation> report,CancellationToken cancellationToken=default)
