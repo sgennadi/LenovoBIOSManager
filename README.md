@@ -4,6 +4,7 @@ Independent, unofficial C# implementation for local Lenovo firmware inventory. N
 
 ## Changes in preview.7
 
+- Consolidate local Smart BIOS Update: one explicit catalog/hardware check also collects preflight observations. Choose the exact package (a sole candidate is preselected for review, never assumed applicable); independently approve the package and signer-certificate SHA-256 and protected destination. One Download and verify action refreshes the catalog, uses the existing pinned download and Windows trust checks, then runs the existing full installer inspection including fresh preflight and protected-path validation. A changed candidate, pin, destination or new check invalidates approval. Only explicit vendor review and final confirmation invoke the existing installer launch service, which repeats all checks. No automatic flash, restart, retry, encryption change or remote update. Advanced retains standalone preflight, signature inspection, review-only download and existing-package review. Synthetic tests do not certify real packages or hardware.
 - Embed Firmware / history, Pilot / acceptance and Infrastructure in one Dashboard workspace. Each pane retains its own source folder and snapshot, without conflating unsigned evidence with firmware history or acceptance. No import on navigation; explicitly enabled auto refresh runs only while the firmware pane is visible and enabled. Active imports keep cancellation reachable and block concurrent dashboard or main-window operations.
 - Smart Diagnostics separates Windows WMI connection, validated Windows identity, manufacturer, Lenovo namespace connection and explicit BIOS-setting read. The computer roster includes a separate BIOS-read column; the selected computer's access observation and last explicit BIOS read retain their own timestamps. Exact HRESULT and stage guide troubleshooting without inferring an offline machine or recommending weakened authentication. Structured live evidence is UI-only; serialized legacy CLI/batch report schemas remain unchanged.
 - Six-section main workspace: Computers, BIOS Settings, BIOS Updates, Dashboard, WinPE / PXE and Settings. The AD roster is embedded instead of opening a second inventory window; the local computer is a pinned entry with explicit local Scan. Entering a page alone performs no BIOS or LDAP query; successful Domain Session connection automatically loads the directory roster, and Refresh AD uses the current credentials.
@@ -133,9 +134,9 @@ All required method instances/schemas are inspected before mutation. The service
 
 Reference: https://docs.lenovocdrt.com/ref/bios/wmi/wmi_guide/
 
-## BIOS Firmware Update Manager (catalog discovery)
+## Smart BIOS Update (local computer)
 
-Open BIOS Updates, then Check Lenovo catalog, or use:
+Open BIOS Updates, then Smart BIOS Update and Check BIOS update. This collects the local catalog and, for a complete candidate list, preflight observations. The existing standalone CLI remains available:
 
     LenovoBIOSManager.Cli.exe firmware-check
     LenovoBIOSManager.Cli.exe firmware-catalog 12AB 11
@@ -144,7 +145,7 @@ The first command uses matching machine type evidence from Win32_ComputerSystem 
 
 ## Firmware package download for review
 
-Check the local Lenovo catalog, then choose Download package in the BIOS Updates window. Select the exact package and supply its SHA-256 from a trusted independent source. CLI:
+In Smart BIOS Update, choose the exact candidate and enter both independently approved package and signer-certificate SHA-256 values and a protected local NTFS destination. Download and verify downloads and inspects the selected package; blocked preflight prevents the guided installer workflow. Advanced / Download for review retains the independent read-only download path with the trusted package digest. CLI:
 
     LenovoBIOSManager.Cli.exe firmware-download PACKAGE_ID EXPECTED_SHA256 C:\Downloads
 
@@ -152,7 +153,7 @@ The current local catalog is refreshed; partial or ambiguous results and a chang
 
 ## Official Lenovo installer launch (experimental)
 
-Use **Review installer...** in BIOS Updates with a newly downloaded schema 2 package (original vendor filename retained). The interactive installer has a read-only CLI plan command. A separate unattended CLI workflow is described below:
+Use the guided Smart BIOS Update flow or **Advanced / Review existing package...** with a newly downloaded schema 2 package (original vendor filename retained). The interactive installer has a read-only CLI plan command. A separate unattended CLI workflow is described below:
 
     LenovoBIOSManager.Cli.exe firmware-install-plan PACKAGE_FOLDER PACKAGE_SHA256 SIGNER_CERTIFICATE_SHA256
 
@@ -201,7 +202,7 @@ Exit codes: 0 target version observed after reboot; 2 blocked or inconsistent ev
 
 ## Firmware preflight diagnostics (read only)
 
-Choose Preflight under BIOS Updates or use:
+Preflight runs with Check BIOS update on a complete catalog. For standalone observations choose Advanced / Preflight only, or use:
 
     LenovoBIOSManager.Cli.exe firmware-preflight
 
@@ -209,7 +210,7 @@ The report checks local Lenovo identity, AC and battery information from GetSyst
 
 ## Local firmware signature inspection
 
-Choose Verify local EXE in BIOS Updates or use:
+Choose Advanced / Verify local EXE in Smart BIOS Update, or use:
 
     LenovoBIOSManager.Cli.exe firmware-inspect C:\Downloads\bios.exe [EXPECTED_SHA256]
 

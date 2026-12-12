@@ -44,7 +44,7 @@ internal sealed class FirmwareUpdateWindow:Window
     private readonly ProgressBar progress=new(){Height=7,Minimum=0,Maximum=100};
     private readonly Button check=Btn("Check BIOS update"),notes=Btn("Release notes"),browse=Btn("Browse..."),
         prepare=Btn("Download and verify"),launch=Btn("Start Lenovo installer"),cancel=Btn("Cancel"),close=Btn("Close"),
-        manualDownload=Btn("Download for review..."),manualInspect=Btn("Verify local EXE..."),
+        manualDownload=Btn("Download for review..."),manualInspect=Btn("Verify local EXE..."),manualPreflight=Btn("Preflight only"),
         manualInstall=Btn("Review existing package..."),copy=Btn("Copy report");
     private FirmwareCatalogReport? catalog;
     private FirmwareReadinessReport? readiness;
@@ -85,7 +85,7 @@ internal sealed class FirmwareUpdateWindow:Window
         body.Children.Add(Label("Protected destination parent",path));
         body.Children.Add(reviewed);
         var advanced=new StackPanel();
-        var tools=new WrapPanel();foreach(var b in new[]{manualDownload,manualInspect,manualInstall,copy})tools.Children.Add(b);
+        var tools=new WrapPanel();foreach(var b in new[]{manualDownload,manualInspect,manualPreflight,manualInstall,copy})tools.Children.Add(b);
         advanced.Children.Add(tools);
         advanced.Children.Add(report);
         body.Children.Add(new Expander{Header="Advanced / detailed report",Content=advanced,Margin=new Thickness(0,6,0,0)});
@@ -122,6 +122,7 @@ internal sealed class FirmwareUpdateWindow:Window
         manualDownload.Click+=(_,_)=>{if(operation is null&&!LaunchAttempted&&catalog?.Status=="ReviewCandidates")
             new FirmwareDownloadWindow(catalog){Owner=this}.ShowDialog();};
         manualInspect.Click+=async(_,_)=>await InspectLocalAsync();
+        manualPreflight.Click+=async(_,_)=>await PreflightOnlyAsync();
         manualInstall.Click+=(_,_)=>{
             if(operation is not null||LaunchAttempted)return;
             var dialog=new FirmwareInstallerWindow(allowLaunch){Owner=this};
@@ -157,7 +158,7 @@ internal sealed class FirmwareUpdateWindow:Window
         {
             var bad=readiness.Checks.Where(c=>c.Name!="Vendor prerequisites"&&c.Status!="Observed")
                 .Select(c=>c.Name+": "+c.Status+" — "+c.Detail);
-            return blocked+" "+string.Join(" | ",bad);
+            return blocked+" "+string.Join("; ",bad.Take(2))+(bad.Count()>2?" See Preflight observations for all checks.":"");
         }
         if(!actions.Elevated())return "Run as administrator for the reviewed local installer workflow.";
         if(!WimReadiness.IsSha256(fileHash.Text.Trim())||!WimReadiness.IsSha256(signerHash.Text.Trim()))
@@ -185,7 +186,7 @@ internal sealed class FirmwareUpdateWindow:Window
         foreach(var c in new Control[]{packages,fileHash,signerHash,parent,browse})c.IsEnabled=editable;
         notes.IsEnabled=editable&&NotesUri() is not null;
         manualDownload.IsEnabled=editable&&catalog?.Status=="ReviewCandidates"&&catalog.Warnings.Length==0;
-        manualInspect.IsEnabled=manualInstall.IsEnabled=editable;
+        manualInspect.IsEnabled=manualPreflight.IsEnabled=manualInstall.IsEnabled=editable;
         copy.IsEnabled=idle&&report.Text.Length>0;
         string? blocked=PrepareReason();
         bool ready=blocked is null&&ApprovedMatches();
@@ -320,6 +321,23 @@ internal sealed class FirmwareUpdateWindow:Window
             ShowReport(result);status.Text=result.Status+": "+result.Message;
         }
         catch(Exception ex){status.Text="Launch outcome unavailable ("+ex.GetType().Name+"). Inspect the vendor installer; no retry.";}
+        finally{End(cts);}
+    }
+    private async Task PreflightOnlyAsync()
+    {
+        if(operation is not null||LaunchAttempted)return;
+        // Standalone observations never authorize or extend an earlier review.
+        InvalidatePreparation();readiness=null;checks.ItemsSource=null;
+        var cts=Begin("Inspecting local power, encryption, restart and boot state...");
+        try
+        {
+            var result=await Task.Run(actions.Preflight);
+            cts.Token.ThrowIfCancellationRequested();
+            checks.ItemsSource=result.Checks;ShowReport(result);
+            status.Text=result.Status+". Standalone diagnostics; use Check BIOS update for a fresh catalog and readiness review.";
+        }
+        catch(OperationCanceledException){status.Text="Preflight cancelled.";}
+        catch(Exception ex){status.Text="Preflight unavailable ("+ex.GetType().Name+").";}
         finally{End(cts);}
     }
     private async Task InspectLocalAsync()
