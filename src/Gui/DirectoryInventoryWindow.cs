@@ -14,6 +14,8 @@ internal sealed class DirectoryComputerView:INotifyPropertyChanged
 {
     internal DirectoryComputer Computer{get;}
     internal DirectoryAccessObservation? Observation{get;private set;}
+    internal RemoteDiagnostic? LastRead{get;private set;}
+    public string Bios=>LastRead?.BiosLabel??"Not tested";
     private readonly string initial;
     public string Name=>Computer.Name;
     public string DnsHostName=>Computer.DnsHostName;
@@ -21,7 +23,10 @@ internal sealed class DirectoryComputerView:INotifyPropertyChanged
     public string Account=>Computer.State;
     public string Access=>Observation?.State??initial;
     public string Checked=>Observation?.CheckedUtc.ToLocalTime().ToString("HH:mm:ss")??"";
-    public string Detail=>Observation?.Detail??"No access observation yet.";
+    public string Detail=>
+        (Observation is null?"No access observation yet.":Observation.State+" | "+Observation.CheckedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")+
+            "\n"+(Observation.Diagnostic?.Detail??Observation.Detail))+
+        (LastRead is null?"":"\n\nLast explicit BIOS read:\n"+LastRead.Detail);
     internal DirectoryComputerView(DirectoryComputer computer,string? domain)
     {Computer=computer;initial=DirectoryAccess.InitialState(computer,domain);}
     internal void Observe(DirectoryAccessObservation observation)
@@ -29,6 +34,12 @@ internal sealed class DirectoryComputerView:INotifyPropertyChanged
         Observation=observation;
         foreach(var name in new[]{nameof(Access),nameof(Checked),nameof(Detail)})
             PropertyChanged?.Invoke(this,new PropertyChangedEventArgs(name));
+    }
+    internal void RecordRead(RemoteDiagnostic evidence)
+    {
+        LastRead=evidence;
+        PropertyChanged?.Invoke(this,new PropertyChangedEventArgs(nameof(Bios)));
+        PropertyChanged?.Invoke(this,new PropertyChangedEventArgs(nameof(Detail)));
     }
     public event PropertyChangedEventHandler? PropertyChanged;
 }
@@ -58,6 +69,8 @@ internal sealed class DirectoryInventoryView:UserControl
     private readonly DataGrid computers=new(){AutoGenerateColumns=false,IsReadOnly=true,CanUserAddRows=false,
         SelectionMode=DataGridSelectionMode.Extended,EnableRowVirtualization=true,MinHeight=80};
     private readonly Expander details=new(){Header="Details / diagnostics",IsExpanded=false};
+    private readonly TextBlock selectedDiagnostic=new(){TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,3,0,5)};
+    private readonly TextBlock resultDiagnostic=new(){TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,3,0,5)};
     private readonly TextBlock remoteSummary=new(){TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,3,0,4)};
     private readonly DataGrid remoteSettings=new(){AutoGenerateColumns=false,IsReadOnly=true,CanUserAddRows=false,
         EnableRowVirtualization=true,EnableColumnVirtualization=true,MaxHeight=170};
@@ -160,6 +173,7 @@ internal sealed class DirectoryInventoryView:UserControl
         Column("OS","OperatingSystem",1.3);
         Column("Account","Account",0.8);
         Column("Access","Access",1);
+        Column("BIOS read","Bios",0.9);
         Column("Checked","Checked",0.65);
         var rowStyle=new Style(typeof(DataGridRow));
         rowStyle.Setters.Add(new Setter(FrameworkElement.ToolTipProperty,new Binding("Detail")));
@@ -180,8 +194,11 @@ internal sealed class DirectoryInventoryView:UserControl
         remoteSettings.Columns.Add(new DataGridTextColumn{Header="BIOS setting",Binding=new Binding("Name"),Width=new DataGridLength(2,DataGridLengthUnitType.Star)});
         remoteSettings.Columns.Add(new DataGridTextColumn{Header="Current value",Binding=new Binding("DisplayValue"),Width=new DataGridLength(1,DataGridLengthUnitType.Star)});
         SetId(remoteSettings,"RemoteSettingsGrid","Remote BIOS settings (read only)");
-        remoteResult.Children.Add(remoteSummary);remoteResult.Children.Add(remoteSettings);
+        remoteResult.Children.Add(remoteSummary);remoteResult.Children.Add(resultDiagnostic);remoteResult.Children.Add(remoteSettings);
         var resultBody=new StackPanel();
+        SetId(selectedDiagnostic,"SelectedAccessDiagnostic","Selected AD computer access diagnostics");
+        SetId(resultDiagnostic,"RemoteReadDiagnostic","Last explicit remote BIOS diagnostic");
+        resultBody.Children.Add(selectedDiagnostic);
         resultBody.Children.Add(remoteResult);
         resultBody.Children.Add(new Expander{Header="Raw JSON",Content=report});
         details.Content=new ScrollViewer{Content=resultBody,MaxHeight=220,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
@@ -326,7 +343,7 @@ internal sealed class DirectoryInventoryView:UserControl
         compliance.IsEnabled=idle;
         copy.IsEnabled=export.IsEnabled=!busy&&reportValue is not null;
         session.IsEnabled=idle;close.IsEnabled=!busy;progress.IsIndeterminate=busy||Checking;
-        UpdateCounts();
+        UpdateCounts();UpdateSelectedDiagnostic();
         if(lastActive!=IsActive){lastActive=IsActive;ActivityChanged?.Invoke();}
     }
     private string[] SelectedTargets()
@@ -364,6 +381,12 @@ internal sealed class DirectoryInventoryView:UserControl
         finally{synchronizingSelection=false;}
         Update();
     }
+    private void UpdateSelectedDiagnostic()
+    {
+        var row=computers.SelectedItems.Count==1?computers.SelectedItem as DirectoryComputerView:null;
+        selectedDiagnostic.Visibility=row is null?Visibility.Collapsed:Visibility.Visible;
+        selectedDiagnostic.Text=row is null?"":row.DnsHostName+" | Selected AD account\n"+row.Detail;
+    }
     private void UpdateCounts()
     {
         int count=roster.Length,first=filteredCount==0?0:page*DirectoryInventoryPolicy.RosterViewPageSize+1;
@@ -382,7 +405,7 @@ internal sealed class DirectoryInventoryView:UserControl
     }
     private void ClearReport()
     {
-        reportValue=null;report.Clear();remoteSettings.ItemsSource=null;remoteSummary.Text="";
+        reportValue=null;report.Clear();remoteSettings.ItemsSource=null;remoteSummary.Text="";resultDiagnostic.Text="";
         remoteResult.Visibility=Visibility.Collapsed;details.IsExpanded=false;
     }
     private void Begin(string message){busy=true;ClearReport();status.Text=message;Update();}
@@ -395,6 +418,7 @@ internal sealed class DirectoryInventoryView:UserControl
             remoteSummary.Text=remote.Target+" | "+remote.Status+" | Remote (read-only)"+
                 (remote.Inventory is Inventory snapshot?
                     $"\n{snapshot.Manufacturer} | {snapshot.Model} {snapshot.ProductName} | BIOS {snapshot.BiosVersion} | {snapshot.PasswordDescription} | {snapshot.Settings.Length} settings":"");
+            resultDiagnostic.Text=remote.Diagnostic?.Detail??"No layered evidence available. Review the returned status and raw report.";
             remoteSettings.ItemsSource=remote.Inventory?.Settings;
             remoteSettings.Visibility=remote.Inventory?.Settings.Length>0?Visibility.Visible:Visibility.Collapsed;
             details.IsExpanded=true;
@@ -496,7 +520,7 @@ internal sealed class DirectoryInventoryView:UserControl
                     if(closed||checkCancellation!=cancellation||!byTarget.TryGetValue(observation.Target,out var row))return;
                     row.Observe(observation);done++;
                     checkInfo.Text=$"Status checks {done}/{rows.Length}. No response may mean firewall, DNS, RPC or an offline computer.";
-                    UpdateCounts();
+                    UpdateCounts();UpdateSelectedDiagnostic();
                 });
             },cancellation.Token);
             if(!closed)checkInfo.Text=$"{(cancellation.IsCancellationRequested?"Stopped":"Finished")}: {done}/{rows.Length} checked. Online means identity and namespace opened, not verified BIOS read permission.";
@@ -535,6 +559,11 @@ internal sealed class DirectoryInventoryView:UserControl
         try
         {
             var result=await Task.Run(()=>scanManual(target,domainHint));
+            // A probe and a full read are different observations. Never mark
+            // BIOS readable based on a namespace-only access check.
+            if(result.Diagnostic is RemoteDiagnostic evidence&&DirectoryInventoryPolicy.ValidFqdn(result.Target))
+                foreach(var row in roster.Where(r=>r.DnsHostName.Equals(result.Target,StringComparison.OrdinalIgnoreCase)))
+                    row.RecordRead(evidence);
             ShowReport(result);status.Text=result.Status+": "+result.Message;
         }
         catch(Exception ex){status.Text=ex.GetType().Name+": "+RemoteWmiDiagnostics.SingleLine(ex.Message);}

@@ -104,13 +104,14 @@ internal static class Program
                         var root=(FrameworkElement)window.Content!;
                         if(window is MainWindow)
                         {
-                            foreach(string key in new[]{"ScanButton","FirmwareButton","LocalComputerButton","DomainSessionButton","DashboardButton",
-                                "AppUpdateButton","HealthButton","PilotDashboardButton","ClientSetupButton","PasswordButton","WimButton","BootButton",
+                            foreach(string key in new[]{"ScanButton","FirmwareButton","LocalComputerButton","DomainSessionButton",
+                                "AppUpdateButton","PasswordButton","WimButton","BootButton",
                                 "ProfileButton","CompareButton","ExportButton","ApplyButton"})
                                 Assert(window.FindName(key) is Button,"main menu control "+key);
                             Assert(window.FindName("ApplyButton") is Button{IsEnabled:false},"no BIOS apply before inventory");
                             Assert(window.FindName("Navigation") is TabControl{Items.Count:6},"six-section main navigation");
                             Assert(window.FindName("DirectoryHost") is ContentControl{Content:DirectoryInventoryView},"directory workspace embedded");
+                            Assert(window.FindName("DashboardHost") is ContentControl{Content:DashboardWorkspace},"dashboard workspace embedded");
                         }
                         foreach(var (w,h) in new[]{(1280d,800d),(960d,540d),(640d,480d)})
                         {
@@ -162,7 +163,7 @@ internal static class Program
             var previousContext=System.Threading.SynchronizationContext.Current;
             System.Threading.SynchronizationContext.SetSynchronizationContext(
                 new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
-            try{ExerciseUnifiedWorkspace();ExerciseDesktopSelection();ExerciseManualRemoteTarget();ExerciseAutomaticDirectoryRoster();ExercisePriorityRemoteRead();ExerciseBiosPasswordSession();ExerciseAcceptanceEditor();}
+            try{ExerciseUnifiedWorkspace();ExerciseDashboardWorkspace();ExerciseDesktopSelection();ExerciseManualRemoteTarget();ExerciseAutomaticDirectoryRoster();ExercisePriorityRemoteRead();ExerciseBiosPasswordSession();ExerciseAcceptanceEditor();}
             finally{System.Threading.SynchronizationContext.SetSynchronizationContext(previousContext);}
             Console.WriteLine($"PASS: {factories.Length} window types, {layouts} logical layout measurements, {shown} native window/theme opens. Local acceptance editor workflow tested separately; no firmware or deployment buttons clicked.");
         }
@@ -243,7 +244,9 @@ internal static class Program
         var setting=new Setting("WakeOnLAN","Disable","WakeOnLAN,Disable");
         var inventory=new Inventory("LENOVO","Synthetic","TEST",0,[],[setting],[],DateTimeOffset.UtcNow);
         var view=new DirectoryInventoryView((target,domain)=>{
-            Interlocked.Increment(ref reads);return new("Complete","Fixture remote inventory",target,inventory);
+            Interlocked.Increment(ref reads);return new RemoteInventoryReport("Complete","Fixture remote inventory",target,inventory)
+            {Diagnostic=new RemoteDiagnostic(DateTimeOffset.UtcNow){Target=RemoteCheck.Confirmed,WindowsWmi=RemoteCheck.Confirmed,
+                Identity=RemoteCheck.Confirmed,Manufacturer=RemoteMaker.Lenovo,LenovoNamespace=RemoteCheck.Confirmed,BiosSettings=RemoteCheck.Confirmed}};
         },(_,_,_)=>throw new Exception("unexpected LDAP call"),(_,_,token)=>{
             cancellation=token;checkStarted=true;return held.Task;
         },false,embedded:true);
@@ -272,6 +275,13 @@ internal static class Program
             Pump();window.UpdateLayout();
             var remoteGrid=Find<DataGrid>("RemoteSettingsGrid");
             Assert(remoteGrid.IsReadOnly&&remoteGrid.Items.Count==1&&view.IsActive,"remote result is readable while remaining status query finishes");
+            var diagnostic=Find<TextBlock>("RemoteReadDiagnostic");
+            Assert(diagnostic.Text.Contains("BIOS: Readable")&&diagnostic.Text.Contains("Network reachability was not tested independently"),
+                "structured explicit remote evidence does not infer independent reachability");
+            var grid=Find<DataGrid>("DirectoryComputers");
+            Assert(grid.Items.Cast<DirectoryComputerView>().Single().Bios=="Readable"&&
+                grid.Items.Cast<DirectoryComputerView>().Single().Observation is null,
+                "explicit BIOS read and access observation retained separately");
             Assert(((DataGrid)window.FindName("SettingsGrid")).Items.Count==0&&!((Button)window.FindName("ApplyButton")).IsEnabled,
                 "remote results never become local writable inventory");
             held.TrySetResult();
@@ -280,6 +290,61 @@ internal static class Program
             Console.WriteLine("PASS: priority single-device read, cancelled access queue and isolated read-only remote settings.");
         }
         finally{held.TrySetResult();Pump();window.Close();}
+    }
+
+
+    private static void ExerciseDashboardWorkspace()
+    {
+        string root=Path.Combine(Path.GetTempPath(),"LenovoDashboardFixture-"+Guid.NewGuid().ToString("N"));
+        string firmware=Path.Combine(root,"firmware"),pilot=Path.Combine(root,"pilot");
+        Directory.CreateDirectory(firmware);Directory.CreateDirectory(pilot);
+        var directory=new DirectoryInventoryView((_,_)=>throw new Exception("Unexpected BIOS read"),
+            (_,_,_)=>throw new Exception("Unexpected AD list"),(_,_,_)=>throw new Exception("Unexpected probe"),false,embedded:true);
+        var window=new MainWindow(directory,null){ShowActivated=false,ShowInTaskbar=false,Width=1100,Height=780};
+        try
+        {
+            window.Show();Pump();window.UpdateLayout();
+            var tabs=(TabControl)window.FindName("Navigation");
+            var workspace=(DashboardWorkspace)((ContentControl)window.FindName("DashboardHost")).Content;
+            Assert(workspace.Sections.Items.Count==3&&!workspace.IsActive&&!workspace.Firmware.AutoRefreshRunning,"unified reports idle before dashboard selection");
+            tabs.SelectedItem=window.FindName("DashboardTab");Pump();window.UpdateLayout();
+            IEnumerable<DependencyObject> Visuals(DependencyObject node)
+            {
+                yield return node;
+                for(int i=0;i<VisualTreeHelper.GetChildrenCount(node);i++)
+                    foreach(var child in Visuals(VisualTreeHelper.GetChild(node,i)))yield return child;
+            }
+            T Find<T>(string id) where T:DependencyObject=>Visuals(window).OfType<T>()
+                .Single(x=>System.Windows.Automation.AutomationProperties.GetAutomationId(x)==id);
+            var path=Find<TextBox>("FirmwareReportFolder");
+            var refresh=Find<Button>("ImportFirmwareReports");
+            var summary=Find<TextBlock>("FirmwareReportSummary");
+            var auto=Find<CheckBox>("FirmwareAutoRefresh");
+            path.Text=firmware;Pump();
+            Assert(refresh.IsEnabled&&summary.Text.Contains("No current"),"firmware folder requires explicit import");
+            refresh.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            WaitFor(()=>!workspace.IsActive&&summary.Text.Contains("0 computers"),"embedded firmware report import");
+            auto.IsChecked=true;Pump();
+            Assert(workspace.Firmware.AutoRefreshRunning,"explicit auto refresh enabled on visible firmware pane");
+            workspace.Sections.SelectedIndex=1;Pump();window.UpdateLayout();
+            Assert(!workspace.Firmware.AutoRefreshRunning,"hidden firmware pane stops timer");
+            var pilotPath=Find<TextBox>("PilotReportFolder");
+            var pilotRefresh=Find<Button>("ImportPilotReports");
+            var pilotSummary=Find<TextBlock>("PilotReportSummary");
+            pilotPath.Text=pilot;Pump();
+            Assert(pilotSummary.Text.Contains("No imported reports")&&pilotRefresh.IsEnabled,"pilot source independent of firmware folder");
+            pilotRefresh.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            WaitFor(()=>!workspace.IsActive&&pilotSummary.Text.Contains("0 reports |"),"embedded pilot report import");
+            workspace.Sections.SelectedIndex=2;Pump();window.UpdateLayout();
+            Assert(workspace.Health.IsVisible&&!workspace.IsActive,"infrastructure checks are embedded and idle");
+            workspace.Sections.SelectedIndex=0;Pump();
+            Assert(workspace.Firmware.AutoRefreshRunning&&path.Text==firmware&&summary.Text.Contains("0 computers"),
+                "switching tabs retains firmware source and imported snapshot");
+            tabs.SelectedItem=window.FindName("ComputersTab");Pump();
+            Assert(!workspace.Firmware.AutoRefreshRunning,"leaving Dashboard suspends auto refresh");
+            Console.WriteLine("PASS: embedded firmware/pilot/infrastructure dashboard, separate report sources, retained snapshots and visibility-scoped refresh.");
+        }
+        finally{window.Close();Directory.Delete(root,true);}
     }
 
     private static void ExerciseDesktopSelection()
