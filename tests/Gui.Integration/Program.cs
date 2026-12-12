@@ -307,7 +307,7 @@ internal static class Program
             window.Show();Pump();window.UpdateLayout();
             var tabs=(TabControl)window.FindName("Navigation");
             var workspace=(DashboardWorkspace)((ContentControl)window.FindName("DashboardHost")).Content;
-            Assert(workspace.Sections.Items.Count==3&&!workspace.IsActive&&!workspace.Firmware.AutoRefreshRunning,"unified reports idle before dashboard selection");
+            Assert(workspace.Sections.Items.Count==4&&!workspace.IsActive&&!workspace.Firmware.AutoRefreshRunning,"unified reports idle before dashboard selection");
             tabs.SelectedItem=window.FindName("DashboardTab");Pump();window.UpdateLayout();
             IEnumerable<DependencyObject> Visuals(DependencyObject node)
             {
@@ -338,6 +338,8 @@ internal static class Program
             WaitFor(()=>!workspace.IsActive&&pilotSummary.Text.Contains("0 reports |"),"embedded pilot report import");
             workspace.Sections.SelectedIndex=2;Pump();window.UpdateLayout();
             Assert(workspace.Health.IsVisible&&!workspace.IsActive,"infrastructure checks are embedded and idle");
+            workspace.Sections.SelectedIndex=3;Pump();window.UpdateLayout();
+            Assert(workspace.Profiles.IsVisible&&!workspace.IsActive&&!Find<Button>("ImportProfileObservations").IsEnabled,"profile observations embedded and idle without inputs");
             workspace.Sections.SelectedIndex=0;Pump();
             Assert(workspace.Firmware.AutoRefreshRunning&&path.Text==firmware&&summary.Text.Contains("0 computers"),
                 "switching tabs retains firmware source and imported snapshot");

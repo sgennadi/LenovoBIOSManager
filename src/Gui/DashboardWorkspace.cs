@@ -37,9 +37,10 @@ internal sealed class DashboardWorkspace:UserControl
     internal FirmwareDashboardView Firmware{get;}=new();
     internal PilotDashboardView Pilot{get;}=new();
     internal DeploymentHealthView Health{get;}=new();
+    internal ProfileObservationDashboardView Profiles{get;}=new();
     internal TabControl Sections{get;}=new();
     private readonly Button clientSetup=new(){Content="Client setup...",Padding=new Thickness(10,5,10,5),Margin=new Thickness(5)};
-    internal bool IsActive=>Firmware.IsActive||Pilot.IsActive||Health.IsActive;
+    internal bool IsActive=>Firmware.IsActive||Pilot.IsActive||Health.IsActive||Profiles.IsActive;
     internal event Action? ActivityChanged;
     internal DashboardWorkspace()
     {
@@ -50,10 +51,11 @@ internal sealed class DashboardWorkspace:UserControl
         Sections.Items.Add(new TabItem{Header="Firmware / history",Content=Firmware});
         Sections.Items.Add(new TabItem{Header="Pilot / acceptance",Content=Pilot});
         Sections.Items.Add(new TabItem{Header="Infrastructure",Content=infrastructure});
+        Sections.Items.Add(new TabItem{Header="BIOS profiles",Content=Profiles});
         Sections.SelectedIndex=0;
         System.Windows.Automation.AutomationProperties.SetAutomationId(Sections,"DashboardSections");
         Content=Sections;
-        foreach(var pane in new DashboardPane[]{Firmware,Pilot,Health})pane.ActivityChanged+=OnActivityChanged;
+        foreach(var pane in new DashboardPane[]{Firmware,Pilot,Health,Profiles})pane.ActivityChanged+=OnActivityChanged;
         clientSetup.Click+=(_,_)=>{
             if(IsActive||!IsEnabled)return;
             new FirmwareClientSetupWindow(){Owner=Window.GetWindow(this)}.ShowDialog();
@@ -70,5 +72,5 @@ internal sealed class DashboardWorkspace:UserControl
         ActivityChanged?.Invoke();
     }
     internal void Shutdown()
-    {Firmware.Shutdown();Pilot.Shutdown();Health.Shutdown();}
+    {Firmware.Shutdown();Pilot.Shutdown();Health.Shutdown();Profiles.Shutdown();}
 }

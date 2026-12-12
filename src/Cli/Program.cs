@@ -15,6 +15,7 @@ static int Help()
     fleet-profile-plan <targets.json> <profile.json> <new-manifest.json> [--existing-svp | --auto-auth] --silent
     fleet-profile-apply <manifest.json> <approved-sha256> <local-journal-parent> [--stdin] --silent
     fleet-profile-dispatch <manifest.json> <approved-sha256> <local-journal-parent> <check|apply> --silent
+    fleet-profile-observe <manifest.json> <approved-sha256> --silent
     compliance-profile <batch.json> <profile.json> --silent
     compliance-snapshot <batch.json> <reference.json> --silent
     export <new-file.json>
@@ -194,6 +195,12 @@ try
             return manifest.Targets.Any(t=>t.Status=="NotStarted")?130:manifest.ExitCode;
         }
         finally{Console.CancelKeyPress-=handler;}
+    }
+    if(args.Length==4&&args[0]=="fleet-profile-observe"&&args[3]=="--silent")
+    {
+        var observation=FleetProfileObservationClient.Read(args[1],args[2]);
+        Console.WriteLine(JsonSerializer.Serialize(observation,Codec.Json));
+        return observation.Status=="ObservedMatched"?0:3;
     }
     if(args.Length==6&&args[0]=="fleet-profile-dispatch"&&args[5]=="--silent"&&args[4] is ("check" or "apply"))
     {

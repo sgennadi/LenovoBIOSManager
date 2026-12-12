@@ -1131,6 +1131,25 @@ Check(FleetProfileDeployment.Dispatch(deployManifest,deployTarget,new string('C'
 Check(FleetProfileDeployment.Dispatch(deployManifest,deployTarget,deployHash,routeNow.AddHours(25)).Status=="Blocked","dispatch blocks expired manifest");
 Check(FleetProfileDeployment.Dispatch(fleetProtectedManifest,deployTarget,deployHash,routeNow) is {Status:"SvpRequired",ExitCode:3},"dispatch does not attempt SVP");
 Check(FleetProfileDeployment.Dispatch(deployManifest with{Targets=[new(deployTarget,"Blocked","Fixture")]},deployTarget,deployHash,routeNow).Status=="Blocked","dispatch blocks ineligible row");
+string observationPin=new string('D',64);
+var observed=FleetProfileObservations.Observe(deployManifest,observationPin,deployTarget,deployHash,changed,routeNow);
+Check(observed.Status=="ObservedMatched"&&observed.Matched==1,"profile observation reads matching current values");
+Check(FleetProfileObservations.Observe(deployManifest,observationPin,deployTarget,deployHash,valid,routeNow).Status=="Differences","profile observation reports mismatched value");
+Check(FleetProfileObservations.Observe(deployManifest,observationPin,deployTarget,deployHash,changed with{Warnings=["fixture"]},routeNow).Status=="Unavailable","profile observation blocks incomplete inventory");
+Check(FirmwareRejected(()=>FleetProfileObservations.Validate(observed with{ManifestSha256=new string('E',64)},deployManifest,observationPin,routeNow)),"profile observation wrong pin rejected");
+string observationFolder=Path.Combine(Path.GetTempPath(),"LBM-ProfileObs-"+Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(observationFolder);
+try
+{
+    Check(FleetProfileObservations.Import(observationFolder,deployManifest,observationPin,routeNow).Devices.Single().Status=="Waiting","profile dashboard shows missing reports");
+    File.WriteAllBytes(Path.Combine(observationFolder,"Profile-first.json"),System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(observed,Codec.Json));
+    Check(FleetProfileObservations.Import(observationFolder,deployManifest,observationPin,routeNow).Devices.Single().Status=="ObservedMatched","profile dashboard imports matching report");
+    File.WriteAllBytes(Path.Combine(observationFolder,"Profile-conflict.json"),System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(observed with{Settings=[new("WakeOnLAN","Different")]},Codec.Json));
+    File.WriteAllText(Path.Combine(observationFolder,"Profile-bad.json"),"{");
+    var observationDashboard=FleetProfileObservations.Import(observationFolder,deployManifest,observationPin,routeNow);
+    Check(observationDashboard.Devices.Single().Status=="ConflictingReports"&&observationDashboard.RejectedFiles==1,"profile dashboard isolates conflicts and malformed files");
+}
+finally{Directory.Delete(observationFolder,true);}
 var autoMode=FleetProfileAuthorization.AutoDetect;
 Check(FleetProfileDeployment.Prepare(deployTarget,deployHash,deployProfile,valid,_=>choices,autoMode).Plan?.AuthorizationMode=="PasswordFree","auto fleet planning detects password-free BIOS");
 Check(FleetProfileDeployment.Prepare(deployTarget,deployHash,deployProfile,authSettingInventory,_=>choices,autoMode).SvpInterface=="Opcode","auto fleet planning detects existing SVP");
