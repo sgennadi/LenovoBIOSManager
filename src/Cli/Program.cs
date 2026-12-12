@@ -14,6 +14,7 @@ static int Help()
     remote-scan-batch <targets.json> [--parallel <1-8>] --silent
     fleet-profile-plan <targets.json> <profile.json> <new-manifest.json> [--existing-svp | --auto-auth] --silent
     fleet-profile-apply <manifest.json> <approved-sha256> <local-journal-parent> [--stdin] --silent
+    fleet-profile-dispatch <manifest.json> <approved-sha256> <local-journal-parent> <check|apply> --silent
     compliance-profile <batch.json> <profile.json> --silent
     compliance-snapshot <batch.json> <reference.json> --silent
     export <new-file.json>
@@ -193,6 +194,12 @@ try
             return manifest.Targets.Any(t=>t.Status=="NotStarted")?130:manifest.ExitCode;
         }
         finally{Console.CancelKeyPress-=handler;}
+    }
+    if(args.Length==6&&args[0]=="fleet-profile-dispatch"&&args[5]=="--silent"&&args[4] is ("check" or "apply"))
+    {
+        var result=FleetProfileLocalDeployment.Dispatch(args[1],args[2],args[3],args[4]=="apply");
+        Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));
+        return result.ExitCode;
     }
     if(args.Length is 5 or 6&&args[0]=="fleet-profile-apply"&&args[^1]=="--silent"&&
         (args.Length==5||args[4]=="--stdin"))

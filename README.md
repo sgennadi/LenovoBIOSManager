@@ -522,6 +522,14 @@ Only a trusted local secret producer should supply one supported ASCII password 
 
 The local operation repeats identity, auth capability, plan, firmware selection, backup and pre-write validation, uses the existing protected batch stage/authenticate/save implementation, and records an attempt before mutation. Failed authentication or uncertain results stop; there is no retry, password discovery, alternate authentication, reboot or remote credential transmission. This only applies the narrow existing pilot setting allow-list and does not change the SVP itself. Hardware and real domain validation are required before rollout.
 
+### Mixed authorization and GPO/FOG startup dispatch
+
+    LenovoBIOSManager.Cli.exe fleet-profile-plan targets.json profile.json new-manifest.json --auto-auth --silent
+    LenovoBIOSManager.Cli.exe fleet-profile-dispatch approved-manifest.json APPROVED_SHA256 C:\TrustedJournals check --silent
+    LenovoBIOSManager.Cli.exe fleet-profile-dispatch approved-manifest.json APPROVED_SHA256 C:\TrustedJournals apply --silent
+
+Auto-detect SVP (the default in the graphical planner) prepares password-free and supported existing-SVP rows in one manifest, without reading or trying any password. Existing CLI planning defaults are unchanged. After independent review, distribute the pinned manifest and a trusted CLI build with an existing GPO startup script or software deployment system. Do not automatically trust a hash read from the same distribution share. Use a protected local fixed NTFS journal directory created by administrators. The check command only checks the pinned manifest and local domain Lenovo identity; it is not live BIOS readiness or authorization to write. Apply repeats the existing guarded local validation, intent, backup and Save path only for a matching password-free row. A domain Lenovo device absent from the manifest returns NotTargeted (0), a changed/mismatched identity or ineligible/expired row returns Blocked (2), and a protected row returns SvpRequired (3) without attempting authentication. Use the separate explicit local --stdin workflow for protected rows. No GPO creation, automatic remote execution, secret distribution or restart is performed. Save acknowledgment remains exit 3010 and requires post-reboot verification. Non-Lenovo or non-domain clients fail the local identity check. Test on controlled hardware first.
+
 ### Smart BIOS Update: fleet catalog review
 
 Select up to 200 eligible domain computer records in Remote / AD and open **Smart BIOS Update**. The module reads CIM hardware identity, BIOS revision and client OS version using the existing Kerberos-only remote connection. It does not require Lenovo's settings provider. It verifies that the system model and computer-system-product name agree on the Lenovo machine type; Windows Server, unsupported OS versions and inconsistent inventory are excluded from catalog lookup.

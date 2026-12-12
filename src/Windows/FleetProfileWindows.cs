@@ -85,6 +85,33 @@ public sealed record FleetLocalApplyReport(string Status,string Message,int Exit
 
 public static class FleetProfileLocalDeployment
 {
+    // Broad GPO/startup distribution can safely skip domain Lenovo devices
+    // outside the reviewed manifest. This never supplies or guesses an SVP.
+    public static FleetLocalApplyReport Dispatch(string manifestPath,string approvedHash,string journalParent,bool apply)
+    {
+        string? target=null;
+        try
+        {
+            if(!WmiProvider.IsAdministrator())
+                return new("Blocked","Already elevated administrator or SYSTEM required; no elevation prompt.",2);
+            FleetProfileManifest manifest;
+            using(var input=File.OpenRead(manifestPath))
+                manifest=FleetProfileDeployment.LoadApproved(input,approvedHash);
+            var local=RemoteBiosInventory.DeploymentIdentity(new ManagementScope(@"root\cimv2"));
+            target=local.Target;
+            var route=FleetProfileDeployment.Dispatch(manifest,target,local.DeviceHash,DateTimeOffset.UtcNow);
+            if(!apply||route.Status!="EligibleForLocalValidation")
+                return new(route.Status,route.Message,route.ExitCode,target);
+            // The existing service reopens the manifest with the same pin,
+            // rechecks identity, writes intent/backup, and performs guarded Save.
+            return Apply(manifestPath,approvedHash,journalParent);
+        }
+        catch(Exception ex)
+        {
+            return new("Blocked",ex.GetType().Name+": Dispatch prerequisites unavailable. No firmware write started by routing.",2,target);
+        }
+    }
+
     public static FleetLocalApplyReport Apply(string manifestPath,string approvedHash,string journalParent,TextReader? secretInput=null)
     {
         string? target=null,journal=null;bool intent=false;

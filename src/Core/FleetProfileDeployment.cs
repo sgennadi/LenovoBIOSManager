@@ -15,6 +15,8 @@ public sealed record FleetProfileManifest(int Schema,DateTimeOffset CreatedUtc,S
 }
 public enum FleetProfileAuthorization { PasswordFree, ExistingSvp, AutoDetect }
 
+public sealed record FleetProfileDispatchDecision(string Status,string Message,int ExitCode);
+
 public static class FleetProfileDeployment
 {
     // Auto detection is read-only and never attempts a password or weakens
@@ -198,6 +200,30 @@ public static class FleetProfileDeployment
             ??throw new InvalidDataException("Missing fleet profile manifest.");
         Validate(manifest);
         return manifest;
+    }
+
+    // Routing is not authorization to write. The normal local Apply path
+    // independently reloads the pinned manifest and revalidates live firmware.
+    public static FleetProfileDispatchDecision Dispatch(FleetProfileManifest manifest,string target,string deviceHash,DateTimeOffset now)
+    {
+        Validate(manifest);
+        if(manifest.CreatedUtc>now.AddMinutes(5)||manifest.CreatedUtc<now.AddHours(-24))
+            return new("Blocked","Fleet approval is outside the 24-hour pilot validity window.",2);
+        if(!DirectoryInventoryPolicy.ValidFqdn(target)||!WimReadiness.IsSha256(deviceHash))
+            return new("Blocked","Local device identity unavailable.",2);
+        var row=manifest.Targets.SingleOrDefault(r=>r.Target.Equals(target,StringComparison.OrdinalIgnoreCase));
+        if(row is null)
+        {
+            if(manifest.Targets.Any(r=>string.Equals(r.DeviceHash,deviceHash,StringComparison.OrdinalIgnoreCase)))
+                return new("Blocked","Device fingerprint belongs to another target name in this manifest.",2);
+            return new("NotTargeted","This computer has no row in the approved manifest. No write.",0);
+        }
+        if(row.Status is not ("Ready" or "AlreadyMatched")||
+            !string.Equals(row.DeviceHash,deviceHash,StringComparison.OrdinalIgnoreCase))
+            return new("Blocked","No eligible plan matches this computer and device fingerprint.",2);
+        if(row.Plan?.AuthorizationMode=="ExistingSVP")
+            return new("SvpRequired","Use the explicit local fleet-profile-apply --stdin workflow with a trusted secret producer. No automatic password attempt.",3);
+        return new("EligibleForLocalValidation","Password-free row matched. Live plan and pre-write validation are still required.",0);
     }
 
     public static FleetProfileTarget Select(FleetProfileManifest manifest,string target,string deviceHash,DateTimeOffset now)

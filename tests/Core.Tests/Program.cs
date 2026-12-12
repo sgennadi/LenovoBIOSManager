@@ -1123,6 +1123,14 @@ Check(FleetProfileDeployment.Prepare(deployTarget,deployHash,deployProfile,authS
 var fleetProtectedManifest=await FleetProfileDeployment.PlanAsync(deployProfile,[deployTarget],
     (target,profile)=>FleetProfileDeployment.Prepare(target,deployHash,profile,authSettingInventory,_=>choices,true));
 Check(fleetProtectedManifest.Schema==2&&fleetProtectedManifest.ReadyCount==1,"protected fleet manifest schema");
+var routeNow=DateTimeOffset.UtcNow;
+Check(FleetProfileDeployment.Dispatch(deployManifest,deployTarget,deployHash,routeNow).Status=="EligibleForLocalValidation","dispatch eligible password-free route");
+Check(FleetProfileDeployment.Dispatch(deployManifest,"outside.example.invalid",new string('C',64),routeNow) is {Status:"NotTargeted",ExitCode:0},"dispatch skips non-targeted device");
+Check(FleetProfileDeployment.Dispatch(deployManifest,"renamed.example.invalid",deployHash,routeNow).Status=="Blocked","dispatch blocks renamed device fingerprint");
+Check(FleetProfileDeployment.Dispatch(deployManifest,deployTarget,new string('C',64),routeNow).Status=="Blocked","dispatch blocks mismatched fingerprint");
+Check(FleetProfileDeployment.Dispatch(deployManifest,deployTarget,deployHash,routeNow.AddHours(25)).Status=="Blocked","dispatch blocks expired manifest");
+Check(FleetProfileDeployment.Dispatch(fleetProtectedManifest,deployTarget,deployHash,routeNow) is {Status:"SvpRequired",ExitCode:3},"dispatch does not attempt SVP");
+Check(FleetProfileDeployment.Dispatch(deployManifest with{Targets=[new(deployTarget,"Blocked","Fixture")]},deployTarget,deployHash,routeNow).Status=="Blocked","dispatch blocks ineligible row");
 var autoMode=FleetProfileAuthorization.AutoDetect;
 Check(FleetProfileDeployment.Prepare(deployTarget,deployHash,deployProfile,valid,_=>choices,autoMode).Plan?.AuthorizationMode=="PasswordFree","auto fleet planning detects password-free BIOS");
 Check(FleetProfileDeployment.Prepare(deployTarget,deployHash,deployProfile,authSettingInventory,_=>choices,autoMode).SvpInterface=="Opcode","auto fleet planning detects existing SVP");
