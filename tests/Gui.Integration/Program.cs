@@ -164,7 +164,7 @@ internal static class Program
             var previousContext=System.Threading.SynchronizationContext.Current;
             System.Threading.SynchronizationContext.SetSynchronizationContext(
                 new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
-            try{ExerciseUnifiedWorkspace();ExerciseDashboardWorkspace();ExerciseSmartFirmwareUpdate();ExerciseDesktopSelection();ExerciseManualRemoteTarget();ExerciseAutomaticDirectoryRoster();ExercisePriorityRemoteRead();ExerciseBiosPasswordSession();ExerciseAcceptanceEditor();}
+            try{ExerciseUnifiedWorkspace();ExerciseDashboardWorkspace();ExerciseSmartFirmwareUpdate();ExerciseGuidedApplicationUpdate();ExerciseDesktopSelection();ExerciseManualRemoteTarget();ExerciseAutomaticDirectoryRoster();ExercisePriorityRemoteRead();ExerciseBiosPasswordSession();ExerciseAcceptanceEditor();}
             finally{System.Threading.SynchronizationContext.SetSynchronizationContext(previousContext);}
             Console.WriteLine($"PASS: {factories.Length} window types, {layouts} logical layout measurements, {shown} native window/theme opens. Local acceptance editor workflow tested separately; no firmware or deployment buttons clicked.");
         }
@@ -446,6 +446,94 @@ internal static class Program
             Console.WriteLine("PASS: Smart BIOS Update automated read-only preparation, candidate/pin invalidation, fresh review and explicit single launch fixture.");
         }
         finally{window.Close();}
+    }
+
+
+    private static void ExerciseGuidedApplicationUpdate()
+    {
+        string current="0.9.0-preview.1",next="1.0.0-preview.2",pin=new('A',64),wrong=new('B',64);
+        string parent=Path.Combine(Path.GetTempPath(),"ApplicationUpdateFixture");
+        string folder=Path.Combine(parent,"LenovoBIOSManager-"+next+"-win-x64");
+        string name="LenovoBIOSManager-"+next+"-win-x64.zip",tag="v"+next;
+        string zip=Path.Combine(parent,"UpdateArchive-fixture",name);
+        var release=new ApplicationRelease(tag,next,true,"https://github.com/sgennadi/LenovoBIOSManager/releases/tag/"+tag,
+            name,"https://github.com/sgennadi/LenovoBIOSManager/releases/download/"+tag+"/"+name,100,pin);
+        var verified=new ApplicationPackageReport("VerifiedInstalledVersion",next,pin,[],folder);
+        int checks=0,preparations=0,verifications=0,starts=0,confirmations=0;
+        bool confirm=false,changed=false;
+        var actions=new ApplicationUpdateActions(
+            (installed,channel,token)=>{
+                Interlocked.Increment(ref checks);
+                if(installed!=current)throw new InvalidOperationException("Incorrect running version");
+                return Task.FromResult(channel=="preview"?
+                    new ApplicationUpdateReport("UpdateAvailable",current,channel,"Fixture release",release):
+                    new ApplicationUpdateReport("NoNewerRelease",current,channel,"Fixture stable channel"));
+            },
+            (selected,installed,channel,hash,root,progress,token)=>{
+                Interlocked.Increment(ref preparations);
+                if(selected!=release||installed!=current||channel!="preview"||hash!=pin||root!=parent)
+                    throw new InvalidOperationException("Preparation target or independent pin changed");
+                return Task.FromResult(new ApplicationPreparedVersion(zip,root,verified));
+            },
+            (path,version,hash,root,token)=>{
+                Interlocked.Increment(ref verifications);
+                if(path!=zip||version!=next||hash!=pin||root!=parent)throw new InvalidOperationException("Verification target changed");
+                return changed?verified with{PackageSha256=wrong}:verified;
+            },
+            ()=>true,(_,version)=>{confirmations++;return confirm&&version==next;},
+            executable=>{
+                if(executable!=Path.Combine(folder,"GUI","LenovoBIOSManager.exe"))
+                    throw new InvalidOperationException("Unexpected launch path");
+                Interlocked.Increment(ref starts); // fixture only, no process
+            });
+        var window=new ApplicationUpdateWindow(true,true,current,actions){ShowActivated=false,ShowInTaskbar=false,Width=900,Height=780};
+        try
+        {
+            window.Show();Pump();window.UpdateLayout();
+            IEnumerable<DependencyObject> Visuals(DependencyObject node)
+            {
+                yield return node;
+                for(int i=0;i<VisualTreeHelper.GetChildrenCount(node);i++)
+                    foreach(var child in Visuals(VisualTreeHelper.GetChild(node,i)))yield return child;
+            }
+            T Find<T>(string id) where T:DependencyObject=>Visuals(window).OfType<T>()
+                .Single(x=>System.Windows.Automation.AutomationProperties.GetAutomationId(x)==id);
+            var channel=Find<ComboBox>("ApplicationUpdateChannel");var check=Find<Button>("ApplicationUpdateCheck");
+            var digest=Find<TextBox>("ApplicationUpdatePin");var root=Find<TextBox>("ApplicationUpdateParent");
+            var prepare=Find<Button>("ApplicationUpdatePrepare");var restart=Find<Button>("ApplicationUpdateRestart");
+            var releaseInfo=Find<TextBlock>("ApplicationUpdateRelease");var status=Find<TextBlock>("ApplicationUpdateStatus");
+            void Click(Button button)=>button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            void SetPins(){digest.Text=pin;root.Text=parent;Pump();}
+            WaitFor(()=>checks==1&&check.IsEnabled,"explicit Updates window automatically checks current preview channel");
+            Assert((string)channel.SelectedItem=="preview"&&releaseInfo.Text.Contains(next)&&digest.Text==""&&!prepare.IsEnabled,
+                "published digest is metadata, never auto-filled as trusted approval");
+            root.Text=parent;digest.Text=wrong;Pump();
+            Assert(!prepare.IsEnabled&&preparations==0,"conflicting independent pin blocks guided download");
+            SetPins();Assert(prepare.IsEnabled&&!restart.IsEnabled,"pinned release can be prepared only");
+            Click(prepare);
+            WaitFor(()=>preparations==1&&restart.IsEnabled,"prepare verified side-by-side version");
+            Assert(starts==0&&verifications==0,"preparation never starts application");
+            root.Text=parent+"-other";Pump();
+            Assert(!restart.IsEnabled,"destination change invalidates prepared version");
+            root.Text=parent;channel.SelectedItem="stable";Pump();
+            Assert(!restart.IsEnabled&&digest.Text==""&&!prepare.IsEnabled,"channel change clears release and pin");
+            Click(check);WaitFor(()=>checks==2&&check.IsEnabled,"stable channel fixture");
+            Assert(!prepare.IsEnabled&&releaseInfo.Text.Contains("NoNewerRelease"),"no newer release blocks preparation");
+            channel.SelectedItem="preview";Pump();Click(check);
+            WaitFor(()=>checks==3&&check.IsEnabled,"return to preview channel");
+            SetPins();Click(prepare);WaitFor(()=>preparations==2&&restart.IsEnabled,"reprepare selected release");
+            Click(restart);Pump();
+            Assert(confirmations==1&&starts==0&&verifications==0,"declined switch never verifies or launches");
+            confirm=true;changed=true;Click(restart);
+            WaitFor(()=>verifications==1&&check.IsEnabled,"fresh installed verification fixture changed");
+            Assert(starts==0&&!restart.IsEnabled&&status.Text.Contains("verification failed"),
+                "changed installed tree cannot launch");
+            changed=false;Click(prepare);WaitFor(()=>preparations==3&&restart.IsEnabled,"prepare after verification failure");
+            Click(restart);WaitFor(()=>window.VersionStarted,"confirmed switch starts verified path fixture");
+            Assert(starts==1&&verifications==2&&confirmations==3,"exactly one confirmed process start after fresh verification");
+            Console.WriteLine("PASS: guided application update, automatic preview discovery, independent pin, side-by-side preparation and explicit verified switch.");
+        }
+        finally{if(window.IsLoaded)window.Close();}
     }
 
     private static void ExerciseDesktopSelection()

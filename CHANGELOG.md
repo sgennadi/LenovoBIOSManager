@@ -2,6 +2,7 @@
 
 ## 0.1.0-preview.7
 
+- Add guided application update discovery, independently pinned GitHub ZIP download, protected side-by-side staging and explicit full-file-verified version switch. Preview builds default to the preview channel. Preserve manual ZIP and rollback, existing versions and firmware-write guards.
 - Consolidate local Smart BIOS Update catalog, preflight, independent trust pins, pinned package download and fresh installer review in one guided window. Preserve explicit vendor review and final confirmation, revalidation and one-attempt guard; retain manual review paths and CLI.
 - Embed firmware history, pilot observations and deployment health as independent panes in one Dashboard; pause auto-refresh when hidden and preserve explicit import/acceptance and package-review gates.
 - Add layered live remote WMI/identity/vendor/BIOS diagnostics with separate full-read evidence, precise stage and HRESULT advice, and no change to established JSON reports.
