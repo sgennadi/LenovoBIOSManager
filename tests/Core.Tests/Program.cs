@@ -1759,7 +1759,7 @@ await DirectoryAccess.CheckPageAsync(rosterTargets,target=>{
     finally{Interlocked.Decrement(ref activeRosterChecks);}
 },observations.Add);
 Check(observations.Count==50&&observations.Count(o=>o.State=="Unknown")==2&&
-    observations.Select(o=>o.Target).Distinct().Count()==50&&peakRosterChecks<=8,
+    observations.Select(o=>o.Target).Distinct().Count()==50&&peakRosterChecks<=DirectoryAccess.MaxParallelism&&DirectoryAccess.MaxParallelism==7,
     "bounded page workers retain all results and reject mismatched observations");
 bool oversizeRoster=false;
 try{await DirectoryAccess.CheckPageAsync([..rosterTargets,"extra.example.invalid"],_=>throw new Exception("must not run"),_=>{});}

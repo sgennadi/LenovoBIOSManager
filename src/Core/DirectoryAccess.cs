@@ -4,7 +4,8 @@ public sealed record DirectoryAccessObservation(string Target,string State,strin
 
 public static class DirectoryAccess
 {
-    public const int MaxParallelism=8;
+    // Seven page workers leave one slot for an explicit priority BIOS read.
+    public const int MaxParallelism=7;
     public static string ClassifyFailure(int hresult,bool identityVerified)=>unchecked((uint)hresult) switch
     {
         0x80070005 or 0x80041003 or 0x80041062 or 0x8007052E or 0x8009030C=>"No access",
@@ -26,7 +27,7 @@ public static class DirectoryAccess
             .Any(value=>value.Contains(query.Trim(),StringComparison.OrdinalIgnoreCase));
     }
 
-    // At most one visible page, and eight workers. A cancellation stops
+    // At most one visible page, and seven workers. A cancellation stops
     // queued targets; synchronous WMI calls must finish. Results are advisory.
     public static async Task CheckPageAsync(IEnumerable<string> values,Func<string,DirectoryAccessObservation> probe,
         Action<DirectoryAccessObservation> report,CancellationToken cancellationToken=default)

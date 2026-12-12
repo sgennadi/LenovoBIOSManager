@@ -24,7 +24,7 @@ public static class ApplyAvailability
             var capability=AuthenticatedSettings.Inspect(inventory);
             if(!capability.Eligible)return capability.Detail;
         }
-        if(!choicesFromApi)return "Click Read choices. Only values explicitly returned by firmware can be applied.";
+        if(!choicesFromApi)return "Open the value list (Read choices). Only values explicitly returned by firmware can be applied.";
         if(desired is null)return "Select a new value reported by firmware.";
         var change=new Change(setting.Name,setting.Value,desired);
         return inventory.PasswordState==0?Policy.Validate(inventory,change,choices):

@@ -12,72 +12,82 @@ public partial class MainWindow : Window
     private Inventory? inventory;
     private bool busy;
     private bool writeAttempted;
-    private bool choicesFromApi;
-    public MainWindow()
+    private bool choicesFromApi,reopeningChoices;
+    private readonly Dictionary<string,ChoiceReport> choiceCache=new(StringComparer.Ordinal);
+    private readonly Func<Inventory,string,ChoiceReport> inspectChoices;
+    private readonly DirectoryInventoryView directoryView;
+    private bool Blocked=>busy||directoryView?.IsActive==true;
+    public MainWindow():this(null,null){}
+    internal MainWindow(DirectoryInventoryView? directory,Func<Inventory,string,ChoiceReport>? inspect)
     {
+        inspectChoices=inspect??provider.InspectChoices;
         InitializeComponent();
+        directoryView=directory??new DirectoryInventoryView(false,true,RemoteDomainSession.Controller??"auto");
+        DirectoryHost.Content=directoryView;
+        directoryView.ActivityChanged+=()=>SetBusy(busy);
+        directoryView.SessionChanged+=RefreshSessionInfo;
         Title="Lenovo BIOS Manager | "+ApplicationUpdates.CurrentVersion(System.Reflection.Assembly.GetExecutingAssembly());
         Icon=UiBrand.Icon;
         foreach(var (button,glyph) in new (Button,string)[]{
             (ScanButton,"\uE72C"),(FirmwareButton,"\uE896"),(DomainSessionButton,"\uE77B"),
-            (DirectoryButton,"\uE968"),(DashboardButton,"\uE9D9"),(AppUpdateButton,"\uE895"),
+            (LocalComputerButton,"\uE7F8"),(DashboardButton,"\uE9D9"),(AppUpdateButton,"\uE895"),
             (PilotDashboardButton,"\uE9F9"),(HealthButton,"\uE9D9"),(ClientSetupButton,"\uE713"),
             (PasswordButton,"\uE72E"),(WimButton,"\uE7F1"),(BootButton,"\uE7E8"),
-            (ProfileButton,"\uE8A5"),(CompareButton,"\uE8AB"),(ExportButton,"\uE74E"),
-            (ReadChoicesButton,"\uE8A5")})UiBrand.IconButton(button,glyph);
+            (ProfileButton,"\uE8A5"),(CompareButton,"\uE8AB"),(ExportButton,"\uE74E")})UiBrand.IconButton(button,glyph);
         RefreshSessionInfo();
         Activated+=(_,_)=>RefreshSessionInfo();
         ThemePicker.SelectedIndex=PreferenceStore.Theme switch{"Light"=>1,"Dark"=>2,_=>0};
         if(PreferenceStore.MainSize is { } size){Width=size.Width;Height=size.Height;}
-        Closing+=(_,_)=>{if(!busy)PreferenceStore.SaveSize(RestoreBounds.Width,RestoreBounds.Height);};
-        SetBusy(false); // Opening and selecting are not inventory requests.
-        Closing += (_,e) => { if (busy) { e.Cancel = true; Status.Text = "A WMI operation is running. Do not terminate during a write."; } };
+        LocalComputerName.Text=Environment.MachineName+" (local computer)";
+        SetBusy(false);
+        Closing+=(_,e)=>{
+            if(busy||!directoryView.CanClose){e.Cancel=true;Status.Text="An inventory or firmware operation is running. Finish it before closing.";return;}
+            PreferenceStore.SaveSize(RestoreBounds.Width,RestoreBounds.Height);
+        };
+        Closed+=(_,_)=>directoryView.Shutdown();
+        // No network/hardware request merely from opening the shell or selecting a tab.
     }
     private void RefreshSessionInfo()=>SessionInfo.Text=RemoteDomainSession.Description+" | "+BiosPasswordSession.Description+" | Version "+UiBrand.Version;
-    private void DomainSessionClick(object sender,RoutedEventArgs e)
+    private async void DomainSessionClick(object sender,RoutedEventArgs e)
     {
-        if(busy)return;
+        if(Blocked)return;
         var session=new RemoteDomainSessionWindow(){Owner=this};
-        if(session.ShowDialog()==true&&session.ConnectedController is string dc)
+        if(session.ShowDialog()==true)
         {
             RefreshSessionInfo();
-            new DirectoryInventoryWindow(dc){Owner=this}.ShowDialog();
+            Navigation.SelectedItem=ComputersTab;
+            await directoryView.ReloadSessionAsync(session.ConnectedController);
         }
         RefreshSessionInfo();
     }
+    private void NavigationChanged(object sender,SelectionChangedEventArgs e)
+    {
+        if(!ReferenceEquals(e.Source,Navigation)||directoryView is null)return;
+        if(Navigation.SelectedItem!=ComputersTab)directoryView.CancelQueuedChecks();
+    }
     private void SetBusy(bool value)
     {
-        busy = value;
-        ScanButton.IsEnabled = !busy;
-        BootButton.IsEnabled = !busy;
-        FirmwareButton.IsEnabled = !busy;
-        WimButton.IsEnabled = !busy;
-        DirectoryButton.IsEnabled = !busy;
-        DomainSessionButton.IsEnabled = !busy;
-        DashboardButton.IsEnabled = !busy;
-        ClientSetupButton.IsEnabled = !busy;
-        HealthButton.IsEnabled = !busy;
-        PilotDashboardButton.IsEnabled = !busy;
-        AppUpdateButton.IsEnabled = !busy;
-        ThemePicker.IsEnabled = !busy;
-        PasswordButton.IsEnabled = !busy;
-        ExportButton.IsEnabled = !busy && inventory?.Settings.Length > 0;
-        CompareButton.IsEnabled = !busy && inventory?.Settings.Length > 0;
-        ProfileButton.IsEnabled = !busy && inventory?.IsLenovo == true && inventory.Settings.Length > 0;
-        SettingsGrid.IsEnabled = !busy;
-        SearchBox.IsEnabled = !busy;
-        Choices.IsEnabled = !busy && Choices.Items.Count > 0;
+        busy=value;
+        bool idle=!Blocked;
+        Navigation.IsEnabled=!busy;
+        foreach(var button in new[]{ScanButton,LocalComputerButton,BootButton,FirmwareButton,WimButton,DomainSessionButton,
+            DashboardButton,ClientSetupButton,HealthButton,PilotDashboardButton,AppUpdateButton,PasswordButton})
+            button.IsEnabled=idle;
+        ThemePicker.IsEnabled=idle;
+        ExportButton.IsEnabled=idle&&inventory?.Settings.Length>0;
+        CompareButton.IsEnabled=idle&&inventory?.Settings.Length>0;
+        ProfileButton.IsEnabled=idle&&inventory?.IsLenovo==true&&inventory.Settings.Length>0;
+        SettingsGrid.IsEnabled=SearchBox.IsEnabled=idle;
         UpdateButtons();
     }
     private void UpdateButtons()
     {
-        if (SettingsGrid is null || ReadChoicesButton is null || ApplyButton is null || Choices is null) return;
+        if(SettingsGrid is null||ApplyButton is null||Choices is null)return;
         var selected = SettingsGrid.SelectedItem as Setting;
         bool api=inventory?.IsLenovo==true&&inventory.HasClass("Lenovo_GetBiosSelections");
-        ReadChoicesButton.Visibility=inventory is not null&&!api?Visibility.Collapsed:Visibility.Visible;
-        ReadChoicesButton.IsEnabled=!busy&&selected is not null&&api;
+        Choices.IsEnabled=!Blocked&&selected is not null&&(api||Choices.Items.Count>0);
         string? reason=ApplyAvailability.Reason(inventory,selected,Choices.SelectedItem as string,
-            Choices.Items.Cast<string>().ToArray(),choicesFromApi,WmiProvider.IsAdministrator(),busy,writeAttempted);
+            Choices.Items.Cast<string>().ToArray(),choicesFromApi,WmiProvider.IsAdministrator(),Blocked,writeAttempted);
         ApplyButton.IsEnabled=reason is null;
         string label=inventory?.PasswordState is uint mask&&mask!=0?"Apply with SVP":"Apply";
         if(!Equals(System.Windows.Automation.AutomationProperties.GetName(ApplyButton),label))
@@ -87,8 +97,12 @@ public partial class MainWindow : Window
     }
     private async Task ScanAsync()
     {
-        if (busy) return;
-        inventory = null; SettingsGrid.ItemsSource = null; SetBusy(true); Status.Text = "Reading local WMI...";
+        if(Blocked)return;
+        Navigation.SelectedItem=BiosTab;
+        inventory=null;choiceCache.Clear();SettingsGrid.ItemsSource=null;
+        LocalComputerName.Text=Environment.MachineName+" (local computer)";
+        DeviceInfo.Text="Reading local BIOS...";Capabilities.Text="";Diagnostics.Clear();
+        SetBusy(true);Status.Text="Reading local WMI...";
         try
         {
             PresentInventory(await Task.Run(provider.Scan));
@@ -98,7 +112,11 @@ public partial class MainWindow : Window
     }
     internal void PresentInventory(Inventory loaded)
     {
-            inventory=loaded;
+            // Never retain a selection or its authorization flag across a new scan.
+            SettingsGrid.SelectedItem=null;Choices.ItemsSource=null;choicesFromApi=false;
+            choiceCache.Clear();inventory=loaded;
+            Navigation.SelectedItem=BiosTab;
+            LocalComputerName.Text=Environment.MachineName+" (local) | "+loaded.Model+" | BIOS "+loaded.BiosVersion;
             DeviceInfo.Text = $"{inventory.Manufacturer} | {inventory.Model} {inventory.ProductName} | BIOS {inventory.BiosVersion}";
             Capabilities.Text = $"{inventory.Settings.Length} settings | {inventory.Classes.Length} WMI classes | {inventory.PasswordDescription} | {(WmiProvider.IsAdministrator()?"Administrator":"Read-only (not elevated)")}";
             var report=BiosCapabilities.Inspect(inventory);
@@ -111,14 +129,14 @@ public partial class MainWindow : Window
     }
     private void FirmwareClick(object sender,RoutedEventArgs e)
     {
-        if(busy)return;
+        if(Blocked)return;
         var dialog=new FirmwareUpdateWindow(!writeAttempted){Owner=this};
         dialog.ShowDialog();
         if(dialog.LaunchAttempted){writeAttempted=true;Close();}
     }
     private async void PasswordClick(object sender,RoutedEventArgs e)
     {
-        if(busy)return;
+        if(Blocked)return;
         var dialog=new BiosPasswordSessionWindow(allowRotation:!writeAttempted){Owner=this};
         dialog.ShowDialog();
         RefreshSessionInfo();
@@ -126,33 +144,33 @@ public partial class MainWindow : Window
     }
     private async void ProfileClick(object sender,RoutedEventArgs e)
     {
-        if(busy||inventory is null)return;
+        if(Blocked||inventory is null)return;
         var dialog=new SmartProfileWindow(inventory,!writeAttempted){Owner=this};
         dialog.ShowDialog();
         if(dialog.WriteAttempted){writeAttempted=true;await ScanAsync();Status.Text="Profile operation attempted. Verify firmware before further writes.";}
     }
     private void AppUpdateClick(object sender,RoutedEventArgs e)
     {
-        if(busy)return;
+        if(Blocked)return;
         var dialog=new ApplicationUpdateWindow(!writeAttempted){Owner=this};
         dialog.ShowDialog();
         if(dialog.VersionStarted)Close();
     }
     private void PilotDashboardClick(object sender,RoutedEventArgs e)
     {
-        if(!busy)new PilotDashboardWindow(){Owner=this}.ShowDialog();
+        if(!Blocked)new PilotDashboardWindow(){Owner=this}.ShowDialog();
     }
     private void HealthClick(object sender,RoutedEventArgs e)
     {
-        if(!busy)new DeploymentHealthWindow(){Owner=this}.ShowDialog();
+        if(!Blocked)new DeploymentHealthWindow(){Owner=this}.ShowDialog();
     }
     private void ClientSetupClick(object sender,RoutedEventArgs e)
     {
-        if(!busy)new FirmwareClientSetupWindow(){Owner=this}.ShowDialog();
+        if(!Blocked)new FirmwareClientSetupWindow(){Owner=this}.ShowDialog();
     }
     private void DashboardClick(object sender,RoutedEventArgs e)
     {
-        if(!busy)new FirmwareDashboardWindow(){Owner=this}.ShowDialog();
+        if(!Blocked)new FirmwareDashboardWindow(){Owner=this}.ShowDialog();
     }
     private void ThemeChanged(object sender,SelectionChangedEventArgs e)
     {
@@ -161,19 +179,19 @@ public partial class MainWindow : Window
         App.ApplyTheme(theme);
         if(!PreferenceStore.SaveTheme(theme))Status.Text=PreferenceStore.LastError??"Theme changed for this session only.";
     }
-    private void DirectoryClick(object sender,RoutedEventArgs e)
+    private void LocalComputerClick(object sender,RoutedEventArgs e)
     {
-        if(busy)return;
-        new DirectoryInventoryWindow(){Owner=this}.ShowDialog();
+        if(Blocked)return;
+        Navigation.SelectedItem=BiosTab;
     }
     private void WimClick(object sender,RoutedEventArgs e)
     {
-        if(busy)return;
+        if(Blocked)return;
         new WimPreparationWindow(){Owner=this}.ShowDialog();
     }
     private async void BootClick(object sender,RoutedEventArgs e)
     {
-        if(busy)return;
+        if(Blocked)return;
         SetBusy(true);Status.Text="Reading firmware boot variables...";
         try
         {
@@ -205,26 +223,52 @@ public partial class MainWindow : Window
             {
                 var options=DesktopOptions.Read(s);
                 Choices.ItemsSource=options?.Values??LegacyChoices.Read(s.Raw);
-                Choices.IsEnabled=!busy&&Choices.Items.Count>0;
+                Choices.IsEnabled=!Blocked&&Choices.Items.Count>0;
+            }
+            else if(choiceCache.TryGetValue(s.Name,out var cached))
+            {
+                choicesFromApi=cached.EligibleForPilot;
+                Choices.ItemsSource=cached.Choices;
             }
         }
         else SelectedInfo.Text="Select a setting to inspect.";
         UpdateButtons();
     }
     private void ChoiceChanged(object sender,SelectionChangedEventArgs e) => UpdateButtons();
-    private async void ChoicesClick(object sender,RoutedEventArgs e)
+    private async void ChoicesOpened(object sender,EventArgs e)
     {
-        if (busy || inventory is null || !inventory.HasClass("Lenovo_GetBiosSelections") || SettingsGrid.SelectedItem is not Setting selected) return;
+        if(reopeningChoices||Blocked||inventory is null||!inventory.IsLenovo||
+            !inventory.HasClass("Lenovo_GetBiosSelections")||SettingsGrid.SelectedItem is not Setting selected)return;
+        if(choiceCache.ContainsKey(selected.Name))return;
         var current=inventory;
         choicesFromApi=false;
-        SetBusy(true); Choices.ItemsSource=null; Status.Text="Reading firmware choices...";
-        try { var report=await Task.Run(()=>provider.InspectChoices(current,selected.Name)); choicesFromApi=report.EligibleForPilot; Choices.ItemsSource=report.Choices; Status.Text=$"{report.Source}: {report.Note}"; }
-        catch(Exception ex){Status.Text=$"Selection query failed: {ex.Message}";}
-        finally {SetBusy(false);}
+        Choices.IsDropDownOpen=false;
+        SetBusy(true);Choices.ItemsSource=null;Status.Text="Reading firmware choices...";
+        bool open=false;
+        try
+        {
+            var report=await Task.Run(()=>inspectChoices(current,selected.Name));
+            if(!ReferenceEquals(current,inventory)||!Equals(SettingsGrid.SelectedItem,selected))return;
+            // Cache only successful explicit API results, within this exact inventory.
+            if(report.EligibleForPilot&&report.Choices.Length>0)
+                choiceCache[selected.Name]=report;
+            choicesFromApi=report.EligibleForPilot;
+            Choices.ItemsSource=report.Choices;
+            Status.Text=$"{report.Source}: {report.Note}";
+            open=report.Choices.Length>0;
+        }
+        catch(Exception ex){Status.Text=$"Selection query failed: {ex.GetType().Name}.";}
+        finally{SetBusy(false);}
+        if(open&&!Blocked&&ReferenceEquals(current,inventory)&&Equals(SettingsGrid.SelectedItem,selected))
+        {
+            reopeningChoices=true;
+            try{Choices.IsDropDownOpen=true;}
+            finally{reopeningChoices=false;}
+        }
     }
     private async void CompareClick(object sender,RoutedEventArgs e)
     {
-        if (inventory is null || busy) return;
+        if (inventory is null || Blocked) return;
         var dialog = new OpenFileDialog { Filter = "JSON inventory (*.json)|*.json", CheckFileExists = true, Multiselect = false };
         if (dialog.ShowDialog(this) != true) return;
         var current = inventory;
@@ -241,7 +285,7 @@ public partial class MainWindow : Window
     }
     private void ExportClick(object sender,RoutedEventArgs e)
     {
-        if (inventory is null || busy) return;
+        if (inventory is null || Blocked) return;
         var dialog=new SaveFileDialog{Filter="JSON inventory (*.json)|*.json",FileName=$"BIOS-{DateTime.Now:yyyyMMdd-HHmmss}.json",AddExtension=true,OverwritePrompt=true};
         if(dialog.ShowDialog(this)!=true)return;
         try { Codec.WriteInventory(dialog.FileName,inventory); Status.Text=$"Exported: {dialog.FileName}"; }
@@ -249,7 +293,7 @@ public partial class MainWindow : Window
     }
     private async void ApplyClick(object sender,RoutedEventArgs e)
     {
-        if(busy||writeAttempted||!ApplyButton.IsEnabled||inventory is null||!WmiProvider.IsAdministrator()||
+        if(Blocked||writeAttempted||!ApplyButton.IsEnabled||inventory is null||!WmiProvider.IsAdministrator()||
             SettingsGrid.SelectedItem is not Setting selected||Choices.SelectedItem is not string value)return;
         bool desktop=DesktopSettingPolicy.IsCandidate(inventory);
         if(!desktop&&!choicesFromApi)return;
