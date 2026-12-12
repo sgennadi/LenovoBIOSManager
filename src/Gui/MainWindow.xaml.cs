@@ -16,7 +16,8 @@ public partial class MainWindow : Window
     private readonly Dictionary<string,ChoiceReport> choiceCache=new(StringComparer.Ordinal);
     private readonly Func<Inventory,string,ChoiceReport> inspectChoices;
     private readonly DirectoryInventoryView directoryView;
-    private bool Blocked=>busy||directoryView?.IsActive==true;
+    private readonly DashboardWorkspace dashboard;
+    private bool Blocked=>busy||directoryView?.IsActive==true||dashboard?.IsActive==true;
     public MainWindow():this(null,null){}
     internal MainWindow(DirectoryInventoryView? directory,Func<Inventory,string,ChoiceReport>? inspect)
     {
@@ -26,12 +27,14 @@ public partial class MainWindow : Window
         DirectoryHost.Content=directoryView;
         directoryView.ActivityChanged+=()=>SetBusy(busy);
         directoryView.SessionChanged+=RefreshSessionInfo;
+        dashboard=new DashboardWorkspace();
+        DashboardHost.Content=dashboard;
+        dashboard.ActivityChanged+=()=>SetBusy(busy);
         Title="Lenovo BIOS Manager | "+ApplicationUpdates.CurrentVersion(System.Reflection.Assembly.GetExecutingAssembly());
         Icon=UiBrand.Icon;
         foreach(var (button,glyph) in new (Button,string)[]{
             (ScanButton,"\uE72C"),(FirmwareButton,"\uE896"),(DomainSessionButton,"\uE77B"),
-            (LocalComputerButton,"\uE7F8"),(DashboardButton,"\uE9D9"),(AppUpdateButton,"\uE895"),
-            (PilotDashboardButton,"\uE9F9"),(HealthButton,"\uE9D9"),(ClientSetupButton,"\uE713"),
+            (LocalComputerButton,"\uE7F8"),(AppUpdateButton,"\uE895"),
             (PasswordButton,"\uE72E"),(WimButton,"\uE7F1"),(BootButton,"\uE7E8"),
             (ProfileButton,"\uE8A5"),(CompareButton,"\uE8AB"),(ExportButton,"\uE74E")})UiBrand.IconButton(button,glyph);
         RefreshSessionInfo();
@@ -41,10 +44,10 @@ public partial class MainWindow : Window
         LocalComputerName.Text=Environment.MachineName+" (local computer)";
         SetBusy(false);
         Closing+=(_,e)=>{
-            if(busy||!directoryView.CanClose){e.Cancel=true;Status.Text="An inventory or firmware operation is running. Finish it before closing.";return;}
+            if(busy||!directoryView.CanClose||dashboard.IsActive){e.Cancel=true;Status.Text="An inventory or firmware operation is running. Finish it before closing.";return;}
             PreferenceStore.SaveSize(RestoreBounds.Width,RestoreBounds.Height);
         };
-        Closed+=(_,_)=>directoryView.Shutdown();
+        Closed+=(_,_)=>{directoryView.Shutdown();dashboard.Shutdown();};
         // No network/hardware request merely from opening the shell or selecting a tab.
     }
     private void RefreshSessionInfo()=>SessionInfo.Text=RemoteDomainSession.Description+" | "+BiosPasswordSession.Description+" | Version "+UiBrand.Version;
@@ -70,8 +73,12 @@ public partial class MainWindow : Window
         busy=value;
         bool idle=!Blocked;
         Navigation.IsEnabled=!busy;
+        directoryView.IsEnabled=!busy&&!dashboard.IsActive;
+        dashboard.IsEnabled=!busy&&!directoryView.IsActive;
+        foreach(TabItem page in Navigation.Items)
+            page.IsEnabled=!dashboard.IsActive||ReferenceEquals(page,DashboardTab);
         foreach(var button in new[]{ScanButton,LocalComputerButton,BootButton,FirmwareButton,WimButton,DomainSessionButton,
-            DashboardButton,ClientSetupButton,HealthButton,PilotDashboardButton,AppUpdateButton,PasswordButton})
+            AppUpdateButton,PasswordButton})
             button.IsEnabled=idle;
         ThemePicker.IsEnabled=idle;
         ExportButton.IsEnabled=idle&&inventory?.Settings.Length>0;
@@ -155,22 +162,6 @@ public partial class MainWindow : Window
         var dialog=new ApplicationUpdateWindow(!writeAttempted){Owner=this};
         dialog.ShowDialog();
         if(dialog.VersionStarted)Close();
-    }
-    private void PilotDashboardClick(object sender,RoutedEventArgs e)
-    {
-        if(!Blocked)new PilotDashboardWindow(){Owner=this}.ShowDialog();
-    }
-    private void HealthClick(object sender,RoutedEventArgs e)
-    {
-        if(!Blocked)new DeploymentHealthWindow(){Owner=this}.ShowDialog();
-    }
-    private void ClientSetupClick(object sender,RoutedEventArgs e)
-    {
-        if(!Blocked)new FirmwareClientSetupWindow(){Owner=this}.ShowDialog();
-    }
-    private void DashboardClick(object sender,RoutedEventArgs e)
-    {
-        if(!Blocked)new FirmwareDashboardWindow(){Owner=this}.ShowDialog();
     }
     private void ThemeChanged(object sender,SelectionChangedEventArgs e)
     {

@@ -1772,6 +1772,34 @@ using(var rosterCancellation=new CancellationTokenSource())
     Check(calls==0,"cancelled page does not start any WMI observation");
 }
 
+
+var diagNow=DateTimeOffset.UtcNow;
+var diagStart=new RemoteDiagnostic(diagNow){Target=RemoteCheck.Confirmed};
+var diagDenied=diagStart.Failed(RemoteLayer.WindowsWmi,@"root\cimv2: connect",unchecked((int)0x80070005));
+Check(diagDenied.WindowsWmi==RemoteCheck.Denied&&diagDenied.Identity==RemoteCheck.NotTested&&
+    diagDenied.BiosSettings==RemoteCheck.NotTested&&diagDenied.Recommendation.Contains("DCOM remote access"),
+    "diagnostic distinguishes connection denial from untested identity and settings");
+var diagNamespace=diagStart with{WindowsWmi=RemoteCheck.Confirmed,Identity=RemoteCheck.Confirmed,
+    Manufacturer=RemoteMaker.Lenovo,LenovoNamespace=RemoteCheck.Confirmed};
+Check(diagNamespace.BiosLabel=="Not tested"&&diagNamespace.Recommendation.Contains("Read BIOS"),
+    "namespace success alone does not establish BIOS read access");
+var diagMeta=diagNamespace.Failed(RemoteLayer.Metadata,@"root\wmi: discover classes",unchecked((int)0x80041010));
+var diagSettings=diagMeta.Failed(RemoteLayer.BiosSettings,@"root\wmi: query Lenovo_BiosSetting",unchecked((int)0x80041003));
+Check(diagSettings.WindowsWmi==RemoteCheck.Confirmed&&diagSettings.LenovoNamespace==RemoteCheck.Confirmed&&
+    diagSettings.BiosLabel=="Access denied"&&diagSettings.FailureLayer==RemoteLayer.BiosSettings&&
+    diagSettings.Recommendation.Contains("Remote Enable"),"settings refusal after namespace success takes priority over metadata issue");
+var diagReadable=diagNamespace with{BiosSettings=RemoteCheck.Confirmed};
+Check(diagReadable.BiosLabel=="Readable"&&diagReadable.Detail.Contains("Network reachability was not tested independently")&&
+    diagReadable.Recommendation.Contains("Remote changes are not supported"),"readable settings do not claim network or write approval");
+var diagMismatch=diagStart with{WindowsWmi=RemoteCheck.Confirmed,Identity=RemoteCheck.Mismatch};
+Check(diagMismatch.Manufacturer==RemoteMaker.NotTested&&diagMismatch.Recommendation.Contains("actual Windows hostname"),"mismatched identity does not infer vendor");
+var diagBlocked=new RemoteDiagnostic(diagNow){Target=RemoteCheck.Blocked};
+Check(diagBlocked.WindowsWmi==RemoteCheck.NotTested&&diagBlocked.Recommendation.Contains("No WMI connection was attempted"),"invalid target stays untested");
+var diagReport=new RemoteInventoryReport("Unavailable","Fixture","pc01.example.invalid"){Diagnostic=diagDenied};
+var diagObservation=new DirectoryAccessObservation("pc01.example.invalid","No access","Fixture",diagNow){Diagnostic=diagDenied};
+Check(!System.Text.Json.JsonSerializer.Serialize(diagReport,Codec.Json).Contains("Diagnostic")&&
+    !System.Text.Json.JsonSerializer.Serialize(diagObservation,Codec.Json).Contains("Diagnostic"),"live diagnostic evidence does not change serialized legacy report schemas");
+
 if(OperatingSystem.IsWindows())BiosSimulatorTests.Run(Check);
 Console.WriteLine($"{tests} tests passed (simulated provider; no actual BIOS access).");
 sealed class Fake(Inventory inventory,string[] choices):IBiosProvider

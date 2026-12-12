@@ -9,7 +9,7 @@ using LenovoBiosManager.Core;
 
 namespace LenovoBiosManager.Gui;
 
-internal sealed class FirmwareDashboardWindow:Window
+internal sealed class FirmwareDashboardView:DashboardPane
 {
     private FirmwareDashboardSnapshot? snapshot;
     private FirmwareWaveJob? job;private string? jobHash;
@@ -28,11 +28,11 @@ internal sealed class FirmwareDashboardWindow:Window
     private readonly CheckBox autoRefresh=new(){Content="Auto refresh (60 s)",VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,8,4)};
     private readonly DispatcherTimer refreshTimer=new(){Interval=TimeSpan.FromSeconds(60)};
     private readonly Button remember=Btn("Remember folder"),forget=Btn("Forget saved folder");
-    public FirmwareDashboardWindow()
+    internal FirmwareDashboardView(bool embedded=true)
     {
-        Title="Firmware Dashboard";Width=1120;Height=760;MinWidth=640;MinHeight=500;
-        WindowStartupLocation=WindowStartupLocation.CenterOwner;UseLayoutRounding=true;FontSize=13;
-        var root=new Grid{Margin=new Thickness(14)};
+        UseLayoutRounding=true;FontSize=13;
+        close.Visibility=embedded?Visibility.Collapsed:Visibility.Visible;
+        var root=new Grid{Margin=new Thickness(embedded?6:14)};
         foreach(var h in new[]{GridLength.Auto,GridLength.Auto,new GridLength(1,GridUnitType.Star),GridLength.Auto})
             root.RowDefinitions.Add(new RowDefinition{Height=h});
         var head=new StackPanel();
@@ -62,34 +62,52 @@ internal sealed class FirmwareDashboardWindow:Window
         var footer=new StackPanel();footer.Children.Add(status);footer.Children.Add(progress);
         var actions=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right};actions.Children.Add(setup);actions.Children.Add(export);actions.Children.Add(close);
         footer.Children.Add(actions);Grid.SetRow(footer,3);root.Children.Add(footer);Content=root;
-        browse.Click+=(_,_)=>{var picker=new OpenFolderDialog{Title="Choose central firmware JSON report folder"};if(picker.ShowDialog(this)==true)folder.Text=picker.FolderName;};
+        browse.Click+=(_,_)=>{var picker=new OpenFolderDialog{Title="Choose central firmware JSON report folder"};if(WithPausedRefresh(()=>picker.ShowDialog(DialogOwner))==true)folder.Text=picker.FolderName;};
         folder.TextChanged+=(_,_)=>{autoRefresh.IsChecked=false;Invalidate();Update();};pin.TextChanged+=(_,_)=>Update();
         remember.Click+=(_,_)=>{status.Text=PreferenceStore.SaveFolder(folder.Text.Trim())?"Folder remembered; no automatic connection on next launch.":PreferenceStore.LastError??"Folder not saved.";};
         forget.Click+=(_,_)=>{status.Text=PreferenceStore.ForgetFolder()?"Saved folder forgotten.":PreferenceStore.LastError??"Folder not cleared.";};
         loadJob.Click+=async(_,_)=>await LoadJobAsync();clearJob.Click+=(_,_)=>{job=null;jobHash=null;pin.Clear();Invalidate();Update();};
         refresh.Click+=async(_,_)=>await RefreshAsync();
-        autoRefresh.Checked+=(_,_)=>refreshTimer.Start();
-        autoRefresh.Unchecked+=(_,_)=>refreshTimer.Stop();
-        refreshTimer.Tick+=async(_,_)=>{if(!busy&&!string.IsNullOrWhiteSpace(folder.Text))await RefreshAsync();};
+        autoRefresh.Checked+=(_,_)=>SyncTimer();
+        autoRefresh.Unchecked+=(_,_)=>SyncTimer();
+        refreshTimer.Tick+=async(_,_)=>{if(CanAutoRefresh)await RefreshAsync();};
         cancel.Click+=(_,_)=>{autoRefresh.IsChecked=false;operation?.Cancel();status.Text="Cancelling import...";Update();};
         export.Click+=async(_,_)=>await ExportAsync();
         setup.Click+=(_,_)=>{
             if(busy)return;
-            refreshTimer.Stop();
-            try{new FirmwareInfrastructureWindow(){Owner=this}.ShowDialog();}
-            finally{if(autoRefresh.IsChecked==true)refreshTimer.Start();}
+            WithPausedRefresh(()=>new FirmwareInfrastructureWindow(){Owner=DialogOwner}.ShowDialog());
         };
-        close.Click+=(_,_)=>Close();
+        close.Click+=(_,_)=>DialogOwner.Close();
         search.TextChanged+=(_,_)=>ApplyFilter();filter.SelectionChanged+=(_,_)=>ApplyFilter();
         devices.SelectionChanged+=(_,_)=>ShowDevice();history.SelectionChanged+=(_,_)=>{
             if(history.SelectedItem is FirmwareDashboardEvent e)status.Text=e.Report.Status+": "+e.Report.Message;
         };
-        Closing+=(_,e)=>{if(busy)e.Cancel=true;};
-        Closed+=(_,_)=>refreshTimer.Stop();
+        IsVisibleChanged+=(_,_)=>SyncTimer();
+        IsEnabledChanged+=(_,_)=>SyncTimer();
+        Loaded+=(_,_)=>SyncTimer();
+        Unloaded+=(_,_)=>refreshTimer.Stop();
+        SetId(folder,"FirmwareReportFolder");SetId(refresh,"ImportFirmwareReports");
+        SetId(summary,"FirmwareReportSummary");SetId(autoRefresh,"FirmwareAutoRefresh");
         folder.Text=PreferenceStore.ReportFolder;
         Invalidate();Update();
         if(folder.Text.Length>0)status.Text="Remembered folder loaded. Select Refresh reports to connect.";
     }
+    private bool modal;
+    private bool CanAutoRefresh=>!modal&&!busy&&IsLoaded&&IsVisible&&IsEnabled&&autoRefresh.IsChecked==true&&
+        !string.IsNullOrWhiteSpace(folder.Text);
+    internal bool AutoRefreshRunning=>refreshTimer.IsEnabled;
+    private void SyncTimer()
+    {
+        if(CanAutoRefresh){if(!refreshTimer.IsEnabled)refreshTimer.Start();}
+        else refreshTimer.Stop();
+    }
+    private T WithPausedRefresh<T>(Func<T> action)
+    {
+        modal=true;SyncTimer();
+        try{return action();}
+        finally{modal=false;SyncTimer();}
+    }
+    internal override void Shutdown(){refreshTimer.Stop();base.Shutdown();}
     private static Button Btn(string value)=>new(){Content=value,Padding=new Thickness(10,5,10,5),Margin=new Thickness(0,0,6,4)};
     private static DataGrid GridFor()=>new(){AutoGenerateColumns=false,IsReadOnly=true,CanUserAddRows=false,
         EnableRowVirtualization=true,EnableColumnVirtualization=true,SelectionMode=DataGridSelectionMode.Single};
@@ -118,6 +136,7 @@ internal sealed class FirmwareDashboardWindow:Window
         autoRefresh.IsEnabled=idle&&!string.IsNullOrWhiteSpace(folder.Text);
         export.IsEnabled=idle&&snapshot is not null;cancel.IsEnabled=operation is not null&&!operation.IsCancellationRequested;
         progress.IsIndeterminate=busy;
+        SetActivity(busy);SyncTimer();
     }
     private void ApplyFilter()
     {
@@ -147,7 +166,7 @@ internal sealed class FirmwareDashboardWindow:Window
         if(busy||!WimReadiness.IsSha256(pin.Text.Trim()))return;
         string expected=pin.Text.Trim();
         var picker=new OpenFileDialog{Filter="Firmware job (*.json)|*.json",CheckFileExists=true};
-        if(picker.ShowDialog(this)!=true)return;
+        if(WithPausedRefresh(()=>picker.ShowDialog(DialogOwner))!=true)return;
         busy=true;Update();
         try{job=await Task.Run(()=>FirmwareWaveJobs.LoadForReporting(picker.FileName,expected,DateTimeOffset.UtcNow));
             jobHash=expected.ToUpperInvariant();Invalidate();status.Text="Pinned historical job loaded. Refresh reports.";}
@@ -177,7 +196,7 @@ internal sealed class FirmwareDashboardWindow:Window
         if(busy||snapshot is null)return;
         var data=snapshot;
         var picker=new SaveFileDialog{Filter="JSON dashboard (*.json)|*.json",AddExtension=true,FileName="Firmware-Dashboard-"+DateTime.UtcNow.ToString("yyyyMMdd-HHmmss")+".json"};
-        if(picker.ShowDialog(this)!=true)return;
+        if(WithPausedRefresh(()=>picker.ShowDialog(DialogOwner))!=true)return;
         busy=true;Update();
         try
         {
@@ -188,4 +207,10 @@ internal sealed class FirmwareDashboardWindow:Window
         catch(Exception ex){status.Text="Export failed: "+ex.Message;}
         finally{busy=false;Update();}
     }
+}
+
+// Retained compatibility host; the primary application embeds the same pane.
+internal sealed class FirmwareDashboardWindow:DashboardPaneWindow
+{
+    public FirmwareDashboardWindow():base(new FirmwareDashboardView(false),"Firmware Dashboard",1120,760,640,500){}
 }

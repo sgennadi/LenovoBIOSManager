@@ -2,6 +2,8 @@
 
 ## 0.1.0-preview.7
 
+- Embed firmware history, pilot observations and deployment health as independent panes in one Dashboard; pause auto-refresh when hidden and preserve explicit import/acceptance and package-review gates.
+- Add layered live remote WMI/identity/vendor/BIOS diagnostics with separate full-read evidence, precise stage and HRESULT advice, and no change to established JSON reports.
 - Embed the AD inventory workspace in a six-section main shell with a pinned local computer and grouped credentials, reporting, infrastructure and media operations.
 - Remove the separate Read choices action; load explicit choices when the list opens and cache successful results only until a new inventory.
 - Prioritize single-device BIOS reads over queued page observations, reserve one of eight slots, and show structured remote settings separately from local writable state.

@@ -8,7 +8,7 @@ using LenovoBiosManager.Core;
 
 namespace LenovoBiosManager.Gui;
 
-internal sealed class PilotDashboardWindow:Window
+internal sealed class PilotDashboardView:DashboardPane
 {
     private PilotDashboardSnapshot? snapshot;
     private CancellationTokenSource? operation;
@@ -22,15 +22,15 @@ internal sealed class PilotDashboardWindow:Window
         export=Btn("Export JSON..."),acceptance=Btn("Pilot acceptance..."),close=Btn("Close");
     private readonly DataGrid reports=GridFor(),models=GridFor(),issues=GridFor();
     private readonly TextBox detail=new(){IsReadOnly=true,TextWrapping=TextWrapping.Wrap,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,MinHeight=55};
-    public PilotDashboardWindow()
+    internal PilotDashboardView(bool embedded=true)
     {
-        Title="Pilot Results Dashboard";Width=1060;Height=700;MinWidth=640;MinHeight=480;
-        WindowStartupLocation=WindowStartupLocation.CenterOwner;UseLayoutRounding=true;FontSize=13;
-        var root=new Grid{Margin=new Thickness(14)};
+        UseLayoutRounding=true;FontSize=13;
+        close.Visibility=embedded?Visibility.Collapsed:Visibility.Visible;
+        var root=new Grid{Margin=new Thickness(embedded?6:14)};
         foreach(var h in new[]{GridLength.Auto,GridLength.Auto,new GridLength(1,GridUnitType.Star),GridLength.Auto})
             root.RowDefinitions.Add(new RowDefinition{Height=h});
         var head=new StackPanel();
-        head.Children.Add(new TextBlock{Text=Title,FontSize=24,FontWeight=FontWeights.SemiBold});
+        head.Children.Add(new TextBlock{Text="Pilot Results",FontSize=22,FontWeight=FontWeights.SemiBold});
         head.Children.Add(new TextBlock{Text="Unsigned report observations, not unique computers or approval for Stable.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,4,0,6)});
         var path=new DockPanel();DockPanel.SetDock(browse,Dock.Right);path.Children.Add(browse);path.Children.Add(folder);head.Children.Add(path);
         head.Children.Add(summary);root.Children.Add(head);
@@ -56,16 +56,16 @@ internal sealed class PilotDashboardWindow:Window
         var footer=new StackPanel();footer.Children.Add(status);
         var actions=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right};actions.Children.Add(acceptance);actions.Children.Add(export);actions.Children.Add(close);footer.Children.Add(actions);
         Grid.SetRow(footer,3);root.Children.Add(footer);Content=root;
-        browse.Click+=(_,_)=>{var picker=new OpenFolderDialog{Title="Choose dedicated pilot report folder"};if(picker.ShowDialog(this)==true)folder.Text=picker.FolderName;};
+        browse.Click+=(_,_)=>{var picker=new OpenFolderDialog{Title="Choose dedicated pilot report folder"};if(picker.ShowDialog(DialogOwner)==true)folder.Text=picker.FolderName;};
         folder.TextChanged+=(_,_)=>{snapshot=null;UpdateView();status.Text="Select Import reports.";Update();};
         refresh.Click+=async(_,_)=>await ImportAsync();
         cancel.Click+=(_,_)=>{operation?.Cancel();status.Text="Cancelling import...";Update();};
         export.Click+=async(_,_)=>await ExportAsync();
-        acceptance.Click+=(_,_)=>{if(!busy)new PilotAcceptanceWindow(){Owner=this}.ShowDialog();};
-        close.Click+=(_,_)=>Close();
+        acceptance.Click+=(_,_)=>{if(!busy)new PilotAcceptanceWindow(){Owner=DialogOwner}.ShowDialog();};
+        close.Click+=(_,_)=>DialogOwner.Close();
         kind.SelectionChanged+=(_,_)=>ApplyFilter();filter.SelectionChanged+=(_,_)=>ApplyFilter();search.TextChanged+=(_,_)=>ApplyFilter();
         reports.SelectionChanged+=(_,_)=>ShowDetails();
-        Closing+=(_,e)=>{if(busy)e.Cancel=true;};
+        SetId(folder,"PilotReportFolder");SetId(refresh,"ImportPilotReports");SetId(summary,"PilotReportSummary");
         UpdateView();Update();status.Text="Choose a dedicated folder and import. No automatic network connection.";
     }
     private static Button Btn(string title)=>new(){Content=title,Padding=new Thickness(10,5,10,5),Margin=new Thickness(0,0,6,4)};
@@ -85,6 +85,7 @@ internal sealed class PilotDashboardWindow:Window
         refresh.IsEnabled=!busy&&!string.IsNullOrWhiteSpace(folder.Text);
         export.IsEnabled=!busy&&snapshot is not null;
         cancel.IsEnabled=operation is not null&&!operation.IsCancellationRequested;
+        SetActivity(busy);
     }
     private void UpdateView()
     {
@@ -127,7 +128,7 @@ internal sealed class PilotDashboardWindow:Window
         var data=snapshot;
         var picker=new SaveFileDialog{Filter="JSON snapshot (*.json)|*.json",AddExtension=true,
             FileName="Pilot-Dashboard-"+DateTime.UtcNow.ToString("yyyyMMdd-HHmmss")+".json"};
-        if(picker.ShowDialog(this)!=true)return;
+        if(picker.ShowDialog(DialogOwner)!=true)return;
         busy=true;Update();
         try
         {
@@ -138,4 +139,10 @@ internal sealed class PilotDashboardWindow:Window
         catch(Exception ex){status.Text="Export failed ("+ex.GetType().Name+"). Existing files are not overwritten.";}
         finally{busy=false;Update();}
     }
+}
+
+// Retained compatibility host; the primary application embeds the same pane.
+internal sealed class PilotDashboardWindow:DashboardPaneWindow
+{
+    public PilotDashboardWindow():base(new PilotDashboardView(false),"Pilot Results Dashboard",1060,700,640,480){}
 }

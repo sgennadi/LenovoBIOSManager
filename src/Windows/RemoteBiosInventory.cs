@@ -48,9 +48,10 @@ public static partial class RemoteBiosInventory
         if(text.Length>16384)throw new InvalidDataException("Remote property exceeds size limit.");
         return text;
     }
+    private static int ErrorCode(Exception exception)=>exception is ManagementException management?(int)management.ErrorCode:exception.HResult;
     private static string Failure(string stage,Exception exception)
     {
-        int code=exception is ManagementException management?(int)management.ErrorCode:exception.HResult;
+        int code=ErrorCode(exception);
         return RemoteWmiDiagnostics.Describe(stage,code)+" ("+exception.GetType().Name+")";
     }
     // A lightweight status observation: authenticate, verify Windows identity,
@@ -72,32 +73,55 @@ public static partial class RemoteBiosInventory
     }
     private static DirectoryAccessObservation ProbeAccessCore(string target,RemoteDomainCredential? credential)
     {
-        DirectoryAccessObservation Result(string state,string detail)=>new(target,state,detail,DateTimeOffset.UtcNow);
+        var evidence=new RemoteDiagnostic(DateTimeOffset.UtcNow);
+        DirectoryAccessObservation Result(string state,string detail)
+        {
+            var now=DateTimeOffset.UtcNow;
+            return new(target,state,detail,now){Diagnostic=evidence with{CheckedUtc=now}};
+        }
         if(!DirectoryInventoryPolicy.ValidFqdn(target)||credential is not null&&!credential.Account.Allows(target))
+        {
+            evidence=evidence with{Target=RemoteCheck.Blocked};
             return Result("Not eligible","Target outside the selected credential scope. No WMI query attempted.");
+        }
+        evidence=evidence with{Target=RemoteCheck.Confirmed};
         string stage=@"root\cimv2: connect";
+        RemoteLayer layer=RemoteLayer.WindowsWmi;
         bool identityVerified=false;
         try
         {
             var cim=Scope(target,@"root\cimv2",credential);
-            stage=@"root\cimv2: query Windows identity";
+            evidence=evidence with{WindowsWmi=RemoteCheck.Confirmed};
+            layer=RemoteLayer.Identity;stage=@"root\cimv2: query Windows identity";
             var identity=Read(cim,"SELECT Manufacturer,DNSHostName,Domain,PartOfDomain FROM Win32_ComputerSystem",1,
                 x=>(Manufacturer:Text(x,"Manufacturer"),Host:Text(x,"DNSHostName"),Domain:Text(x,"Domain"),
                     Joined:Text(x,"PartOfDomain").Equals("True",StringComparison.OrdinalIgnoreCase))).Single();
             if(!DirectoryInventoryPolicy.IdentityMatches(target,identity.Host,identity.Domain,identity.Joined))
+            {
+                evidence=evidence with{Identity=RemoteCheck.Mismatch};
                 return Result("Identity mismatch","Windows identity differs from the selected FQDN. No Lenovo namespace access attempted.");
-            identityVerified=true;
-            if(string.IsNullOrWhiteSpace(identity.Manufacturer)||identity.Manufacturer.Equals("Unknown",StringComparison.OrdinalIgnoreCase))
+            }
+            identityVerified=true;evidence=evidence with{Identity=RemoteCheck.Confirmed};
+            if(string.IsNullOrWhiteSpace(identity.Manufacturer)||identity.Manufacturer.Trim().Equals("Unknown",StringComparison.OrdinalIgnoreCase))
+            {
+                evidence=evidence with{Manufacturer=RemoteMaker.Unknown};
                 return Result("Unknown","Windows identity authenticated, but manufacturer unavailable.");
+            }
             if(!identity.Manufacturer.Trim().Equals("LENOVO",StringComparison.OrdinalIgnoreCase))
+            {
+                evidence=evidence with{Manufacturer=RemoteMaker.Other};
                 return Result("Not Lenovo","Authenticated Windows identity; non-Lenovo manufacturer.");
-            stage=@"root\wmi: connect";
+            }
+            evidence=evidence with{Manufacturer=RemoteMaker.Lenovo};
+            layer=RemoteLayer.LenovoNamespace;stage=@"root\wmi: connect";
             _=Scope(target,@"root\wmi",credential);
+            evidence=evidence with{LenovoNamespace=RemoteCheck.Confirmed};
             return Result("Online","Authenticated Windows identity and Lenovo WMI namespace opened. Full BIOS read not tested.");
         }
         catch(Exception ex)
         {
-            int code=ex is ManagementException management?(int)management.ErrorCode:ex.HResult;
+            int code=ErrorCode(ex);
+            evidence=evidence.Failed(layer,stage,code);
             return Result(DirectoryAccess.ClassifyFailure(code,identityVerified),Failure(stage,ex));
         }
     }
@@ -117,7 +141,9 @@ public static partial class RemoteBiosInventory
             domainHint??Environment.GetEnvironmentVariable("USERDNSDOMAIN"),credential?.Account.Domain,
             address=>System.Net.Dns.GetHostEntry(address).HostName,host=>System.Net.Dns.GetHostAddresses(host));
         if(resolved.Target is not string target||resolved.Status!="Ready")
-            return new(resolved.Status,resolved.Message,resolved.Requested);
+            return new(resolved.Status,resolved.Message,resolved.Requested)
+            {Diagnostic=new RemoteDiagnostic(DateTimeOffset.UtcNow){Target=resolved.Status=="IdentityMismatch"?RemoteCheck.Mismatch:
+                resolved.Status=="Blocked"?RemoteCheck.Blocked:RemoteCheck.Unavailable}};
         var result=ScanCore(target,credential);
         return resolved.Requested.Equals(target,StringComparison.OrdinalIgnoreCase)?result:
             result with{Message="Requested "+resolved.Requested+"; Kerberos target "+target+". "+result.Message};
@@ -125,15 +151,24 @@ public static partial class RemoteBiosInventory
 
     private static RemoteInventoryReport ScanCore(string target,RemoteDomainCredential? credential)
     {
-        if(!DirectoryInventoryPolicy.ValidFqdn(target))
-            return new("Blocked","A domain computer FQDN is required; no IP, UNC path or arbitrary WMI namespace.",target);
-        if(credential is not null&&!credential.Account.Allows(target))
-            return new("Blocked","Target is outside the selected domain session. No credential sent.",target);
+        var evidence=new RemoteDiagnostic(DateTimeOffset.UtcNow);
+        RemoteInventoryReport Result(string status,string message,Inventory? inventory=null)=>
+            new(status,message,target,inventory){Diagnostic=evidence with{CheckedUtc=DateTimeOffset.UtcNow}};
+        if(!DirectoryInventoryPolicy.ValidFqdn(target)||credential is not null&&!credential.Account.Allows(target))
+        {
+            evidence=evidence with{Target=RemoteCheck.Blocked};
+            return Result("Blocked",!DirectoryInventoryPolicy.ValidFqdn(target)?
+                "A domain computer FQDN is required; no IP, UNC path or arbitrary WMI namespace.":
+                "Target is outside the selected domain session. No credential sent.");
+        }
+        evidence=evidence with{Target=RemoteCheck.Confirmed};
         string stage=@"root\cimv2: connect (DCOM/Kerberos)";
+        RemoteLayer layer=RemoteLayer.WindowsWmi;
         try
         {
             var cim=Scope(target,@"root\cimv2",credential);
-            stage=@"root\cimv2: query Win32_ComputerSystem";
+            evidence=evidence with{WindowsWmi=RemoteCheck.Confirmed};
+            layer=RemoteLayer.Identity;stage=@"root\cimv2: query Win32_ComputerSystem";
             var identity=Read(cim,"SELECT Manufacturer,Model,DNSHostName,Domain,PartOfDomain,SystemFamily FROM Win32_ComputerSystem",1,
                 x=>(Manufacturer:Text(x,"Manufacturer"),Model:Text(x,"Model"),
                     Host:Text(x,"DNSHostName"),Domain:Text(x,"Domain"),
@@ -141,16 +176,25 @@ public static partial class RemoteBiosInventory
                     Family:Text(x,"SystemFamily"))).Single();
             stage="Remote identity validation and inventory assembly";
             if(!DirectoryInventoryPolicy.IdentityMatches(target,identity.Host,identity.Domain,identity.Joined))
-                return new("IdentityMismatch","Remote Windows identity did not match the selected domain computer. No vendor WMI query attempted.",target);
+            {
+                evidence=evidence with{Identity=RemoteCheck.Mismatch};
+                return Result("IdentityMismatch","Remote Windows identity did not match the selected domain computer. No vendor WMI query attempted.");
+            }
+            evidence=evidence with{Identity=RemoteCheck.Confirmed};
             if(!identity.Manufacturer.Trim().Equals("LENOVO",StringComparison.OrdinalIgnoreCase))
-                return new("NotLenovo","Remote computer is not identified as Lenovo. Vendor WMI not accessed.",target,
+            {
+                evidence=evidence with{Manufacturer=string.IsNullOrWhiteSpace(identity.Manufacturer)||
+                    identity.Manufacturer.Trim().Equals("Unknown",StringComparison.OrdinalIgnoreCase)?RemoteMaker.Unknown:RemoteMaker.Other};
+                return Result("NotLenovo","Remote computer is not identified as Lenovo. Vendor WMI not accessed.",
                     new Inventory(identity.Manufacturer,identity.Model,"Unknown",null,[],[],[],DateTimeOffset.UtcNow)
                     {SystemFamily=identity.Family});
+            }
+            evidence=evidence with{Manufacturer=RemoteMaker.Lenovo};layer=RemoteLayer.Metadata;
             var warnings=new List<string>();
-            T Or<T>(Func<T> call,T fallback,string label)
+            T Or<T>(Func<T> call,T fallback,string label,RemoteLayer check=RemoteLayer.Metadata)
             {
                 try{return call();}
-                catch(Exception ex){warnings.Add(Failure(label,ex));return fallback;}
+                catch(Exception ex){evidence=evidence.Failed(check,label,ErrorCode(ex));warnings.Add(Failure(label,ex));return fallback;}
             }
             string bios=Or(()=>Read(cim,"SELECT SMBIOSBIOSVersion FROM Win32_BIOS",1,x=>Text(x,"SMBIOSBIOSVersion")).Single(),"Unknown",@"root\cimv2: query Win32_BIOS");
             string product=Or(()=>Read(cim,"SELECT Version FROM Win32_ComputerSystemProduct",1,x=>Text(x,"Version")).Single(),"",@"root\cimv2: query Win32_ComputerSystemProduct");
@@ -158,6 +202,7 @@ public static partial class RemoteBiosInventory
             try
             {
                 var wmi=Scope(target,@"root\wmi",credential);
+                evidence=evidence with{LenovoNamespace=RemoteCheck.Confirmed};
                 classes=Or(()=>Read(wmi,"SELECT * FROM meta_class WHERE __CLASS LIKE 'Lenovo_%'",512,
                     x=>x.ClassPath.ClassName).Where(x=>x.StartsWith("Lenovo_",StringComparison.OrdinalIgnoreCase))
                     .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(x=>x,StringComparer.OrdinalIgnoreCase).ToArray(),[],@"root\wmi: discover Lenovo classes");
@@ -170,20 +215,27 @@ public static partial class RemoteBiosInventory
                         return value;
                     });
                     var result=new List<Setting>();
+                    bool malformed=false;
                     foreach(string value in raw)
                     {
                         if(string.IsNullOrWhiteSpace(value))continue;
                         var setting=Codec.ParseSetting(value);
-                        if(setting is null){warnings.Add("Unrecognized BIOS setting row.");continue;}
+                        if(setting is null){malformed=true;warnings.Add("Unrecognized BIOS setting row.");continue;}
                         result.Add(setting);
                     }
+                    evidence=evidence with{BiosSettings=malformed?RemoteCheck.Partial:result.Count>0?RemoteCheck.Confirmed:RemoteCheck.Empty};
                     return result.OrderBy(s=>s.Name,StringComparer.OrdinalIgnoreCase).ToArray();
-                },[],@"root\wmi: query Lenovo_BiosSetting");
+                },[],@"root\wmi: query Lenovo_BiosSetting",RemoteLayer.BiosSettings);
                 password=Or<uint?>(()=>uint.TryParse(Read(wmi,"SELECT PasswordState FROM Lenovo_BiosPasswordSettings",1,
                     x=>Text(x,"PasswordState")).Single(),NumberStyles.None,CultureInfo.InvariantCulture,out uint state)?state:null,
                     null,@"root\wmi: query Lenovo_BiosPasswordSettings");
             }
-            catch(Exception ex){warnings.Add(Failure(@"root\wmi: connect / vendor inventory",ex));}
+            catch(Exception ex)
+            {
+                var failed=evidence.LenovoNamespace==RemoteCheck.Confirmed?RemoteLayer.Metadata:RemoteLayer.LenovoNamespace;
+                evidence=evidence.Failed(failed,@"root\wmi: connect / vendor inventory",ErrorCode(ex));
+                warnings.Add(Failure(@"root\wmi: connect / vendor inventory",ex));
+            }
             if(string.IsNullOrWhiteSpace(bios)||bios=="Unknown")warnings.Add("BIOS version unavailable.");
             if(string.IsNullOrWhiteSpace(identity.Model))warnings.Add("Model unavailable.");
             if(password is null)warnings.Add("Password state unknown.");
@@ -191,9 +243,12 @@ public static partial class RemoteBiosInventory
             if(classes.Length==0)warnings.Add("No Lenovo WMI classes discovered.");
             var inventory=new Inventory(identity.Manufacturer,identity.Model,bios,password,classes,settings,
                 warnings.Distinct().ToArray(),DateTimeOffset.UtcNow){ProductName=product,SystemFamily=identity.Family};
-            return new(warnings.Count==0?"Complete":"Partial","Remote read-only inventory. No settings, passwords, services or firewall rules changed.",target,inventory);
+            return Result(warnings.Count==0?"Complete":"Partial","Remote read-only inventory. No settings, passwords, services or firewall rules changed.",inventory);
         }
-        catch(Exception ex){return new("Unavailable",
-            Failure(stage,ex),target);}
+        catch(Exception ex)
+        {
+            evidence=evidence.Failed(layer,stage,ErrorCode(ex));
+            return Result("Unavailable",Failure(stage,ex));
+        }
     }
 }
