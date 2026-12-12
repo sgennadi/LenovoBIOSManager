@@ -1123,6 +1123,19 @@ Check(FleetProfileDeployment.Prepare(deployTarget,deployHash,deployProfile,authS
 var fleetProtectedManifest=await FleetProfileDeployment.PlanAsync(deployProfile,[deployTarget],
     (target,profile)=>FleetProfileDeployment.Prepare(target,deployHash,profile,authSettingInventory,_=>choices,true));
 Check(fleetProtectedManifest.Schema==2&&fleetProtectedManifest.ReadyCount==1,"protected fleet manifest schema");
+var autoMode=FleetProfileAuthorization.AutoDetect;
+Check(FleetProfileDeployment.Prepare(deployTarget,deployHash,deployProfile,valid,_=>choices,autoMode).Plan?.AuthorizationMode=="PasswordFree","auto fleet planning detects password-free BIOS");
+Check(FleetProfileDeployment.Prepare(deployTarget,deployHash,deployProfile,authSettingInventory,_=>choices,autoMode).SvpInterface=="Opcode","auto fleet planning detects existing SVP");
+int autoBlockedReads=0;
+string[] AutoBlockedChoices(string name){autoBlockedReads++;return choices;}
+Check(FleetProfileDeployment.Prepare(deployTarget,deployHash,deployProfile,valid with{PasswordState=null},AutoBlockedChoices,autoMode).Status=="Blocked","auto fleet planning blocks unknown protection");
+Check(FleetProfileDeployment.Prepare(deployTarget,deployHash,deployProfile,authSettingInventory with{PasswordState=130},AutoBlockedChoices,autoMode).Status=="Blocked"&&autoBlockedReads==0,"auto fleet planning blocks certificate protection without querying choices");
+var mixedAuthManifest=await FleetProfileDeployment.PlanAsync(deployProfile,[deployTarget,"fleet2.example.invalid"],
+    (target,profile)=>FleetProfileDeployment.Prepare(target,target==deployTarget?deployHash:new string('B',64),profile,
+        target==deployTarget?valid:authSettingInventory,_=>choices,autoMode));
+Check(mixedAuthManifest.Schema==2&&mixedAuthManifest.ReadyCount==2&&
+    mixedAuthManifest.Targets.Select(r=>r.Plan?.AuthorizationMode).SequenceEqual(new[]{"PasswordFree","ExistingSVP"}),
+    "auto planning creates mixed authorization manifest with per-device mode");
 Check(FirmwareRejected(()=>FleetProfileDeployment.Validate(fleetProtectedManifest with{Schema=1})),"schema 1 cannot authorize protected plan");
 Check(FirmwareRejected(()=>FleetProfileDeployment.Validate(fleetProtectedManifest with{Targets=[fleetSvpReady with{SvpInterface=null}]})),"missing protected mode blocked");
 Check(FirmwareRejected(()=>FleetProfileDeployment.Validate(fleetProtectedManifest with{Targets=[fleetSvpReady with{SvpState=130}]})),"invalid protected mask blocked");

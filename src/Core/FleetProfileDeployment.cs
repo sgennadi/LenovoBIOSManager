@@ -13,8 +13,28 @@ public sealed record FleetProfileManifest(int Schema,DateTimeOffset CreatedUtc,S
     public int BlockedCount=>Targets.Length-ReadyCount-AlreadyMatchedCount;
     public int ExitCode=>BlockedCount==0?0:3;
 }
+public enum FleetProfileAuthorization { PasswordFree, ExistingSvp, AutoDetect }
+
 public static class FleetProfileDeployment
 {
+    // Auto detection is read-only and never attempts a password or weakens
+    // the existing per-device protection policy.
+    public static FleetProfileTarget Prepare(string target,string deviceHash,SmartProfile profile,
+        Inventory inventory,Func<string,string[]> selections,FleetProfileAuthorization authorization)
+    {
+        if(authorization==FleetProfileAuthorization.PasswordFree)
+            return Prepare(target,deviceHash,profile,inventory,selections,false);
+        if(authorization==FleetProfileAuthorization.ExistingSvp)
+            return Prepare(target,deviceHash,profile,inventory,selections,true);
+        if(authorization!=FleetProfileAuthorization.AutoDetect)
+            return new(target,"Blocked","Unsupported authorization selection.");
+        if(inventory.PasswordState==0)
+            return Prepare(target,deviceHash,profile,inventory,selections,false);
+        if(AuthenticatedSettings.Inspect(inventory).Eligible)
+            return Prepare(target,deviceHash,profile,inventory,selections,true);
+        return new(target,"Blocked","BIOS protection unknown or not supported for automatic profile planning.");
+    }
+
     public static FleetProfileTarget Prepare(string target,string deviceHash,SmartProfile profile,
         Inventory inventory,Func<string,string[]> selections,bool withSvp=false)
     {

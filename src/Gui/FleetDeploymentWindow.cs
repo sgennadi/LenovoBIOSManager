@@ -12,6 +12,12 @@ internal sealed class FleetDeploymentWindow:Window
     private sealed record TargetRow(string Target,string Status,string Message,string Model,string Bios,int Changes,
         FleetProfileTarget? Result)
     {
+        public string Authorization=>Result?.Plan?.AuthorizationMode switch
+        {
+            "PasswordFree"=>"Password-free",
+            "ExistingSVP"=>"SVP / "+(Result.SvpInterface??"Unknown"),
+            _=>"Not determined"
+        };
         public static TargetRow Pending(string target)=>new(target,"Queued","","","",0,null);
         public static TargetRow From(FleetProfileTarget row)=>new(row.Target,row.Status,row.Message,
             row.Plan?.TargetModel??"",row.Plan?.TargetBios??"",
@@ -20,7 +26,7 @@ internal sealed class FleetDeploymentWindow:Window
     private readonly string[] targets;
     private readonly DataGrid grid=Table(),settings=Table();
     private readonly ComboBox parallelism=new(){ItemsSource=new[]{1,2,4,8},SelectedItem=4,Width=65};
-    private readonly ComboBox authorization=new(){ItemsSource=new[]{"Password-free","Existing SVP"},SelectedIndex=0,MinWidth=130,
+    private readonly ComboBox authorization=new(){ItemsSource=new[]{"Auto-detect SVP","Password-free","Existing SVP"},SelectedIndex=0,MinWidth=140,
         Margin=new Thickness(8,0,0,0)};
     private readonly TextBox source=new(){IsReadOnly=true},digest=new(){IsReadOnly=true,TextWrapping=TextWrapping.Wrap};
     private readonly TextBlock profileInfo=new(){TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,3,0,6)},
@@ -61,7 +67,7 @@ internal sealed class FleetDeploymentWindow:Window
 
         Column(grid,"Computer","Target",2);Column(grid,"Status","Status",1.3);
         Column(grid,"Model","Model",1.1);Column(grid,"BIOS","Bios",1.1);
-        Column(grid,"Changes","Changes",0.7);
+        Column(grid,"Changes","Changes",0.7);Column(grid,"Authorization","Authorization",1.3);
         Column(settings,"Setting","Name",1.5);Column(settings,"Current","Current",1);
         Column(settings,"Desired","Desired",1);Column(settings,"Status","Status",1.2);
         Column(settings,"Detail","Detail",2);
@@ -151,18 +157,20 @@ internal sealed class FleetDeploymentWindow:Window
     {
         if(operation is not null||saving||profile is null||parallelism.SelectedItem is not int degree)return;
         var selectedProfile=profile;
-        bool withSvp=authorization.SelectedIndex==1;
+        var mode=authorization.SelectedIndex switch{1=>FleetProfileAuthorization.PasswordFree,
+            2=>FleetProfileAuthorization.ExistingSvp,_=>FleetProfileAuthorization.AutoDetect};
         using var cts=new CancellationTokenSource();
         operation=cts;manifest=null;digest.Clear();
         grid.ItemsSource=targets.Select(TargetRow.Pending).ToArray();ShowDetail();
         status.Text="Reading remote identity, firmware settings and supported choices...";Update();
         try
         {
-            manifest=await FleetProfileDeployment.PlanAsync(selectedProfile,targets,(target,p)=>RemoteBiosInventory.PlanProfile(target,p,withSvp),
+            manifest=await FleetProfileDeployment.PlanAsync(selectedProfile,targets,(target,p)=>RemoteBiosInventory.PlanProfile(target,p,mode),
                 degree,cts.Token);
             grid.ItemsSource=manifest.Targets.Select(TargetRow.From).ToArray();
             status.Text=manifest.ReadyCount+" ready, "+manifest.AlreadyMatchedCount+" already matched, "+
-                manifest.BlockedCount+" blocked or not started. Inspect plans before export. No changes made.";
+                manifest.BlockedCount+" blocked or not started. "+
+                manifest.Targets.Count(r=>r.Status=="Ready"&&r.Plan?.AuthorizationMode=="ExistingSVP")+" ready targets require SVP at local execution. Inspect plans before export. No changes made.";
         }
         catch(Exception ex){status.Text="Planning unavailable: "+ex.Message;}
         finally{operation=null;ShowDetail();Update();}

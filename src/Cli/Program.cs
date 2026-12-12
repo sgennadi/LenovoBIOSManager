@@ -12,7 +12,7 @@ static int Help()
     ad-search <auto|DC-FQDN> <computer-prefix> [base-DN] --silent
     remote-scan <computer-name|FQDN|IP> --silent
     remote-scan-batch <targets.json> [--parallel <1-8>] --silent
-    fleet-profile-plan <targets.json> <profile.json> <new-manifest.json> [--existing-svp] --silent
+    fleet-profile-plan <targets.json> <profile.json> <new-manifest.json> [--existing-svp | --auto-auth] --silent
     fleet-profile-apply <manifest.json> <approved-sha256> <local-journal-parent> [--stdin] --silent
     compliance-profile <batch.json> <profile.json> --silent
     compliance-snapshot <batch.json> <reference.json> --silent
@@ -168,10 +168,11 @@ try
         finally{Console.CancelKeyPress-=handler;}
     }
     if(args.Length is 5 or 6&&args[0]=="fleet-profile-plan"&&args[^1]=="--silent"&&
-        (args.Length==5||args[4]=="--existing-svp"))
+        (args.Length==5||args[4] is "--existing-svp" or "--auto-auth"))
     {
         string targetList=args[1],fleetProfilePath=args[2],fleetOutput=args[3];
-        bool withSvp=args.Length==6;
+        var mode=args.Length==5?FleetProfileAuthorization.PasswordFree:
+            args[4]=="--auto-auth"?FleetProfileAuthorization.AutoDetect:FleetProfileAuthorization.ExistingSvp;
         string[] targets;
         using(var stream=File.OpenRead(targetList))
         {
@@ -184,7 +185,7 @@ try
         Console.CancelKeyPress+=handler;
         try
         {
-            var manifest=await FleetProfileDeployment.PlanAsync(profile,targets,(target,p)=>RemoteBiosInventory.PlanProfile(target,p,withSvp),
+            var manifest=await FleetProfileDeployment.PlanAsync(profile,targets,(target,p)=>RemoteBiosInventory.PlanProfile(target,p,mode),
                 cancellation:cancellation.Token);
             var exported=FleetProfileDeployment.Export(fleetOutput,manifest);
             Console.WriteLine(JsonSerializer.Serialize(new{Status="PreparedForReview",exported.Path,

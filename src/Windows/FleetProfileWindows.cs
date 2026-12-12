@@ -26,7 +26,10 @@ public static partial class RemoteBiosInventory
 
     public static FleetProfileTarget PlanProfile(string target,SmartProfile profile)=>PlanProfile(target,profile,false);
 
-    public static FleetProfileTarget PlanProfile(string target,SmartProfile profile,bool withSvp)
+    public static FleetProfileTarget PlanProfile(string target,SmartProfile profile,bool withSvp)=>
+        PlanProfile(target,profile,withSvp?FleetProfileAuthorization.ExistingSvp:FleetProfileAuthorization.PasswordFree);
+
+    public static FleetProfileTarget PlanProfile(string target,SmartProfile profile,FleetProfileAuthorization authorization)
     {
         if(!DirectoryInventoryPolicy.ValidFqdn(target))return new(target,"Blocked","Explicit target FQDN required.");
         try
@@ -64,7 +67,7 @@ public static partial class RemoteBiosInventory
                         .Distinct(StringComparer.Ordinal).ToArray();
                 }).Single();
             }
-            var plan=FleetProfileDeployment.Prepare(target,identity.DeviceHash,profile,initial.Inventory,Selections,withSvp);
+            var plan=FleetProfileDeployment.Prepare(target,identity.DeviceHash,profile,initial.Inventory,Selections,authorization);
             if(plan.Status=="Blocked")return plan;
             var fresh=Scan(target);
             if(fresh.Status!="Complete"||fresh.Inventory is null||
