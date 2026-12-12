@@ -16,7 +16,8 @@ public static class RemoteSettingEdit
         if(snapshot.Choices.Length is <1 or >512||snapshot.Choices.Any(v=>v.Length>256||!Policy.IsSafeToken(v))||
             !snapshot.Choices.Contains(change.Expected,StringComparer.Ordinal))
             return "Firmware did not report a usable current value and selections.";
-        return Policy.Validate(snapshot.Inventory,change,snapshot.Choices);
+        return snapshot.Inventory.PasswordState==0?Policy.Validate(snapshot.Inventory,change,snapshot.Choices):
+            AuthenticatedSettings.Validate(snapshot.Inventory,change,snapshot.Choices);
     }
 
     public static bool SameSnapshot(RemoteSettingSnapshot approved,RemoteSettingSnapshot fresh)=>
@@ -32,6 +33,31 @@ public static class RemoteSettingEdit
         Func<RemoteSettingSnapshot> read,Func<RemoteSettingSnapshot,Change,string> reserve,
         Func<Change,string> stage,Func<string> save,Func<DateTimeOffset> clock)
     {
+        if(approved.Inventory.PasswordState!=0)return new("Blocked","Password-free remote mode required.");
+        return ApplyCore(approved,change,read,reserve,(requested,backup)=>{
+            if(!Policy.Success(stage(requested)))
+                return new("StageFailed","Remote Set was not acknowledged. Save was not called; inspect pending state.",backup);
+            if(!Policy.Success(save()))
+                return new("SaveFailed","Remote Save was not acknowledged. Do not retry automatically.",backup);
+            return new("SavedPendingReboot","Remote Save acknowledged. Restart separately and verify BIOS values.",backup);
+        },clock);
+    }
+
+    public static ApplyResult ApplyAuthenticated(RemoteSettingSnapshot approved,Change change,string password,
+        Func<RemoteSettingSnapshot> read,Func<RemoteSettingSnapshot,Change,string> reserve,
+        IAuthenticatedSettingSession session,Func<DateTimeOffset> clock)
+    {
+        var capability=AuthenticatedSettings.Inspect(approved.Inventory);
+        if(!AuthenticatedSettings.SafePassword(capability,password))
+            return new("Blocked","Remote authentication interface or password format unsupported.");
+        return ApplyCore(approved,change,read,reserve,
+            (requested,backup)=>AuthenticatedSettings.Execute(capability,requested,password,session,backup),clock);
+    }
+
+    private static ApplyResult ApplyCore(RemoteSettingSnapshot approved,Change change,
+        Func<RemoteSettingSnapshot> read,Func<RemoteSettingSnapshot,Change,string> reserve,
+        Func<Change,string,ApplyResult> execute,Func<DateTimeOffset> clock)
+    {
         string? backup=null;bool attempted=false;
         try
         {
@@ -44,11 +70,7 @@ public static class RemoteSettingEdit
             if(!SameSnapshot(fresh,last)||Reason(last,change,clock()) is not null)
                 return new("Blocked","Remote state changed after intent creation; no stage attempted.",backup);
             attempted=true;
-            if(!Policy.Success(stage(change)))
-                return new("StageFailed","Remote Set was not acknowledged. Save was not called; inspect pending state.",backup);
-            if(!Policy.Success(save()))
-                return new("SaveFailed","Remote Save was not acknowledged. Do not retry automatically.",backup);
-            return new("SavedPendingReboot","Remote Save acknowledged. Restart separately and verify BIOS values.",backup);
+            return execute(change,backup);
         }
         catch(Exception ex)
         {

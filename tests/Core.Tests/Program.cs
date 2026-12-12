@@ -33,7 +33,21 @@ Check(RemoteSettingEdit.Apply(remoteFixture,change,RemoteRead,(_,_)=>throw new I
 remoteEditCalls.Clear();
 Check(RemoteSettingEdit.Apply(remoteFixture,change,RemoteRead,RemoteReserve,_=>"Access Denied",RemoteSave,RemoteClock).Status=="StageFailed"&&
     !remoteEditCalls.Contains("save"),"remote failed Set never saves");
-Check(RemoteSettingEdit.Reason(remoteFixture with{Inventory=valid with{PasswordState=2}},change,remoteNow)!=null,"remote pilot blocks protected BIOS");
+Check(RemoteSettingEdit.Reason(remoteFixture with{Inventory=valid with{PasswordState=2}},change,remoteNow)!=null,"remote pilot blocks unknown protected BIOS capability");
+var remoteAuthFixture=remoteFixture with{Inventory=valid with{PasswordState=2,ProductName="ThinkCentre Test",Classes=[..valid.Classes,"Lenovo_WmiOpcodeInterface"]}};
+Check(RemoteSettingEdit.Reason(remoteAuthFixture,change,remoteNow)==null,"remote pilot allows supported existing SVP");
+remoteEditCalls.Clear();
+Check(RemoteSettingEdit.Apply(remoteAuthFixture,change,RemoteRead,RemoteReserve,RemoteStage,RemoteSave,RemoteClock).Status=="Blocked"&&remoteEditCalls.Count==0,"password-free remote engine cannot write protected BIOS");
+using(var remoteAuthSession=new RemoteEditAuthFixture())
+{
+    var outcome=RemoteSettingEdit.ApplyAuthenticated(remoteAuthFixture,change,"TestOnly1",()=>remoteAuthFixture,RemoteReserve,remoteAuthSession,RemoteClock);
+    Check(outcome.Status=="SavedPendingReboot"&&remoteAuthSession.Calls.SequenceEqual(new[]{"stage","auth","save"}),"remote authenticated opcode sequence");
+}
+using(var remoteAuthSession=new RemoteEditAuthFixture{Reject=true})
+{
+    var outcome=RemoteSettingEdit.ApplyAuthenticated(remoteAuthFixture,change,"TestOnly1",()=>remoteAuthFixture,RemoteReserve,remoteAuthSession,RemoteClock);
+    Check(outcome.AuthenticationRejected&&remoteAuthSession.Calls.SequenceEqual(new[]{"stage","auth"})&&!outcome.Message.Contains("TestOnly1"),"remote rejected SVP stops before Save and redacts password");
+}
 Check(RemoteSettingEdit.Reason(remoteFixture,change,remoteNow.AddMinutes(11))!=null,"remote pilot blocks stale review");
 
 
