@@ -959,6 +959,8 @@ Check(ApplyReason(applyFixture.Settings[0],"Disable")=="No change necessary.","a
 Check(ApplyReason(applyFixture.Settings[0],"Enable",inv:applyFixture with{Warnings=["Fixture warning"]})!.Contains("warnings"),"apply availability: warnings block");
 Check(ApplyReason(applyFixture.Settings[0],"Enable",attempted:true)!.Contains("already attempted"),"apply availability: prior attempt blocks");
 Check(ApplyReason(applyFixture.Settings[0],"Enable")==null,"apply availability: permitted change ready");
+Check(ApplyAvailability.Reason(applyFixture,applyFixture.Settings[0],null,[],true,true,false,false)!.Contains("no selectable values"),"apply availability: empty firmware choices explained");
+Check(Policy.Validate(applyFixture with{Settings=[..applyFixture.Settings,new("wakeonlan","Disable","wakeonlan,Disable")]},change,choices)=="Setting missing or ambiguous.","apply rejects case-insensitive duplicate firmware names");
 Check(DirectoryNavigation.ParentDn(@"OU=Lab\, West,OU=Clients,DC=example,DC=invalid")=="OU=Clients,DC=example,DC=invalid","escaped comma OU parent");
 Check(DirectoryNavigation.ParentDn(@"OU=Lab\2C West,DC=example,DC=invalid")=="DC=example,DC=invalid","hex-escaped comma OU parent");
 Check(DirectoryNavigation.ParentDn(@"OU=Lab\\,DC=example,DC=invalid")=="DC=example,DC=invalid","escaped backslash OU parent");

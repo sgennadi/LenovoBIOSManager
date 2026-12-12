@@ -29,7 +29,7 @@
       </TabItem>
       <TabItem x:Name="BiosTab" Header="BIOS Settings">
         <Grid Margin="8">
-          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*" MinHeight="50"/><RowDefinition Height="6"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
           <StackPanel Grid.Row="0" Margin="0,0,0,8">
             <TextBlock Text="Local BIOS settings" Style="{StaticResource SectionTitle}"/>
             <TextBlock x:Name="DeviceInfo" Text="Select Scan to read local hardware." TextWrapping="Wrap" FontWeight="SemiBold"/>
@@ -42,13 +42,15 @@
               <Button x:Name="CompareButton" Content="Compare" Style="{StaticResource ActionButton}" Click="CompareClick" IsEnabled="False"/>
               <Button x:Name="ExportButton" Content="Export" Style="{StaticResource ActionButton}" Click="ExportClick" IsEnabled="False"/>
             </WrapPanel>
-            <DockPanel><TextBlock Text="Search settings" VerticalAlignment="Center" Margin="0,0,8,0"/><TextBox x:Name="SearchBox" ToolTip="Filter by setting name or value" TextChanged="FilterChanged" Padding="6" AutomationProperties.Name="Search BIOS settings"/></DockPanel>
+            <DockPanel><TextBlock Text="Search settings" VerticalAlignment="Center" Margin="0,0,8,0"/><TextBox x:Name="SearchBox" ToolTip="Filter by setting name, current value or description" TextChanged="FilterChanged" Padding="6" AutomationProperties.Name="Search BIOS settings"/></DockPanel>
           </StackPanel>
           <DataGrid Grid.Row="2" x:Name="SettingsGrid" AutoGenerateColumns="False" IsReadOnly="True" SelectionMode="Single" CanUserAddRows="False" SelectionChanged="SelectedChanged" HeadersVisibility="Column" EnableRowVirtualization="True" EnableColumnVirtualization="True" MinHeight="50">
+            <DataGrid.RowStyle><Style TargetType="DataGridRow"><Setter Property="ToolTip" Value="{Binding Description}"/></Style></DataGrid.RowStyle>
             <DataGrid.Columns><DataGridTextColumn Header="BIOS setting" Binding="{Binding Name}" Width="2*"/><DataGridTextColumn Header="Current value" Binding="{Binding DisplayValue}" Width="*"/></DataGrid.Columns>
           </DataGrid>
-          <GroupBox Grid.Row="3" Header="Change selected setting" Margin="0,6,0,4" Padding="7">
-            <StackPanel>
+          <GridSplitter Grid.Row="3" Height="6" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" ResizeDirection="Rows" ResizeBehavior="PreviousAndNext" ShowsPreview="True" Background="{DynamicResource {x:Static SystemColors.ControlDarkBrushKey}}" AutomationProperties.Name="Resize BIOS settings and details"/>
+          <GroupBox Grid.Row="4" Header="Change selected setting" Margin="0,6,0,4" Padding="7" MinHeight="75">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="210"><StackPanel>
               <TextBlock x:Name="SelectedInfo" Text="Select a setting to inspect." TextWrapping="Wrap" Margin="0,0,0,4"/>
               <DockPanel>
                 <Button x:Name="ApplyButton" DockPanel.Dock="Right" Content="Apply" ToolTipService.ShowOnDisabled="True" Padding="10,4" Margin="6,0,0,0" Click="ApplyClick" IsEnabled="False"/>
@@ -56,10 +58,10 @@
               </DockPanel>
               <TextBlock x:Name="ValueHelp" TextWrapping="Wrap" Margin="0,4,0,0" AutomationProperties.Name="Selected BIOS value description"/>
               <TextBlock x:Name="ApplyReason" TextWrapping="Wrap" Margin="0,4,0,0" AutomationProperties.Name="Apply availability"/>
-            </StackPanel>
+            </StackPanel></ScrollViewer>
           </GroupBox>
-          <Expander Grid.Row="4" Header="Diagnostics and detected WMI classes" Margin="0,3,0,3"><TextBox x:Name="Diagnostics" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" MaxHeight="100"/></Expander>
-          <TextBlock Grid.Row="5" x:Name="Status" Text="Ready. No inventory requested." TextWrapping="Wrap" Margin="0,3,0,0"/>
+          <Expander Grid.Row="5" Header="Diagnostics and detected WMI classes" Margin="0,3,0,3"><TextBox x:Name="Diagnostics" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" MaxHeight="100"/></Expander>
+          <TextBlock Grid.Row="6" x:Name="Status" Text="Ready. No inventory requested." TextWrapping="Wrap" Margin="0,3,0,0"/>
         </Grid>
       </TabItem>
       <TabItem x:Name="UpdatesTab" Header="BIOS Updates">

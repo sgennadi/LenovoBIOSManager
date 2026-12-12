@@ -78,8 +78,8 @@ public static class Policy
             !inventory.HasClass("Lenovo_GetBiosSelections")) return "Required WMI capabilities not detected.";
         if (!IsPilotSetting(change.Name)) return "Not in the preview write allow-list.";
         if (!IsSafeToken(change.Name) || !IsSafeToken(change.Desired)) return "Invalid setting/value format.";
-        var matches = inventory.Settings.Where(s => s.Name == change.Name).ToArray();
-        if (matches.Length != 1) return "Setting missing or ambiguous.";
+        var matches = inventory.Settings.Where(s => s.Name.Equals(change.Name,StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+        if (matches.Length != 1 || matches[0].Name != change.Name) return "Setting missing or ambiguous.";
         if (matches[0].Value != change.Expected) return "Current value changed since preview; rescan.";
         if (change.Expected == change.Desired) return "No change necessary.";
         if (!choices.Contains(change.Desired, StringComparer.Ordinal)) return "Value not reported by firmware.";
