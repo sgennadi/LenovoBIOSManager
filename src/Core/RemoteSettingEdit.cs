@@ -5,6 +5,34 @@ public sealed record RemoteSettingSnapshot(string Target,string DeviceHash,DateT
 
 public static class RemoteSettingEdit
 {
+    // Match the established desktop single-setting policy without weakening
+    // the API-backed path or allowing fallback when an API exists but fails.
+    public static AuthenticatedSettingCapability Inspect(Inventory inventory)
+    {
+        if(DesktopSettingPolicy.IsCandidate(inventory))return DesktopSettingPolicy.Inspect(inventory);
+        if(inventory.PasswordState!=0)return AuthenticatedSettings.Inspect(inventory);
+        if(!inventory.IsLenovo||inventory.Warnings.Length!=0||
+            string.IsNullOrWhiteSpace(inventory.Model)||inventory.Model=="Unknown"||
+            string.IsNullOrWhiteSpace(inventory.BiosVersion)||inventory.BiosVersion=="Unknown"||
+            !inventory.HasClass("Lenovo_GetBiosSelections")||!inventory.HasClass("Lenovo_SetBiosSetting")||
+            !inventory.HasClass("Lenovo_SaveBiosSettings"))
+            return new("Unavailable",false,"Complete Lenovo inventory and explicit Set, Save and selection interfaces required.");
+        return new("NoPassword",true,"Explicit firmware selections; no password reported.");
+    }
+
+    public static bool CanReview(Inventory inventory,Setting setting)
+    {
+        if(!Inspect(inventory).Eligible||!Policy.IsPilotSetting(setting.Name)||!Policy.IsSafeToken(setting.Name))return false;
+        var rows=inventory.Settings.Where(s=>s.Name.Equals(setting.Name,StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+        if(rows.Length!=1||rows[0]!=setting)return false;
+        return DesktopSettingPolicy.IsCandidate(inventory)?DesktopOptions.Read(setting) is not null:
+            Policy.IsSafeToken(setting.Value)&&setting.Value.Length<=256;
+    }
+
+    public static string Current(Inventory inventory,Setting setting)=>
+        DesktopSettingPolicy.IsCandidate(inventory)?DesktopOptions.Read(setting)?.Current??
+            throw new InvalidDataException("Complete embedded firmware choices required."):setting.Value;
+
     public static string? Reason(RemoteSettingSnapshot snapshot,Change change,DateTimeOffset now)
     {
         if(!DirectoryInventoryPolicy.ValidFqdn(snapshot.Target)||!WimReadiness.IsSha256(snapshot.DeviceHash)||
@@ -16,6 +44,19 @@ public static class RemoteSettingEdit
         if(snapshot.Choices.Length is <1 or >512||snapshot.Choices.Any(v=>v.Length>256||!Policy.IsSafeToken(v))||
             !snapshot.Choices.Contains(change.Expected,StringComparer.Ordinal))
             return "Firmware did not report a usable current value and selections.";
+        var capability=Inspect(snapshot.Inventory);
+        if(!capability.Eligible)return capability.Detail;
+        if(DesktopSettingPolicy.IsCandidate(snapshot.Inventory))
+        {
+            var reason=DesktopSettingPolicy.Validate(snapshot.Inventory,change);
+            if(reason is not null)return reason;
+            var row=snapshot.Inventory.Settings.Single(s=>s.Name==change.Name);
+            var embedded=DesktopOptions.Read(row);
+            if(embedded is null||!snapshot.Choices.OrderBy(v=>v,StringComparer.Ordinal)
+                .SequenceEqual(embedded.Values.OrderBy(v=>v,StringComparer.Ordinal)))
+                return "Reviewed choices differ from the exact embedded firmware options.";
+            return null;
+        }
         return snapshot.Inventory.PasswordState==0?Policy.Validate(snapshot.Inventory,change,snapshot.Choices):
             AuthenticatedSettings.Validate(snapshot.Inventory,change,snapshot.Choices);
     }
@@ -47,7 +88,7 @@ public static class RemoteSettingEdit
         Func<RemoteSettingSnapshot> read,Func<RemoteSettingSnapshot,Change,string> reserve,
         IAuthenticatedSettingSession session,Func<DateTimeOffset> clock)
     {
-        var capability=AuthenticatedSettings.Inspect(approved.Inventory);
+        var capability=Inspect(approved.Inventory);
         if(!AuthenticatedSettings.SafePassword(capability,password))
             return new("Blocked","Remote authentication interface or password format unsupported.");
         return ApplyCore(approved,change,read,reserve,

@@ -605,10 +605,9 @@ internal sealed class DirectoryInventoryView:UserControl
     private bool CanEditSetting()=>!busy&&!Checking&&!closed&&computers.SelectedItems.Count<=1&&
         lastRemoteRequested is not null&&lastRemoteRequested.Equals(host.Text.Trim(),StringComparison.OrdinalIgnoreCase)&&
         reportValue is RemoteInventoryReport {Status:"Complete",Inventory:Inventory snapshot} remote&&
-        DirectoryInventoryPolicy.ValidFqdn(remote.Target)&&(snapshot.PasswordState==0||AuthenticatedSettings.Inspect(snapshot).Eligible)&&WmiProvider.IsAdministrator()&&
-        snapshot.HasClass("Lenovo_GetBiosSelections")&&snapshot.HasClass("Lenovo_SetBiosSetting")&&snapshot.HasClass("Lenovo_SaveBiosSettings")&&
+        DirectoryInventoryPolicy.ValidFqdn(remote.Target)&&WmiProvider.IsAdministrator()&&
         remoteSettings.SelectedItems.Count==1&&remoteSettings.SelectedItem is Setting row&&
-        SmartProfiles.CaptureCandidates(snapshot).Contains(row);
+        RemoteSettingEdit.CanReview(snapshot,row);
 
     private void RefreshProfileExport()
     {

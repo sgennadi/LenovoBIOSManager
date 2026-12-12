@@ -24,13 +24,14 @@ public static partial class RemoteBiosInventory
         private int attempted;
         public bool Attempted=>Volatile.Read(ref attempted)!=0;
         public RemoteSettingSnapshot Snapshot{get;}
-        public string AuthenticationMode=>Snapshot.Inventory.PasswordState==0?"NoPassword":AuthenticatedSettings.Inspect(Snapshot.Inventory).Mode;
+        public string AuthenticationMode=>RemoteSettingEdit.Inspect(Snapshot.Inventory).Mode;
+        public string ChoiceSource=>DesktopSettingPolicy.IsCandidate(Snapshot.Inventory)?"Embedded desktop Optional":"Firmware selection API";
 
         internal RemoteSettingSession(string target,Inventory reviewed,string name,RemoteDomainCredential? credential)
         {
             if(!WmiProvider.IsAdministrator())throw new UnauthorizedAccessException("Run as administrator.");
-            if(!DirectoryInventoryPolicy.ValidFqdn(target)||!Policy.IsPilotSetting(name)||
-                (reviewed.PasswordState!=0&&!AuthenticatedSettings.Inspect(reviewed).Eligible))
+            if(!DirectoryInventoryPolicy.ValidFqdn(target)||!RemoteSettingEdit.Inspect(reviewed).Eligible||
+                !reviewed.Settings.Any(s=>s.Name==name&&RemoteSettingEdit.CanReview(reviewed,s)))
                 throw new InvalidDataException("Supported remote setting and known password-free or existing SVP capability required.");
             this.target=target.ToLowerInvariant();this.name=name;this.credential=credential;
             cim=Scope(this.target,@"root\cimv2",credential);
@@ -56,18 +57,24 @@ public static partial class RemoteBiosInventory
         {
             var identity=DeploymentIdentity(cim,target);var boot=Boot();
             var scan=ScanCore(target,credential);
-            if(scan.Status!="Complete"||scan.Inventory is null||
-                (scan.Inventory.PasswordState!=0&&!AuthenticatedSettings.Inspect(scan.Inventory).Eligible))
+            if(scan.Status!="Complete"||scan.Inventory is null||!RemoteSettingEdit.Inspect(scan.Inventory).Eligible)
                 throw new InvalidDataException("Complete remote inventory with supported authentication required.");
             var row=scan.Inventory.Settings.Where(s=>s.Name.Equals(name,StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
-            if(row.Length!=1||row[0].Name!=name||!Policy.IsSafeToken(row[0].Value))
+            if(row.Length!=1||row[0].Name!=name||!RemoteSettingEdit.CanReview(scan.Inventory,row[0]))
                 throw new InvalidDataException("Missing, unsafe or ambiguous remote setting.");
-            var result=Method("Lenovo_GetBiosSelections","GetBiosSelections","Item",name,true);
-            if(!Policy.Success(result.Status)||result.Choices.Length==0)
-                throw new InvalidDataException("Firmware selection API unavailable.");
+            string[] choices;
+            if(DesktopSettingPolicy.IsCandidate(scan.Inventory))
+                choices=DesktopOptions.Read(row[0])!.Values;
+            else
+            {
+                var result=Method("Lenovo_GetBiosSelections","GetBiosSelections","Item",name,true);
+                if(!Policy.Success(result.Status)||result.Choices.Length==0)
+                    throw new InvalidDataException("Firmware selection API unavailable.");
+                choices=result.Choices;
+            }
             if(identity!=DeploymentIdentity(cim,target)||boot!=Boot())
                 throw new InvalidDataException("Remote identity or boot changed during read.");
-            return new(target,identity.DeviceHash,boot,scan.Inventory,result.Choices);
+            return new(target,identity.DeviceHash,boot,scan.Inventory,choices);
         }
 
         private (string Status,string[] Choices) Method(string cls,string method,string parameter,string? value,bool invoke)
@@ -150,12 +157,12 @@ public static partial class RemoteBiosInventory
         public ApplyResult Apply(string value,string? password=null)
         {
             if(AuthenticationMode=="NoPassword"?password is not null:
-                password is null||!AuthenticatedSettings.SafePassword(AuthenticatedSettings.Inspect(Snapshot.Inventory),password))
+                password is null||!AuthenticatedSettings.SafePassword(RemoteSettingEdit.Inspect(Snapshot.Inventory),password))
                 return new("Blocked","Expected supported authentication input for the selected device.");
             if(disposed||!WmiProvider.IsAdministrator()||Interlocked.Exchange(ref attempted,1)!=0)
                 return new("Blocked","Remote edit session unavailable or already used.");
             var current=Snapshot.Inventory.Settings.Single(s=>s.Name==name);
-            var change=new Change(name,current.Value,value);
+            var change=new Change(name,RemoteSettingEdit.Current(Snapshot.Inventory,current),value);
             using var authenticated=new AuthSession(this);
             var result=password is not null?
                 RemoteSettingEdit.ApplyAuthenticated(Snapshot,change,password,ReadCurrent,Reserve,authenticated,()=>DateTimeOffset.UtcNow):

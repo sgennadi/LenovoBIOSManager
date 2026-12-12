@@ -1772,6 +1772,28 @@ Check(DesktopOptions.Read(desktopRow with{Value="Disabled"}) is null,"inconsiste
 Check(DesktopSettingPolicy.Inspect(desktopInventory).Mode=="Opcode"&&DesktopSettingPolicy.Validate(desktopInventory,desktopChange) is null,
     "desktop SVP opcode candidate");
 Check(DesktopSettingPolicy.Inspect(desktopInventory with{PasswordState=0}).Mode=="NoPassword","desktop unprotected candidate");
+var remoteDesktopTime=DateTimeOffset.UtcNow;
+var remoteDesktopSnapshot=new RemoteSettingSnapshot("desktop.example.invalid",new string('C',64),
+    remoteDesktopTime.AddHours(-1),desktopInventory with{CapturedAt=remoteDesktopTime},desktopOptions!.Values);
+Check(RemoteSettingEdit.CanReview(desktopInventory,desktopRow)&&RemoteSettingEdit.Current(desktopInventory,desktopRow)=="Disabled"&&
+    RemoteSettingEdit.Reason(remoteDesktopSnapshot,desktopChange,remoteDesktopTime)==null,"remote desktop embedded choices are explicit");
+Check(RemoteSettingEdit.Reason(remoteDesktopSnapshot with{Choices=["Disabled","Automatic"]},desktopChange,remoteDesktopTime)!=null,
+    "remote desktop blocks incomplete embedded list");
+Check(!RemoteSettingEdit.CanReview(desktopInventory with{Settings=[desktopSecurityRow]},desktopSecurityRow),"remote desktop security changes remain blocked");
+Check(RemoteSettingEdit.Reason(remoteDesktopSnapshot with{Inventory=remoteDesktopSnapshot.Inventory with{PasswordState=130}},desktopChange,remoteDesktopTime)!=null,
+    "remote desktop certificate protection blocked");
+using(var remoteDesktopAuth=new RemoteEditAuthFixture())
+{
+    var outcome=RemoteSettingEdit.ApplyAuthenticated(remoteDesktopSnapshot,desktopChange,"TestOnly1",
+        ()=>remoteDesktopSnapshot,(_,_)=>"fixture",remoteDesktopAuth,()=>remoteDesktopTime);
+    Check(outcome.Status=="SavedPendingReboot"&&remoteDesktopAuth.Calls.SequenceEqual(new[]{"stage","auth","save"}),"remote desktop uses established opcode sequence");
+}
+var remoteDesktopFree=remoteDesktopSnapshot with{Inventory=remoteDesktopSnapshot.Inventory with{PasswordState=0}};
+Check(RemoteSettingEdit.Apply(remoteDesktopFree,desktopChange,()=>remoteDesktopFree,(_,_)=>"fixture",
+    _=>"Success",()=>"Success",()=>remoteDesktopTime).Status=="SavedPendingReboot","remote desktop password-free uses embedded choices");
+Check(RemoteSettingEdit.Reason(remoteDesktopSnapshot with{Inventory=remoteDesktopSnapshot.Inventory with{Classes=[..desktopInventory.Classes,"Lenovo_GetBiosSelections"]}},
+    desktopChange,remoteDesktopTime)!=null,"remote desktop cannot downgrade a reported selection API");
+
 foreach(uint? mask in new uint?[]{null,1,3,4,64,66,128,130,256})
     Check(!DesktopSettingPolicy.Inspect(desktopInventory with{PasswordState=mask}).Eligible,"unsupported desktop protection rejected");
 Check(!DesktopSettingPolicy.Inspect(desktopInventory with{Classes=desktopInventory.Classes.Where(c=>c!="Lenovo_WmiOpcodeInterface").ToArray()}).Eligible,"SVP without opcode blocked");

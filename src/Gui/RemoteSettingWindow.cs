@@ -9,6 +9,7 @@ internal sealed class RemoteSettingWindow:Window
 {
     private readonly RemoteBiosInventory.RemoteSettingSession editor;
     private readonly Setting setting;
+    private readonly string currentValue;
     private readonly string deviceKey;
     private readonly BiosPasswordInput password=new();
     private readonly ComboBox choices=new(){MinHeight=30};
@@ -22,6 +23,7 @@ internal sealed class RemoteSettingWindow:Window
     {
         this.editor=editor;var state=editor.Snapshot;
         setting=state.Inventory.Settings.Single(s=>s.Name==name);
+        currentValue=RemoteSettingEdit.Current(state.Inventory,setting);
         deviceKey=BiosPasswordSession.RemoteKey(state.Target,state.DeviceHash);
         Title="Remote BIOS setting";Width=660;Height=480;MinWidth=440;MinHeight=340;
         WindowStartupLocation=WindowStartupLocation.CenterOwner;
@@ -36,8 +38,8 @@ internal sealed class RemoteSettingWindow:Window
         Text(state.Target,true);Text(state.Inventory.Model+" | BIOS "+state.Inventory.BiosVersion);
         Text("Device fingerprint: "+state.DeviceHash);
         Text(setting.Name+" = "+setting.DisplayValue,true);Text(setting.Description);
-        Text("Firmware-reported new value");
-        choices.ItemsSource=state.Choices;choices.SelectedItem=setting.Value;body.Children.Add(choices);
+        Text("Firmware-reported new value ("+editor.ChoiceSource+")");
+        choices.ItemsSource=state.Choices;choices.SelectedItem=currentValue;body.Children.Add(choices);
         help.Margin=new Thickness(0,7,0,7);body.Children.Add(help);
         if(editor.AuthenticationMode!="NoPassword")
         {
@@ -56,7 +58,7 @@ internal sealed class RemoteSettingWindow:Window
     {
         string? value=choices.SelectedItem as string;
         help.Text=value is null?"Select a firmware-reported value.":BiosSettingHelp.DescribeValue(setting.Name,value);
-        string? reason=value is null?"Select a new value.":RemoteSettingEdit.Reason(editor.Snapshot,new(setting.Name,setting.Value,value),DateTimeOffset.UtcNow);
+        string? reason=value is null?"Select a new value.":RemoteSettingEdit.Reason(editor.Snapshot,new(setting.Name,currentValue,value),DateTimeOffset.UtcNow);
         choices.IsEnabled=password.IsEnabled=!busy&&!editor.Attempted;close.IsEnabled=!busy;
         apply.IsEnabled=!busy&&!editor.Attempted&&reason is null;
         if(!busy&&!editor.Attempted)status.Text=reason??"Ready for explicit confirmation.";
@@ -68,7 +70,7 @@ internal sealed class RemoteSettingWindow:Window
         using var selected=editor.AuthenticationMode=="NoPassword"?null:password.Take();
         if(editor.AuthenticationMode!="NoPassword"&&selected is null)
         {status.Text="Enter the individual SVP in a supported format.";return;}
-        if(MessageBox.Show(this,$"Apply to {state.Target}?\n\n{setting.Name}: {setting.Value} → {value}\n\nStart from a clean reboot. Other firmware tools must not be running. Save acknowledgment is not verification.",
+        if(MessageBox.Show(this,$"Apply to {state.Target}?\n\n{setting.Name}: {currentValue} → {value}\n\nStart from a clean reboot. Other firmware tools must not be running. Save acknowledgment is not verification.",
             "Confirm remote BIOS change",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
         string? secret=selected?.Read();
         busy=true;Update();status.Text="Revalidating device and recording intent before firmware Set/Save...";
