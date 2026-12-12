@@ -10,10 +10,10 @@ public static class DirectoryAccess
 {
     // Seven page workers leave one slot for an explicit priority BIOS read.
     public const int MaxParallelism=7;
-    public static string ClassifyFailure(int hresult,bool identityVerified)=>unchecked((uint)hresult) switch
+    public static string ClassifyFailure(int hresult,bool identityVerified,bool rpcReachable=false)=>unchecked((uint)hresult) switch
     {
         0x80070005 or 0x80041003 or 0x80041062 or 0x8007052E or 0x8009030C=>"No access",
-        0x800706BA or 0x800706BE or 0x800705B4=>identityVerified?"WMI unavailable":"No response",
+        0x800706BA or 0x800706BE or 0x800705B4=>identityVerified||rpcReachable?"WMI unavailable":"No response",
         0x8004100E or 0x80041010 or 0x80041064=>"WMI unavailable",
         0x80090322 or 0x8009030E=>"Authentication issue",
         _=>"Unknown"
@@ -53,9 +53,10 @@ public static class DirectoryAccess
                 {
                     result=probe(target);
                     if(result is null||!target.Equals(result.Target,StringComparison.OrdinalIgnoreCase)||
-                        result.State is not ("Online" or "No access" or "No response" or "WMI unavailable" or "Authentication issue" or "Identity mismatch" or "Not Lenovo" or "Not eligible" or "Unknown"))
+                        result.State is not ("Online" or "No access" or "No response" or "DNS unavailable" or "RPC unavailable" or "WMI unavailable" or "Authentication issue" or "Identity mismatch" or "Not Lenovo" or "Not eligible" or "Unknown"))
                         result=new(target,"Unknown","Invalid or mismatched status observation.",DateTimeOffset.UtcNow);
                 }
+                catch(OperationCanceledException)when(cancellationToken.IsCancellationRequested){return;}
                 catch(Exception){result=new(target,"Unknown","Status query failed.",DateTimeOffset.UtcNow);}
                 try{report(result);}catch{}
             }

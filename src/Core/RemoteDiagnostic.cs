@@ -9,6 +9,7 @@ public enum RemoteLayer { Target, WindowsWmi, Identity, LenovoNamespace, BiosSet
 public sealed record RemoteDiagnostic(DateTimeOffset CheckedUtc)
 {
     public RemoteCheck Target{get;init;}
+    public RemoteNetworkObservation? Network{get;init;}
     public RemoteCheck WindowsWmi{get;init;}
     public RemoteCheck Identity{get;init;}
     public RemoteMaker Manufacturer{get;init;}
@@ -32,7 +33,7 @@ public sealed record RemoteDiagnostic(DateTimeOffset CheckedUtc)
         _=>"Unknown"
     };
     public string BiosLabel=>BiosSettings==RemoteCheck.Confirmed?"Readable":Label(BiosSettings);
-    public string Summary=>"Windows WMI: "+Label(WindowsWmi)+" | Identity: "+Label(Identity)+
+    public string Summary=>(Network is null?"":Network.Summary+" | ")+"Windows WMI: "+Label(WindowsWmi)+" | Identity: "+Label(Identity)+
         " | Manufacturer: "+(Manufacturer==RemoteMaker.NotTested?"Not tested":Manufacturer.ToString())+
         " | Lenovo WMI: "+Label(LenovoNamespace)+" | BIOS: "+BiosLabel;
 
@@ -66,6 +67,7 @@ public sealed record RemoteDiagnostic(DateTimeOffset CheckedUtc)
         get
         {
             if(HResult is int code)return RemoteWmiDiagnostics.Describe(FailureStage??"Remote query",code);
+            if(Network?.BlockingStatus is not null)return Network.Recommendation;
             if(Target==RemoteCheck.Blocked||Target==RemoteCheck.Unavailable||Target==RemoteCheck.Mismatch)
                 return "Check the exact target name, domain scope and forward/reverse DNS. No WMI connection was attempted.";
             if(Identity==RemoteCheck.Mismatch)return "Check the AD computer account and actual Windows hostname/domain. Do not use this result for firmware operations.";
@@ -81,5 +83,6 @@ public sealed record RemoteDiagnostic(DateTimeOffset CheckedUtc)
         }
     }
     public string Detail=>Summary+"\nChecked: "+CheckedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")+
-        "\n"+Recommendation+"\nNetwork reachability was not tested independently. Read-only; no authentication fallback.";
+        "\n"+Recommendation+"\n"+(Network is null?"Network reachability was not tested independently.":
+            Network.Detail+" DNS/TCP alone does not authenticate a computer or establish WMI access.")+" Read-only; no authentication fallback.";
 }

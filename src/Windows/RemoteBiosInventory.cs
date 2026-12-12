@@ -59,7 +59,7 @@ public static partial class RemoteBiosInventory
     public static DirectoryAccessObservation ProbeAccess(string target)
     {
         using var credential=RemoteDomainSession.Acquire();
-        return ProbeAccessCore(target,credential);
+        return ProbeAccessCore(target,credential,CancellationToken.None);
     }
     public static async Task CheckAccessPageAsync(IEnumerable<string> targets,Action<DirectoryAccessObservation> report,CancellationToken cancellationToken)
     {
@@ -68,10 +68,10 @@ public static partial class RemoteBiosInventory
         using var credential=RemoteDomainSession.Acquire();
         await DirectoryAccess.CheckPageAsync(targets,target=>{
             using var copy=credential?.Copy();
-            return ProbeAccessCore(target,copy);
+            return ProbeAccessCore(target,copy,cancellationToken);
         },report,cancellationToken).ConfigureAwait(false);
     }
-    private static DirectoryAccessObservation ProbeAccessCore(string target,RemoteDomainCredential? credential)
+    private static DirectoryAccessObservation ProbeAccessCore(string target,RemoteDomainCredential? credential,CancellationToken token)
     {
         var evidence=new RemoteDiagnostic(DateTimeOffset.UtcNow);
         DirectoryAccessObservation Result(string state,string detail)
@@ -85,6 +85,13 @@ public static partial class RemoteBiosInventory
             return Result("Not eligible","Target outside the selected credential scope. No WMI query attempted.");
         }
         evidence=evidence with{Target=RemoteCheck.Confirmed};
+        // Only the lightweight automatic/access-check path uses the transport
+        // gate. Explicit Scan/ScanManual retains the direct Kerberos WMI path.
+        var network=RemoteNetworkProbe.CheckAsync(target,token).GetAwaiter().GetResult();
+        evidence=evidence with{Network=network};
+        if(network.BlockingStatus is string stop)
+            return Result(stop,network.Detail+" WMI not attempted by the quick check. "+network.Recommendation);
+        token.ThrowIfCancellationRequested();
         string stage=@"root\cimv2: connect";
         RemoteLayer layer=RemoteLayer.WindowsWmi;
         bool identityVerified=false;
@@ -122,7 +129,7 @@ public static partial class RemoteBiosInventory
         {
             int code=ErrorCode(ex);
             evidence=evidence.Failed(layer,stage,code);
-            return Result(DirectoryAccess.ClassifyFailure(code,identityVerified),Failure(stage,ex));
+            return Result(DirectoryAccess.ClassifyFailure(code,identityVerified,network.Rpc==RemoteRpcState.Reachable),Failure(stage,ex));
         }
     }
 

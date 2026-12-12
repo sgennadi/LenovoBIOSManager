@@ -65,7 +65,7 @@ public static partial class ActiveDirectoryInventory
         using var credential=RemoteDomainSession.Acquire();
         string? domain=null,scope=null;
         var rows=new List<DirectoryComputer>();
-        bool partial=false;
+        var reasons=new HashSet<string>(StringComparer.Ordinal);
         try
         {
             if(!controller.Equals("auto",StringComparison.OrdinalIgnoreCase)&&!DirectoryInventoryPolicy.ValidFqdn(controller))
@@ -81,55 +81,69 @@ public static partial class ActiveDirectoryInventory
                 "name","dNSHostName","operatingSystem","userAccountControl"){TimeLimit=TimeSpan.FromSeconds(20)};
             var paging=new PageResultRequestControl(DirectoryInventoryPolicy.RosterLdapPageSize){IsCritical=true};
             request.Controls.Add(paging);
+            // This operation is deliberately limited to the authenticated
+            // default naming context. Do not request subordinate NC referrals.
+            request.Controls.Add(new DirectoryControl(DirectoryInventoryPolicy.RosterDomainScopeOid,null,true,true));
             var deadline=System.Diagnostics.Stopwatch.StartNew();
-            int observed=0;
+            int observed=0,pages=0,referrals=0,invalid=0,repeatedDn=0;
             var dnsSeen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var duplicates=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var dnSeen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             // Bound by entries, time and number of pages even if a DC returns
             // repeated/malformed pages or undersized pages with a cookie.
-            for(int page=0;page<100;page++)
+            for(int page=0;page<DirectoryInventoryPolicy.MaxRosterPages;page++)
             {
-                if(deadline.Elapsed>=TimeSpan.FromSeconds(90)){partial=true;break;}
+                if(deadline.Elapsed>=TimeSpan.FromSeconds(DirectoryInventoryPolicy.RosterDeadlineSeconds))
+                {reasons.Add("90-second LDAP page budget reached");break;}
                 SearchResponse response;
                 bool terminalError=false;
                 try{response=(SearchResponse)ldap.SendRequest(request);}
                 catch(DirectoryOperationException ex) when(ex.Response is SearchResponse&&
                     ex.Response.ResultCode is ResultCode.SizeLimitExceeded or ResultCode.TimeLimitExceeded or ResultCode.AdminLimitExceeded)
-                {response=(SearchResponse)ex.Response!;partial=true;terminalError=true;}
-                partial|=response.References.Count!=0;
+                {
+                    response=(SearchResponse)ex.Response!;terminalError=true;
+                    reasons.Add("DC returned "+response.ResultCode);
+                }
+                pages++;referrals+=response.References.Count;
                 foreach(SearchResultEntry entry in response.Entries)
                 {
-                    if(observed>=DirectoryInventoryPolicy.MaxRosterComputers){partial=true;break;}
+                    if(observed>=DirectoryInventoryPolicy.MaxRosterComputers)
+                    {reasons.Add("10,000-account safety limit reached");break;}
                     observed++;
                     string name=Value(entry,"name"),dns=Value(entry,"dNSHostName"),os=Value(entry,"operatingSystem"),dn=entry.DistinguishedName;
                     if(!DirectoryInventoryPolicy.ValidSearchBase(dn,nc)||!name.StartsWith(prefix,StringComparison.OrdinalIgnoreCase))
-                    {partial=true;continue;}
+                    {invalid++;continue;}
                     if(!dnSeen.Add(dn))
                     {
-                        partial=true;
+                        repeatedDn++;
                         if(DirectoryInventoryPolicy.ValidFqdn(dns))duplicates.Add(dns);
                         continue;
                     }
                     if(DirectoryInventoryPolicy.ValidFqdn(dns)&&!dnsSeen.Add(dns))
-                    {partial=true;duplicates.Add(dns);}
+                    {duplicates.Add(dns);}
                     bool? enabled=uint.TryParse(Value(entry,"userAccountControl"),NumberStyles.None,CultureInfo.InvariantCulture,out uint flags)
                         ?(flags&2)==0:null;
                     rows.Add(new(name,dns,dn,os,enabled));
                 }
                 if(terminalError)break;
                 var controls=response.Controls.OfType<PageResultResponseControl>().ToArray();
-                if(controls.Length!=1){partial=true;break;}
+                if(controls.Length!=1){reasons.Add("Missing or ambiguous LDAP paging response control");break;}
                 byte[] cookie=controls[0].Cookie;
                 if(cookie.Length==0)break;
-                if(observed>=DirectoryInventoryPolicy.MaxRosterComputers||page==99||cookie.Length>65536)
-                {partial=true;break;}
+                if(observed>=DirectoryInventoryPolicy.MaxRosterComputers)
+                {reasons.Add("10,000-account safety limit reached with more pages available");break;}
+                if(page==DirectoryInventoryPolicy.MaxRosterPages-1)
+                {reasons.Add("100-page safety limit reached");break;}
+                if(cookie.Length>65536){reasons.Add("Invalid oversized LDAP paging cookie");break;}
                 paging.Cookie=cookie;
             }
-            rows.RemoveAll(r=>duplicates.Contains(r.DnsHostName));
-            return new(partial?"Partial":"Complete",partial?
-                "Paged AD list incomplete or limited. Narrow OU or optional prefix; displayed accounts are not the entire domain.":
-                "Paged AD list loaded. Directory accounts alone do not prove online status or firmware access.",
+            if(referrals!=0)reasons.Add($"{referrals} unexpected continuation reference(s), not followed");
+            if(invalid!=0)reasons.Add($"{invalid} invalid or out-of-scope account row(s)");
+            if(repeatedDn!=0)reasons.Add($"{repeatedDn} repeated distinguished name(s)");
+            int excluded=rows.RemoveAll(r=>duplicates.Contains(r.DnsHostName));
+            if(excluded!=0)reasons.Add($"{excluded} ambiguous duplicate DNS account(s) excluded");
+            return new(reasons.Count>0?"Partial":"Complete",
+                DirectoryInventoryPolicy.RosterMessage(pages,observed,rows.Count,reasons),
                 controller,domain,scope,rows.OrderBy(r=>r.Name,StringComparer.OrdinalIgnoreCase).ThenBy(r=>r.DistinguishedName,StringComparer.OrdinalIgnoreCase).ToArray());
         }
         catch(Exception ex)
