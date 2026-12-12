@@ -16,6 +16,7 @@ internal static class DialogLayout
 
     internal static void Register()
     {
+        AppPalette.Register();
         EventManager.RegisterClassHandler(typeof(Window),FrameworkElement.LoadedEvent,
             new RoutedEventHandler(OnLoaded));
     }

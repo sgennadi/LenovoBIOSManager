@@ -75,6 +75,7 @@ internal sealed class DirectoryInventoryView:UserControl
     private readonly DataGrid remoteSettings=new(){AutoGenerateColumns=false,IsReadOnly=true,CanUserAddRows=false,
         EnableRowVirtualization=true,EnableColumnVirtualization=true,MaxHeight=170};
     private readonly StackPanel remoteResult=new(){Visibility=Visibility.Collapsed};
+    private readonly BiosHelpPanel remoteHelp=new();
     private readonly TextBox report=new(){IsReadOnly=true,TextWrapping=TextWrapping.Wrap,
         VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
     private readonly Button search=MakeButton("Refresh AD"),scan=MakeButton("Read BIOS"),
@@ -195,6 +196,11 @@ internal sealed class DirectoryInventoryView:UserControl
         remoteSettings.Columns.Add(new DataGridTextColumn{Header="Current value",Binding=new Binding("DisplayValue"),Width=new DataGridLength(1,DataGridLengthUnitType.Star)});
         SetId(remoteSettings,"RemoteSettingsGrid","Remote BIOS settings (read only)");
         remoteResult.Children.Add(remoteSummary);remoteResult.Children.Add(resultDiagnostic);remoteResult.Children.Add(remoteSettings);
+        remoteResult.Children.Add(remoteHelp);
+        remoteSettings.SelectionChanged+=(_,_)=>{
+            var setting=remoteSettings.SelectedItem as Setting;
+            remoteHelp.Present(setting,setting is null?[]:DesktopOptions.Read(setting)?.Values??LegacyChoices.Read(setting.Raw),null,true);
+        };
         var resultBody=new StackPanel();
         SetId(selectedDiagnostic,"SelectedAccessDiagnostic","Selected AD computer access diagnostics");
         SetId(resultDiagnostic,"RemoteReadDiagnostic","Last explicit remote BIOS diagnostic");
@@ -415,6 +421,7 @@ internal sealed class DirectoryInventoryView:UserControl
     private void ClearReport()
     {
         reportValue=null;report.Clear();remoteSettings.ItemsSource=null;remoteSummary.Text="";resultDiagnostic.Text="";
+        remoteHelp.Present(null,[],null,true);
         remoteResult.Visibility=Visibility.Collapsed;details.IsExpanded=false;
     }
     private void Begin(string message){busy=true;ClearReport();status.Text=message;Update();}
