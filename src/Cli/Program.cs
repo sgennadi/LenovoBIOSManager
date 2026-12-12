@@ -67,6 +67,8 @@ static int Help()
     firmware-publish-result <job.json> <reviewed-job-sha256> <approved-manifest-sha256> <report-share-root> <local-spool-directory> --silent
     fleet-reporting-plan <job.json> <reviewed-job-sha256> <Silent.json> <approved-manifest-sha256> <auto|DC-FQDN> <report-share-root> <client-cli-path> <client-job-path> <client-spool-path> <empty-export-directory> --silent
     reporting-infrastructure <ReportingPlan.json> <reviewed-plan-sha256> <existing-local-parent> <check|apply> --silent
+    profile-reporting-plan <manifest.json> <approved-sha256> <auto|DC-FQDN> <report-share-root> <client-cli-path> <client-manifest-path> <client-spool-path> <empty-export-directory> --silent
+    profile-reporting-infrastructure <ProfileReportingPlan.json> <reviewed-plan-sha256> <existing-local-parent> <check|apply> --silent
     reporting-client-setup <ReportingPlan.json> <reviewed-plan-sha256> <approved-cli-sha256> <check|apply> --silent
     deployment-health <ReportingPlan.json> <reviewed-plan-sha256> <approved-cli-sha256> --silent
     app-update-check <stable|preview> --silent
@@ -502,6 +504,18 @@ try
             Console.WriteLine(JsonSerializer.Serialize(report,Codec.Json));return report.ExitCode;
         }
         finally{Console.CancelKeyPress-=handler;}
+    }
+    if(args is ["profile-reporting-plan",var prManifest,var prHash,var prDc,var prShare,var prExe,var prClientManifest,var prSpool,var prOutput,"--silent"])
+    {
+        var plan=ActiveDirectoryInventory.PrepareProfileReporting(prManifest,prHash,prDc,prShare,prExe,prClientManifest,prSpool);
+        string digest=ProfileReportingPlanner.Export(prOutput,plan,DateTimeOffset.UtcNow);
+        Console.WriteLine(JsonSerializer.Serialize(new{Status="PreparedForReview",plan.TaskName,plan.TaskEndUtc,
+            Targets=plan.Folders.Length,PlanSha256=digest,Path=Path.GetFullPath(prOutput)},Codec.Json));return 0;
+    }
+    if(args is ["profile-reporting-infrastructure",var prInfraPlan,var prInfraPin,var prParent,var prInfraMode,"--silent"]&&prInfraMode is ("check" or "apply"))
+    {
+        var result=FirmwareReportingInfrastructure.RunProfile(prInfraPlan,prInfraPin,prParent,prInfraMode=="apply");
+        Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));return result.ExitCode;
     }
     if(args is ["reporting-client-setup",var clientSetupPlan,var clientSetupPin,var clientSetupExePin,var clientSetupMode,"--silent"]&&clientSetupMode is ("check" or "apply"))
     {

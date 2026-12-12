@@ -22,19 +22,39 @@ public static class FirmwareReportingInfrastructure
     private const FileSystemRights ChildRights=TraverseRights|FileSystemRights.ReadData|
         FileSystemRights.ReadExtendedAttributes|FileSystemRights.CreateFiles;
 
-    public static FirmwareInfrastructureResult Run(string planFile,string approvedHash,string existingParent,bool apply)
+    private sealed record ShareSpec(string ReportShare,string Name,string Server,string Domain,string Controller,
+        FirmwareReportingFolder[] Folders,string Destination,Action Validate,Func<IEnumerable<FirmwareReportingAccount>,bool> AccountsMatch);
+
+    public static FirmwareInfrastructureResult Run(string planFile,string approvedHash,string existingParent,bool apply)=>
+        RunCore(existingParent,apply,()=>{
+            var plan=FirmwareReportingInfrastructurePolicy.Load(planFile,approvedHash,DateTimeOffset.UtcNow);
+            return new(plan.ReportShare,FirmwareReportingInfrastructurePolicy.ShareName(plan),
+                FirmwareReportingInfrastructurePolicy.Server(plan),plan.Domain,plan.Controller,plan.Folders,
+                FirmwareReportingInfrastructurePolicy.Destination(existingParent,plan),
+                ()=>FirmwareReportingInfrastructurePolicy.Validate(plan,DateTimeOffset.UtcNow),
+                accounts=>FirmwareReportingInfrastructurePolicy.AccountsMatch(plan,accounts));
+        });
+
+    public static FirmwareInfrastructureResult RunProfile(string planFile,string approvedHash,string existingParent,bool apply)=>
+        RunCore(existingParent,apply,()=>{
+            var plan=ProfileReportingPlanner.Load(planFile,approvedHash,DateTimeOffset.UtcNow);
+            return new(plan.ReportShare,ProfileReportingPlanner.ShareName(plan),ProfileReportingPlanner.Server(plan),
+                plan.Domain,plan.Controller,plan.Folders,ProfileReportingPlanner.Destination(existingParent,plan),
+                ()=>ProfileReportingPlanner.Validate(plan,DateTimeOffset.UtcNow),accounts=>ProfileReportingPlanner.AccountsMatch(plan,accounts));
+        });
+
+    private static FirmwareInfrastructureResult RunCore(string existingParent,bool apply,Func<ShareSpec> load)
     {
         string? share=null,root=null;int created=0;bool mutationStarted=false;
         FirmwareInfrastructureResult Result(string status,string message,int code)=>new(status,message,code,share,root,created);
         try
         {
             if(!WmiProvider.IsAdministrator())return Result("Blocked","Already elevated administrator required on the SMB server.",2);
-            var plan=FirmwareReportingInfrastructurePolicy.Load(planFile,approvedHash,DateTimeOffset.UtcNow);
-            share=plan.ReportShare;string name=FirmwareReportingInfrastructurePolicy.ShareName(plan);
-            string server=FirmwareReportingInfrastructurePolicy.Server(plan);
-            RequireServerIdentity(server,plan.Domain);
+            var plan=load();
+            share=plan.ReportShare;string name=plan.Name;
+            RequireServerIdentity(plan.Server,plan.Domain);
             existingParent=FirmwareReportingPlanner.ClientPath(existingParent);
-            root=FirmwareReportingInfrastructurePolicy.Destination(existingParent,plan);
+            root=plan.Destination;
             string driveRoot=Path.GetPathRoot(existingParent)??"";
             var drive=new DriveInfo(driveRoot);
             if(drive.DriveType!=DriveType.Fixed||!drive.DriveFormat.Equals("NTFS",StringComparison.OrdinalIgnoreCase))
@@ -42,7 +62,7 @@ public static class FirmwareReportingInfrastructure
             BootPathTrust.RequireTrusted(existingParent);
             var accounts=ActiveDirectoryInventory.ResolveFirmwareReportingAccounts(plan.Controller,plan.Domain,
                 plan.Folders.Select(f=>f.Target));
-            if(!FirmwareReportingInfrastructurePolicy.AccountsMatch(plan,accounts))
+            if(!plan.AccountsMatch(accounts))
                 throw new InvalidDataException("AD computer SID changed since review.");
             RequireAbsent(root);
             var scope=new ManagementScope(@"root\Microsoft\Windows\Smb");
@@ -55,7 +75,7 @@ public static class FirmwareReportingInfrastructure
 
             // Keep a new root administrator-only until all child ACLs are
             // in place. Existing directories and shares are never edited.
-            FirmwareReportingInfrastructurePolicy.Validate(plan,DateTimeOffset.UtcNow);
+            plan.Validate();
             BootPathTrust.RequireTrusted(existingParent);
             RequireAbsent(root);
             if(FindShares(scope,name).Length!=0)throw new InvalidDataException("Share name became occupied.");
@@ -74,8 +94,8 @@ public static class FirmwareReportingInfrastructure
             }
             var rootAcl=RootAcl(sids);
             rootDir.SetAccessControl(rootAcl);VerifyAcl(rootDir,rootAcl);
-            FirmwareReportingInfrastructurePolicy.Validate(plan,DateTimeOffset.UtcNow);
-            if(!FirmwareReportingInfrastructurePolicy.AccountsMatch(plan,
+            plan.Validate();
+            if(!plan.AccountsMatch(
                 ActiveDirectoryInventory.ResolveFirmwareReportingAccounts(plan.Controller,plan.Domain,plan.Folders.Select(f=>f.Target))))
                 throw new InvalidDataException("AD account changed during preparation.");
             CreateShare(smb,parameters);

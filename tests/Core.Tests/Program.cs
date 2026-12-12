@@ -1161,6 +1161,26 @@ try
     Check(FleetProfileObservations.Import(observationFolder,deployManifest,observationPin,routeNow).Devices.Single().Status=="ObservedMatched","profile dashboard imports latest device-folder report");
     File.Copy(Directory.GetFiles(profileDevice).Single(),Path.Combine(profileDevice,"Profile-invalid-name.json"));
     Check(FleetProfileObservations.Import(observationFolder,deployManifest,observationPin,routeNow).RejectedFiles==2,"device folder digest mismatch rejected");
+    string reportPlanFolder=Path.Combine(observationFolder,"report-plan");Directory.CreateDirectory(reportPlanFolder);
+    var profileReportingPlan=ProfileReportingPlanner.Create(deployManifest,observationPin,"dc.example.invalid","example.invalid",
+        [new(deployTarget,"S-1-5-21-1-2-3-1001")],@"\\files.example.invalid\ProfileReports",
+        @"C:\TrustedCli\LenovoBIOSManager.Cli.exe",@"C:\TrustedManifests\Manifest.json",@"C:\TrustedProfileSpool",routeNow);
+    var reportingSpec=ProfileReportingPlanner.Rebuild(profileReportingPlan,routeNow);
+    Check(reportingSpec.Arguments.StartsWith("fleet-profile-publish ")&&profileReportingPlan.Folders.Length==1,
+        "profile setup reconstructs reporting-only task");
+    Check(ProfileReportingPlanner.Select(profileReportingPlan,deployManifest,deployTarget,deployHash)?.Target==deployTarget,
+        "profile setup selects pinned device");
+    Check(ProfileReportingPlanner.Select(profileReportingPlan,deployManifest,"other.example.invalid",new string('B',64)) is null,
+        "profile setup skips non-targeted device");
+    Check(FirmwareRejected(()=>ProfileReportingPlanner.Select(profileReportingPlan,deployManifest,deployTarget,new string('B',64))),
+        "profile setup rejects changed identity");
+    Check(FirmwareRejected(()=>ProfileReportingPlanner.Rebuild(profileReportingPlan with{ClientArguments="fleet-profile-dispatch apply"},routeNow)),
+        "profile setup rejects non-reporting action");
+    Check(FirmwareRejected(()=>ProfileReportingPlanner.Validate(profileReportingPlan,routeNow.AddHours(73))),
+        "profile reporting plan expires");
+    string profileReportingPin=ProfileReportingPlanner.Export(reportPlanFolder,profileReportingPlan,routeNow);
+    Check(ProfileReportingPlanner.Load(Path.Combine(reportPlanFolder,"ProfileReportingPlan.json"),profileReportingPin,routeNow).TaskName==reportingSpec.TaskName,
+        "profile reporting plan export and pinned load");
 }
 finally{Directory.Delete(observationFolder,true);}
 var autoMode=FleetProfileAuthorization.AutoDetect;

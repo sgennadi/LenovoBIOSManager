@@ -20,6 +20,18 @@ public static partial class ActiveDirectoryInventory
             clientExe,clientJob,clientSpool,DateTimeOffset.UtcNow);
     }
 
+    public static ProfileReportingPlan PrepareProfileReporting(string manifestPath,string hash,string controller,
+        string share,string clientExe,string clientManifest,string clientSpool)
+    {
+        FleetProfileManifest manifest;
+        using(var input=File.OpenRead(manifestPath))manifest=FleetProfileDeployment.LoadApproved(input,hash);
+        if(controller.Equals("auto",StringComparison.OrdinalIgnoreCase))controller=LocateController(null,false).Controller;
+        using var ldap=Connect(controller,out string nc,out string domain);
+        var accounts=ResolveReportingAccounts(ldap,nc,domain,ProfileReportingPlanner.Targets(manifest));
+        return ProfileReportingPlanner.Create(manifest,hash,controller,domain,accounts,share,
+            clientExe,clientManifest,clientSpool,DateTimeOffset.UtcNow);
+    }
+
     internal static FirmwareReportingAccount[] ResolveFirmwareReportingAccounts(string controller,string expectedDomain,IEnumerable<string> targets)
     {
         using var ldap=Connect(controller,out string nc,out string domain);
