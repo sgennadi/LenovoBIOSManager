@@ -10,6 +10,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using LenovoBiosManager.Core;
 using LenovoBiosManager.Gui;
+using LenovoBiosManager.Windows;
 
 internal static class Program
 {
@@ -163,7 +164,7 @@ internal static class Program
             var previousContext=System.Threading.SynchronizationContext.Current;
             System.Threading.SynchronizationContext.SetSynchronizationContext(
                 new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
-            try{ExerciseUnifiedWorkspace();ExerciseDashboardWorkspace();ExerciseDesktopSelection();ExerciseManualRemoteTarget();ExerciseAutomaticDirectoryRoster();ExercisePriorityRemoteRead();ExerciseBiosPasswordSession();ExerciseAcceptanceEditor();}
+            try{ExerciseUnifiedWorkspace();ExerciseDashboardWorkspace();ExerciseSmartFirmwareUpdate();ExerciseDesktopSelection();ExerciseManualRemoteTarget();ExerciseAutomaticDirectoryRoster();ExercisePriorityRemoteRead();ExerciseBiosPasswordSession();ExerciseAcceptanceEditor();}
             finally{System.Threading.SynchronizationContext.SetSynchronizationContext(previousContext);}
             Console.WriteLine($"PASS: {factories.Length} window types, {layouts} logical layout measurements, {shown} native window/theme opens. Local acceptance editor workflow tested separately; no firmware or deployment buttons clicked.");
         }
@@ -345,6 +346,106 @@ internal static class Program
             Console.WriteLine("PASS: embedded firmware/pilot/infrastructure dashboard, separate report sources, retained snapshots and visibility-scoped refresh.");
         }
         finally{window.Close();Directory.Delete(root,true);}
+    }
+
+
+    private static void ExerciseSmartFirmwareUpdate()
+    {
+        string fileHash=new('A',64),signerHash=new('B',64),otherSigner=new('C',64);
+        string folder=Path.Combine(Path.GetTempPath(),"SyntheticFirmwareReview");
+        string package=Path.Combine(folder,"fixture.exe");
+        var candidate=new FirmwareCandidate("fixture","M3AKT20A","2026-01-01",
+            "https://download.lenovo.com/pccbbs/test/fixture.xml","https://download.lenovo.com/pccbbs/test/fixture.exe",
+            "https://download.lenovo.com/pccbbs/test/fixture.txt","Higher revision (review)");
+        var alternate=candidate with{Id="other",Version="M3AKT21A",InstallerUrl="https://download.lenovo.com/pccbbs/test/other.exe"};
+        var catalog=new FirmwareCatalogReport("ReviewCandidates","12AB","11","M3AKT19A",
+            FirmwareCatalog.CatalogUri("12AB","11").AbsoluteUri,[candidate],[]);
+        string[] required=["Hardware","Power","BitLocker","Pending restart","UEFI","Windows boot manager"];
+        var readiness=new FirmwareReadinessReport(DateTimeOffset.UtcNow,
+            [..required.Select(n=>new FirmwareDiagnostic(n,"Observed","fixture")),new("Vendor prerequisites","Review","fixture")]);
+        var signature=new FirmwareSignatureReport("TrustedSignature","fixture",package,fileHash,true,"0x00000000","Synthetic signer","fixture",signerHash);
+        int checks=0,preflights=0,downloads=0,inspections=0,launches=0,confirmations=0;
+        bool multiple=false,blocked=false,wrongSigner=false,reviewBlocked=false,confirm=false;
+        var actions=new FirmwareUpdateActions(
+            token=>{Interlocked.Increment(ref checks);return Task.FromResult(multiple?catalog with{Candidates=[candidate,alternate]}:catalog);},
+            ()=>{Interlocked.Increment(ref preflights);return blocked?readiness with{Checks=[..readiness.Checks.Select(c=>c.Name=="Power"?c with{Status="Blocked"}:c)]}:readiness;},
+            (id,hash,parent,selected,progress,token)=>{
+                Interlocked.Increment(ref downloads);
+                if(id!=candidate.Id||hash!=fileHash||parent!=folder)throw new InvalidOperationException("Unexpected selected package/pin/path");
+                return Task.FromResult(new FirmwareDownloadResult("DownloadedForReview","Fixture",folder,package,candidate,
+                    wrongSigner?signature with{CertificateSha256=otherSigner}:signature));
+            },
+            (path,hash,signer)=>{
+                Interlocked.Increment(ref inspections);
+                if(path!=folder||hash!=fileHash||signer!=signerHash)throw new InvalidOperationException("Review changed pinned input");
+                return new FirmwareInstallReport(reviewBlocked?"Blocked":"ReviewBeforeLaunch","Fixture",package,candidate,signature,readiness);
+            },
+            (path,hash,signer,preview)=>{
+                Interlocked.Increment(ref launches);
+                if(path!=folder||hash!=fileHash||signer!=signerHash||preview.Candidate!=candidate)
+                    throw new InvalidOperationException("Launch changed pinned review");
+                // Synthetic test action: never start an actual process.
+                return new FirmwareInstallReport("Blocked","Synthetic launch fixture; no process started");
+            },()=>true,_=>{confirmations++;return confirm;});
+        var window=new FirmwareUpdateWindow(true,actions){ShowActivated=false,ShowInTaskbar=false,Width=1000,Height=800};
+        try
+        {
+            window.Show();Pump();window.UpdateLayout();
+            IEnumerable<DependencyObject> Visuals(DependencyObject node)
+            {
+                yield return node;
+                for(int i=0;i<VisualTreeHelper.GetChildrenCount(node);i++)
+                    foreach(var child in Visuals(VisualTreeHelper.GetChild(node,i)))yield return child;
+            }
+            T Find<T>(string id) where T:DependencyObject=>Visuals(window).OfType<T>()
+                .Single(x=>System.Windows.Automation.AutomationProperties.GetAutomationId(x)==id);
+            var check=Find<Button>("SmartFirmwareCheck");var packages=Find<ComboBox>("SmartFirmwarePackage");
+            var hash=Find<TextBox>("SmartFirmwareFileHash");var signer=Find<TextBox>("SmartFirmwareSignerHash");
+            var parent=Find<TextBox>("SmartFirmwareParent");var prepare=Find<Button>("SmartFirmwarePrepare");
+            var launch=Find<Button>("SmartFirmwareLaunch");var reviewed=Find<CheckBox>("SmartFirmwareReviewed");
+            var reason=Find<TextBlock>("SmartFirmwareReason");var status=Find<TextBlock>("SmartFirmwareStatus");
+            void Click(Button button)=>button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            void Pins(){hash.Text=fileHash;signer.Text=signerHash;parent.Text=folder;Pump();}
+            void CheckAgain(int count)
+            {
+                Click(check);WaitFor(()=>checks==count&&preflights==count&&check.IsEnabled,"smart catalog and automatic preflight");
+            }
+            Assert(checks==0&&downloads==0&&!prepare.IsEnabled&&!launch.IsEnabled,"opening Smart BIOS Update never contacts hardware/catalog");
+            multiple=true;CheckAgain(1);
+            Assert(packages.Items.Count==2&&packages.SelectedItem is null&&!prepare.IsEnabled,"ambiguous package candidates require explicit selection");
+            packages.SelectedIndex=0;Pins();
+            Assert(prepare.IsEnabled&&!launch.IsEnabled,"independent pins and ready preflight permit preparation only");
+            packages.SelectedIndex=1;Pump();
+            Assert(hash.Text==""&&signer.Text==""&&!prepare.IsEnabled,"changing candidate invalidates both pins");
+            multiple=false;blocked=true;CheckAgain(2);Pins();
+            Assert(packages.SelectedIndex==0&&!prepare.IsEnabled&&reason.Text.Contains("Power")&&downloads==0,
+                "single candidate preselected for review; blocked power prevents download/install workflow");
+            blocked=false;CheckAgain(3);Pins();
+            wrongSigner=true;Click(prepare);
+            WaitFor(()=>downloads==1&&check.IsEnabled,"pinned download completed with wrong signer fixture");
+            Assert(inspections==0&&!launch.IsEnabled&&!reviewed.IsEnabled&&status.Text.Contains("signer"),
+                "wrong signer cannot enter installer review");
+            wrongSigner=false;reviewBlocked=true;Click(prepare);
+            WaitFor(()=>downloads==2&&inspections==1&&check.IsEnabled,"blocked fresh installer review");
+            Assert(!launch.IsEnabled&&!reviewed.IsEnabled,"fresh review failure blocks launch even after trusted download");
+            reviewBlocked=false;Click(prepare);
+            WaitFor(()=>downloads==3&&inspections==2&&reviewed.IsEnabled,"automatic download plus fresh installer inspection");
+            Assert(!launch.IsEnabled&&launches==0&&confirmations==0,"prepared package never launches automatically");
+            reviewed.IsChecked=true;Pump();
+            Assert(launch.IsEnabled,"explicit vendor prerequisites review enables final confirmation");
+            signer.Text=otherSigner;Pump();
+            Assert(!launch.IsEnabled&&reviewed.IsChecked!=true&&!reviewed.IsEnabled,"changing approved signer invalidates preparation");
+            signer.Text=signerHash;Pump();Click(prepare);
+            WaitFor(()=>downloads==4&&inspections==3&&reviewed.IsEnabled,"prepare after changed pin");
+            reviewed.IsChecked=true;Pump();Click(launch);Pump();
+            Assert(confirmations==1&&launches==0&&launch.IsEnabled,"declined final confirmation never calls installer");
+            confirm=true;Click(launch);
+            WaitFor(()=>launches==1&&window.LaunchAttempted&&!check.IsEnabled&&status.Text.Contains("Synthetic launch fixture"),
+                "confirmed launch invokes only existing injected installer path");
+            Assert(confirmations==2&&!launch.IsEnabled&&!prepare.IsEnabled&&!check.IsEnabled,"one-attempt guard remains after blocked/unknown launch");
+            Console.WriteLine("PASS: Smart BIOS Update automated read-only preparation, candidate/pin invalidation, fresh review and explicit single launch fixture.");
+        }
+        finally{window.Close();}
     }
 
     private static void ExerciseDesktopSelection()
