@@ -1,0 +1,139 @@
+using System.Management;
+using System.Text.Json;
+using LenovoBiosManager.Core;
+
+namespace LenovoBiosManager.Windows;
+
+public static partial class RemoteBiosInventory
+{
+    // Created only by an explicit edit action. Keep one credential snapshot
+    // and one authenticated FQDN throughout the review and write operation.
+    public static RemoteSettingSession OpenSetting(string target,Inventory reviewed,string name)
+    {
+        var credential=RemoteDomainSession.Acquire();
+        try{return new RemoteSettingSession(target,reviewed,name,credential);}
+        catch{credential?.Dispose();throw;}
+    }
+
+    public sealed class RemoteSettingSession:IDisposable
+    {
+        private readonly RemoteDomainCredential? credential;
+        private readonly string target,name;
+        private readonly ManagementScope cim,wmi;
+        private bool disposed,attempted;
+        public RemoteSettingSnapshot Snapshot{get;}
+
+        internal RemoteSettingSession(string target,Inventory reviewed,string name,RemoteDomainCredential? credential)
+        {
+            if(!WmiProvider.IsAdministrator())throw new UnauthorizedAccessException("Run as administrator.");
+            if(!DirectoryInventoryPolicy.ValidFqdn(target)||!Policy.IsPilotSetting(name)||reviewed.PasswordState!=0)
+                throw new InvalidDataException("Only the password-free remote pilot settings are supported.");
+            this.target=target.ToLowerInvariant();this.name=name;this.credential=credential;
+            cim=Scope(this.target,@"root\cimv2",credential);
+            _=DeploymentIdentity(cim,this.target);
+            wmi=Scope(this.target,@"root\wmi",credential);
+            Snapshot=ReadCurrent();
+            if(!FleetProfileDeployment.SameInventory(reviewed,Snapshot.Inventory))
+                throw new InvalidDataException("Remote inventory changed; Read BIOS again.");
+            // Probe both exact singleton method schemas without invoking them.
+            _=Method("Lenovo_SetBiosSetting","SetBiosSetting","parameter","",false);
+            _=Method("Lenovo_SaveBiosSettings","SaveBiosSettings","parameter",null,false);
+        }
+
+        private DateTimeOffset Boot()
+        {
+            string raw=Read(cim,"SELECT LastBootUpTime FROM Win32_OperatingSystem",1,x=>Text(x,"LastBootUpTime")).Single();
+            if(raw.Length!=25||raw.Contains('*'))throw new InvalidDataException("Complete remote boot timestamp required.");
+            return new DateTimeOffset(ManagementDateTimeConverter.ToDateTime(raw)).ToUniversalTime();
+        }
+
+        private RemoteSettingSnapshot ReadCurrent()
+        {
+            var identity=DeploymentIdentity(cim,target);var boot=Boot();
+            var scan=ScanCore(target,credential);
+            if(scan.Status!="Complete"||scan.Inventory is null||scan.Inventory.PasswordState!=0)
+                throw new InvalidDataException("Complete password-free remote inventory required.");
+            var row=scan.Inventory.Settings.Where(s=>s.Name.Equals(name,StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+            if(row.Length!=1||row[0].Name!=name||!Policy.IsSafeToken(row[0].Value))
+                throw new InvalidDataException("Missing, unsafe or ambiguous remote setting.");
+            var result=Method("Lenovo_GetBiosSelections","GetBiosSelections","Item",name,true);
+            if(!Policy.Success(result.Status)||result.Choices.Length==0)
+                throw new InvalidDataException("Firmware selection API unavailable.");
+            if(identity!=DeploymentIdentity(cim,target)||boot!=Boot())
+                throw new InvalidDataException("Remote identity or boot changed during read.");
+            return new(target,identity.DeviceHash,boot,scan.Inventory,result.Choices);
+        }
+
+        private (string Status,string[] Choices) Method(string cls,string method,string parameter,string? value,bool invoke)
+        {
+            // All class/method/parameter names are fixed call sites. Querying
+            // a schema never invokes the method. No fallback to arbitrary WMI.
+            return Read(wmi,"SELECT * FROM "+cls,1,row=>{
+                if(row is not ManagementObject instance)throw new InvalidDataException("Unexpected WMI instance.");
+                using var input=instance.GetMethodParameters(method);
+                var fields=input?.Properties.Cast<PropertyData>().ToArray()??[];
+                if(value is not null||fields.Length!=0)
+                {
+                    if(input is null||fields.Length!=1||!fields[0].Name.Equals(parameter,StringComparison.OrdinalIgnoreCase)||
+                        fields[0].Type!=CimType.String||fields[0].IsArray)
+                        throw new InvalidDataException("Unexpected firmware method schema.");
+                    input[fields[0].Name]=value??"";
+                }
+                if(!invoke)return ("Validated",Array.Empty<string>());
+                using var output=instance.InvokeMethod(method,input,new InvokeMethodOptions{Timeout=TimeSpan.FromSeconds(30)});
+                if(output is null)return ("No return value",Array.Empty<string>());
+                string status=Text(output,"return");if(status.Length==0)status=Text(output,"ReturnValue");
+                if(method!="GetBiosSelections")return (status,Array.Empty<string>());
+                object? raw=output.Properties.Cast<PropertyData>().SingleOrDefault(x=>x.Name.Equals("Selections",StringComparison.OrdinalIgnoreCase))?.Value;
+                string[] choices=raw switch{string s when s.Length<=16384=>s.Split(','),string[] a when a.Length<=512=>a,_=>[]};
+                return (status,choices.Where(v=>v is {Length:>0 and <=256}&&Policy.IsSafeToken(v)).Distinct(StringComparer.Ordinal).ToArray());
+            }).Single();
+        }
+
+        public static string JournalParent=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            "LenovoBIOSManager","RemoteAttempts");
+
+        private static string Reserve(RemoteSettingSnapshot state,Change change)
+        {
+            string parent=JournalParent;
+            // The application root must already have administrator-controlled
+            // ACLs. Create only the dedicated child; never repair existing ACLs.
+            if(FirmwareClientSetup.NeedsDirectory(parent))
+            {
+                var dir=new DirectoryInfo(parent);var acl=FirmwareReportingInfrastructure.BaseAcl();
+                FirmwareReportingInfrastructure.CreateNewDirectory(dir,acl);
+                FirmwareReportingInfrastructure.VerifyAcl(dir,acl);
+            }
+            BootPathTrust.RequireTrusted(parent);
+            string path=Path.Combine(parent,state.DeviceHash.ToUpperInvariant()+"-"+state.BootUtc.UtcDateTime.Ticks+".json");
+            using var stream=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None);
+            JsonSerializer.Serialize(stream,new{Schema=1,CreatedUtc=DateTimeOffset.UtcNow,Snapshot=state,Change=change,
+                Note="Remote write intent and backup, not proof of successful application."},Codec.Json);
+            stream.Flush(true);return path;
+        }
+
+        public ApplyResult Apply(string value)
+        {
+            if(disposed||attempted||!WmiProvider.IsAdministrator())return new("Blocked","Remote edit session unavailable or already used.");
+            var current=Snapshot.Inventory.Settings.Single(s=>s.Name==name);
+            var change=new Change(name,current.Value,value);
+            attempted=true;
+            var result=RemoteSettingEdit.Apply(Snapshot,change,ReadCurrent,Reserve,
+                c=>Method("Lenovo_SetBiosSetting","SetBiosSetting","parameter",c.Name+","+c.Desired,true).Status,
+                ()=>Method("Lenovo_SaveBiosSettings","SaveBiosSettings","parameter",null,true).Status,
+                ()=>DateTimeOffset.UtcNow);
+            if(result.BackupPath is string backup)
+            {
+                try
+                {
+                    using var stream=new FileStream(backup+".result.json",FileMode.CreateNew,FileAccess.Write,FileShare.None);
+                    JsonSerializer.Serialize(stream,result,Codec.Json);stream.Flush(true);
+                }
+                catch(Exception){result=result with{Message=result.Message+" Outcome journal unavailable; retain intent."};}
+            }
+            return result;
+        }
+
+        public void Dispose(){if(disposed)return;disposed=true;credential?.Dispose();}
+    }
+}
