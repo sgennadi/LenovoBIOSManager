@@ -94,9 +94,9 @@ internal sealed class ApplicationUpdateWindow:Window
         header.Children.Add(new Expander{Header="Advanced / manual ZIP and rollback",Content=fields,IsExpanded=false});
         var form=DialogLayout.TopForm(this,header,460);DockPanel.SetDock(form,Dock.Top);root.Children.Add(form);
         var footer=new StackPanel();footer.Children.Add(status);footer.Children.Add(progress);
-        var actions=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right};
-        foreach(var b in new[]{check,cancel,open,close}){b.Margin=new Thickness(4);actions.Children.Add(b);}
-        footer.Children.Add(actions);DockPanel.SetDock(footer,Dock.Bottom);root.Children.Add(footer);root.Children.Add(details);Content=root;
+        var footerActions=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right};
+        foreach(var b in new[]{check,cancel,open,close}){b.Margin=new Thickness(4);footerActions.Children.Add(b);}
+        footer.Children.Add(footerActions);DockPanel.SetDock(footer,Dock.Bottom);root.Children.Add(footer);root.Children.Add(details);Content=root;
         SetId(channel,"ApplicationUpdateChannel");SetId(check,"ApplicationUpdateCheck");
         SetId(approvedPin,"ApplicationUpdatePin");SetId(installParent,"ApplicationUpdateParent");
         SetId(prepareUpdate,"ApplicationUpdatePrepare");SetId(restart,"ApplicationUpdateRestart");
