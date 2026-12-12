@@ -724,6 +724,22 @@ internal static class Program
             }
             using(var selected=BiosPasswordSession.Acquire("Legacy"))
                 Assert(selected?.Source==SvpSource.ThisComputer&&selected.Read()=="FixtureDevice1","local override precedes common");
+            string remoteKeyA=BiosPasswordSession.RemoteKey("pc-a.example.invalid",new string('A',64));
+            string remoteKeyB=BiosPasswordSession.RemoteKey("pc-b.example.invalid",new string('B',64));
+            using(var remoteGlobal=BiosPasswordSession.AcquireRemote("Opcode",remoteKeyA))
+                Assert(remoteGlobal?.Source==SvpSource.Global&&remoteGlobal.Read()=="FixtureGlobal!","remote ignores local device override");
+            Assert(BiosPasswordSession.AcquireRemote("Legacy",remoteKeyA) is null,"remote never falls back to local legacy override");
+            BiosPasswordSession.RequireRemoteIndividual(remoteKeyA);
+            Assert(BiosPasswordSession.AcquireRemote("Opcode",remoteKeyA) is null&&
+                BiosPasswordSession.RemoteSource("Opcode",remoteKeyB)==SvpSource.Global,"remote refusal scoped to one device");
+            using(var replacement=Secret("FixtureRemote1"))BiosPasswordSession.SetRemote(remoteKeyA,"Opcode",replacement);
+            using(var remoteIndividual=BiosPasswordSession.AcquireRemote("Opcode",remoteKeyA))
+                Assert(remoteIndividual?.Source==SvpSource.ThisComputer&&remoteIndividual.Read()=="FixtureRemote1","remote override separate from local");
+            using(var localIndividual=BiosPasswordSession.Acquire("Legacy"))
+                Assert(localIndividual?.Read()=="FixtureDevice1","remote override does not replace local SVP");
+            var remoteInput=new BiosPasswordInput();remoteInput.Configure("Opcode",remoteKeyA);
+            using(var remoteSelected=remoteInput.Take())
+                Assert(remoteSelected?.Read()=="FixtureRemote1","remote GUI uses device-scoped override");
             BiosPasswordSession.Clear(true);
             Assert(BiosPasswordSession.Source("Opcode")==SvpSource.Global,"clearing override keeps global");
             var row=Codec.ParseSetting("WakeonLAN,Disabled;[Optional:Automatic,Disabled,Primary]")!;
