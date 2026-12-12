@@ -69,19 +69,7 @@
         </StackPanel></ScrollViewer>
       </TabItem>
       <TabItem x:Name="DashboardTab" Header="Dashboard">
-        <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel Margin="12">
-          <TextBlock Text="Dashboard" Style="{StaticResource SectionTitle}"/>
-          <TextBlock Text="Reports and history" FontWeight="SemiBold" Margin="0,0,0,6"/>
-          <WrapPanel>
-            <Button x:Name="DashboardButton" Content="Firmware reports / history" Style="{StaticResource ActionButton}" Click="DashboardClick"/>
-            <Button x:Name="PilotDashboardButton" Content="Pilot results / acceptance" Style="{StaticResource ActionButton}" Click="PilotDashboardClick"/>
-          </WrapPanel>
-          <TextBlock Text="Infrastructure" FontWeight="SemiBold" Margin="0,14,0,6"/>
-          <WrapPanel>
-            <Button x:Name="HealthButton" Content="Deployment health" Style="{StaticResource ActionButton}" Click="HealthClick"/>
-            <Button x:Name="ClientSetupButton" Content="Client setup" Style="{StaticResource ActionButton}" Click="ClientSetupClick"/>
-          </WrapPanel>
-        </StackPanel></ScrollViewer>
+        <ContentControl x:Name="DashboardHost" Margin="5" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
       </TabItem>
       <TabItem x:Name="MediaTab" Header="WinPE / PXE">
         <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel Margin="12">
