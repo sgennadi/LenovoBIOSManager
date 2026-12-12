@@ -41,9 +41,8 @@ internal sealed class SmartProfileWindow : Window
         head.Children.Add(new TextBlock{Text="Select settings from the last BIOS scan to capture a focused baseline, or open a profile to check a fresh scan. Preview first; applying requires matching firmware, eligible settings and explicit confirmation. Enter the existing SVP only when the protected plan requires it.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,6,0,10)});
         head.Children.Add(new TextBlock{Text="Profile name"});head.Children.Add(label);
         head.Children.Add(new TextBlock{Text="Select parameters (Ctrl / Shift for multiple)"});
-        settings.ItemsSource=snapshot.Settings.Where(s=>Policy.IsPilotSetting(s.Name)&&Policy.IsSafeToken(s.Value))
-            .GroupBy(s=>s.Name,StringComparer.Ordinal).Where(g=>g.Count()==1)
-            .Select(g=>new Selection(g.Key,g.Single().Value)).ToArray();
+        settings.ItemsSource=SmartProfiles.CaptureCandidates(snapshot)
+            .Select(row=>new Selection(row.Name,row.Value)).ToArray();
         settings.DisplayMemberPath="Display";head.Children.Add(settings);head.Children.Add(status);
         svpPanel.Children.Add(new TextBlock{Text="Existing supervisor password (not saved)"});
         svpPanel.Children.Add(svp);head.Children.Add(svpPanel);

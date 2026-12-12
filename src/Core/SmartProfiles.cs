@@ -25,17 +25,28 @@ public static class SmartProfiles
             p.Settings.Select(s=>s.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=p.Settings.Length)
             throw new InvalidDataException("Invalid profile schema, unsupported setting, or duplicate name.");
     }
+    private static bool CompleteSource(Inventory source)=>source.IsLenovo&&source.Warnings.Length==0&&
+        Label(source.Model)&&Label(source.BiosVersion)&&source.Model!="Unknown"&&source.BiosVersion!="Unknown";
+
+    // Shared read-only capture candidates for local and remote inventories.
+    // An ambiguous name never becomes a baseline, even if its value matches.
+    public static Setting[] CaptureCandidates(Inventory source)=>!CompleteSource(source)?[]:
+        source.Settings.GroupBy(s=>s.Name,StringComparer.OrdinalIgnoreCase)
+            .Where(g=>g.Count()==1).Select(g=>g.Single())
+            .Where(s=>Policy.IsPilotSetting(s.Name)&&Token(s.Name)&&Token(s.Value))
+            .OrderBy(s=>s.Name,StringComparer.Ordinal).ToArray();
+
     public static SmartProfile Capture(Inventory source,string label,IEnumerable<string> names)
     {
-        if(!source.IsLenovo||source.Warnings.Length!=0||source.Model=="Unknown"||source.BiosVersion=="Unknown")
+        if(!CompleteSource(source))
             throw new InvalidDataException("Complete Lenovo inventory required for capture.");
         var selected=new List<ProfileSetting>();
         foreach(var name in names)
         {
             if(selected.Count>=MaxEntries||!Policy.IsPilotSetting(name))
                 throw new InvalidDataException("Only the preview allow-list is supported.");
-            var rows=source.Settings.Where(s=>s.Name==name).ToArray();
-            if(rows.Length!=1)throw new InvalidDataException("Missing or ambiguous source setting.");
+            var rows=source.Settings.Where(s=>s.Name.Equals(name,StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+            if(rows.Length!=1||rows[0].Name!=name)throw new InvalidDataException("Missing or ambiguous source setting.");
             selected.Add(new(name,rows[0].Value));
         }
         var profile=new SmartProfile(1,label,source.Model,source.BiosVersion,selected.ToArray());
@@ -70,9 +81,9 @@ public static class SmartProfiles
         {
             ProfilePlanRow Row(string status,string detail,string? current=null)=>new(setting.Name,setting.Desired,current,status,detail);
             if(!complete){results.Add(Row("Blocked","Incomplete or non-Lenovo target inventory."));continue;}
-            var rows=target.Settings.Where(s=>s.Name==setting.Name).ToArray();
-            if(rows.Length==0){results.Add(Row("Missing","Exact setting name not present; no guessed aliases."));continue;}
-            if(rows.Length!=1){results.Add(Row("Ambiguous","Multiple exact setting records."));continue;}
+            var rows=target.Settings.Where(s=>s.Name.Equals(setting.Name,StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+            if(rows.Length>1){results.Add(Row("Ambiguous","Multiple case-insensitive setting records."));continue;}
+            if(rows.Length==0||rows[0].Name!=setting.Name){results.Add(Row("Missing","Exact setting name not present; no guessed aliases."));continue;}
             string current=rows[0].Value;
             if(current==setting.Desired){results.Add(Row("Matched","Exact observed value.",current));continue;}
             if(!same){results.Add(Row("ReviewModel","Different model or firmware; no write eligibility inferred.",current));continue;}

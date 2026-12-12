@@ -544,6 +544,13 @@ pwResult=PasswordRotation.Execute(opcode,"OldTest1","NewTest2",_=>throw new IOEx
 Check(pwResult.Status=="UnknownWriteState"&&!pwResult.Message.Contains("OldTest1"),"redact provider exception");
 var smart=SmartProfiles.Capture(valid,"Classroom",["WakeOnLAN"]);
 Check(smart.Settings.Length==1&&smart.Settings[0].Desired=="Disable","focused profile capture");
+Check(SmartProfiles.CaptureCandidates(valid).SequenceEqual(valid.Settings),"capture candidates include exact eligible rows");
+var captureCollision=valid with{Settings=[valid.Settings[0],new("wakeonlan","Disable","wakeonlan,Disable")]};
+Check(SmartProfiles.CaptureCandidates(captureCollision).Length==0,"capture candidates exclude case collision");
+Check(SmartProfiles.CaptureCandidates(valid with{Warnings=["Fixture warning"]}).Length==0,"capture candidates require complete inventory");
+bool collisionRejected=false;try{SmartProfiles.Capture(captureCollision,"Collision",["WakeOnLAN"]);}catch(InvalidDataException){collisionRejected=true;}
+Check(collisionRejected,"direct profile capture rejects case collision");
+Check(SmartProfiles.Plan(smart,captureCollision,_=>throw new Exception("Unexpected WMI query")).Rows.Single().Status=="Ambiguous","matching value cannot bypass ambiguous profile identity");
 var profileReadCount=0;
 var smartPlan=SmartProfiles.Plan(smart,valid,_=>{profileReadCount++;return choices;});
 Check(smartPlan.AllMatched&&profileReadCount==0,"matched profile avoids unnecessary WMI choice query");

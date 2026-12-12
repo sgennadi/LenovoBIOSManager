@@ -73,7 +73,7 @@ internal sealed class DirectoryInventoryView:UserControl
     private readonly TextBlock resultDiagnostic=new(){TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,3,0,5)};
     private readonly TextBlock remoteSummary=new(){TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,3,0,4)};
     private readonly DataGrid remoteSettings=new(){AutoGenerateColumns=false,IsReadOnly=true,CanUserAddRows=false,
-        EnableRowVirtualization=true,EnableColumnVirtualization=true,MaxHeight=170};
+        EnableRowVirtualization=true,EnableColumnVirtualization=true,SelectionMode=DataGridSelectionMode.Extended,MaxHeight=170};
     private readonly StackPanel remoteResult=new(){Visibility=Visibility.Collapsed};
     private readonly TextBox report=new(){IsReadOnly=true,TextWrapping=TextWrapping.Wrap,
         VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
@@ -82,6 +82,7 @@ internal sealed class DirectoryInventoryView:UserControl
         discover=MakeButton("Select DC..."),browse=MakeButton("Select OU..."),compliance=MakeButton("Compliance..."),deployment=MakeButton("Plan deployment..."),firmware=MakeButton("Smart BIOS Update..."),
         previous=MakeButton("Previous"),next=MakeButton("Next"),check=MakeButton("Check status");
     private readonly Button session=MakeButton("Domain Session");
+    private readonly MenuItem captureProfileItem=new(){Header="Save Smart Profile..."};
     private readonly TextBlock sessionInfo=new(){TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,3,0,5)};
     private readonly TextBlock targetInfo=new(){TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,3)};
     private readonly ComboBox degree=new(){Width=62,ItemsSource=new[]{1,2,4,8},SelectedItem=4};
@@ -195,10 +196,15 @@ internal sealed class DirectoryInventoryView:UserControl
         remoteSettings.Columns.Add(new DataGridTextColumn{Header="Current value",Binding=new Binding("DisplayValue"),Width=new DataGridLength(1,DataGridLengthUnitType.Star)});
         remoteSettings.Columns.Add(new DataGridTextColumn{Header="Description",Binding=new Binding("Description"),Width=new DataGridLength(3,DataGridLengthUnitType.Star)});
         var remoteHelp=new TextBlock{TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,4,0,4)};
-        remoteSettings.SelectionChanged+=(_,_)=>remoteHelp.Text=remoteSettings.SelectedItem is Setting setting?
-            setting.Description+"\n"+setting.CurrentValueDescription:"";
+        remoteSettings.SelectionChanged+=(_,_)=>{
+            remoteHelp.Text=remoteSettings.SelectedItem is Setting setting?
+                setting.Description+"\n"+setting.CurrentValueDescription:"";
+            RefreshProfileExport();
+        };
         SetId(remoteSettings,"RemoteSettingsGrid","Remote BIOS settings (read only)");
-        remoteResult.Children.Add(remoteSummary);remoteResult.Children.Add(resultDiagnostic);remoteResult.Children.Add(remoteSettings);remoteResult.Children.Add(remoteHelp);
+        remoteResult.Children.Add(remoteSummary);remoteResult.Children.Add(resultDiagnostic);
+        remoteResult.Children.Add(new TextBlock{Text="Select one or more eligible settings (Ctrl / Shift) to save a Smart Profile from Export.",TextWrapping=TextWrapping.Wrap});
+        remoteResult.Children.Add(remoteSettings);remoteResult.Children.Add(remoteHelp);
         var resultBody=new StackPanel();
         SetId(selectedDiagnostic,"SelectedAccessDiagnostic","Selected AD computer access diagnostics");
         SetId(resultDiagnostic,"RemoteReadDiagnostic","Last explicit remote BIOS diagnostic");
@@ -213,7 +219,9 @@ internal sealed class DirectoryInventoryView:UserControl
         var menu=new ContextMenu();
         var copyItem=new MenuItem{Header="Copy JSON"};
         var saveItem=new MenuItem{Header="Save JSON..."};
-        menu.Items.Add(copyItem);menu.Items.Add(saveItem);exportMenu.ContextMenu=menu;
+        menu.Items.Add(copyItem);menu.Items.Add(saveItem);menu.Items.Add(captureProfileItem);exportMenu.ContextMenu=menu;
+        captureProfileItem.ToolTip="Capture selected eligible settings from the last explicit remote BIOS read. No writes.";
+        captureProfileItem.Click+=(_,_)=>ExportSmartProfile();
         exportMenu.Click+=(_,_)=>{menu.PlacementTarget=exportMenu;menu.IsOpen=true;};
         copyItem.Click+=(_,_)=>copy.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         saveItem.Click+=(_,_)=>export.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -346,6 +354,7 @@ internal sealed class DirectoryInventoryView:UserControl
         deployment.IsEnabled=firmware.IsEnabled=idle&&selected.Length>0;
         compliance.IsEnabled=idle;
         copy.IsEnabled=export.IsEnabled=!busy&&reportValue is not null;
+        RefreshProfileExport();
         session.IsEnabled=idle;close.IsEnabled=!busy;progress.IsIndeterminate=busy||Checking;
         UpdateCounts();UpdateSelectedDiagnostic();
         if(lastActive!=IsActive){lastActive=IsActive;ActivityChanged?.Invoke();}
@@ -577,6 +586,31 @@ internal sealed class DirectoryInventoryView:UserControl
             if(!closed&&!Checking&&(accessFilter.SelectedItem as string)!="All statuses")RenderPage();
             Update();
         }
+    }
+    private Setting[] SelectedCaptureCandidates()
+    {
+        if(busy||Checking||reportValue is not RemoteInventoryReport {Status:"Complete",Inventory:Inventory snapshot})return [];
+        var eligible=SmartProfiles.CaptureCandidates(snapshot);
+        return remoteSettings.SelectedItems.OfType<Setting>().Where(eligible.Contains).ToArray();
+    }
+    private void RefreshProfileExport()=>captureProfileItem.IsEnabled=SelectedCaptureCandidates().Length>0;
+    private void ExportSmartProfile()
+    {
+        if(reportValue is not RemoteInventoryReport {Status:"Complete",Inventory:Inventory snapshot} remote)return;
+        var selected=remoteSettings.SelectedItems.OfType<Setting>().ToArray();
+        var eligible=SelectedCaptureCandidates();
+        if(eligible.Length==0)return;
+        if(eligible.Length!=selected.Length){status.Text="Select only unambiguous settings permitted for profile capture.";return;}
+        try
+        {
+            var profile=SmartProfiles.Capture(snapshot,"Reference BIOS profile",eligible.Select(s=>s.Name));
+            var picker=new SaveFileDialog{Filter="Smart Profile (*.json)|*.json",AddExtension=true,
+                FileName="BIOS-Profile-"+DateTime.UtcNow.ToString("yyyyMMdd-HHmmss")+".json",OverwritePrompt=true};
+            if(picker.ShowDialog(DialogOwner)!=true)return;
+            SmartProfiles.Save(picker.FileName,profile);
+            status.Text=$"Saved {eligible.Length} settings from {remote.Target}. Load this profile in Fleet actions. No firmware write performed.";
+        }
+        catch(Exception ex){status.Text="Profile not saved: "+ex.Message;}
     }
     private void Export()
     {
