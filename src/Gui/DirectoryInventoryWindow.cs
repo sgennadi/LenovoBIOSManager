@@ -50,7 +50,7 @@ internal sealed class DirectoryInventoryView:UserControl
         filter=new(){MinWidth=150,MaxLength=256};
     private readonly ComboBox osFilter=new(){MinWidth=110,ItemsSource=new[]{"All OS","Windows 11","Windows 10","Windows Server","Windows","Linux"},SelectedIndex=0},
         accountFilter=new(){MinWidth=100,ItemsSource=new[]{"All accounts","Enabled","Disabled","Unknown"},SelectedIndex=0},
-        accessFilter=new(){MinWidth=120,ItemsSource=new[]{"All statuses","Online","No access","No response","WMI unavailable","Authentication issue","Identity mismatch","Not Lenovo","Not checked","Not eligible","Disabled","Unknown"},SelectedIndex=0};
+        accessFilter=new(){MinWidth=120,ItemsSource=new[]{"All statuses","Online","No access","No response","DNS unavailable","RPC unavailable","WMI unavailable","Authentication issue","Identity mismatch","Not Lenovo","Not checked","Not eligible","Disabled","Unknown"},SelectedIndex=0};
     private readonly CheckBox autoCheck=new(){Content="Auto-check page",IsChecked=true,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(8,0,4,0)};
     private readonly Func<string,string?,RemoteInventoryReport> scanManual;
     private readonly Func<string,string,string?,DirectoryInventoryReport> listComputers;
@@ -201,7 +201,15 @@ internal sealed class DirectoryInventoryView:UserControl
         resultBody.Children.Add(selectedDiagnostic);
         resultBody.Children.Add(remoteResult);
         resultBody.Children.Add(new Expander{Header="Raw JSON",Content=report});
-        details.Content=new ScrollViewer{Content=resultBody,MaxHeight=220,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
+        var detailsScroll=new ScrollViewer{Content=resultBody,MaxHeight=220,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
+        details.Content=detailsScroll;
+        SizeChanged+=(_,_)=>{
+            double h=ActualHeight;
+            if(h<=0||!double.IsFinite(h))return;
+            detailsScroll.MaxHeight=Math.Clamp(h*0.42,100,900);
+            remoteSettings.MaxHeight=Math.Clamp(h*0.30,80,700);
+            report.MaxHeight=Math.Clamp(h*0.30,80,700);
+        };
         SetId(details,"RemoteDetails","Inventory details and diagnostics");
         Grid.SetRow(details,4);root.Children.Add(details);
         var actions=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,5,0,0)};
@@ -343,6 +351,7 @@ internal sealed class DirectoryInventoryView:UserControl
         compliance.IsEnabled=idle;
         copy.IsEnabled=export.IsEnabled=!busy&&reportValue is not null;
         session.IsEnabled=idle;close.IsEnabled=!busy;progress.IsIndeterminate=busy||Checking;
+        progress.Visibility=busy||Checking?Visibility.Visible:Visibility.Collapsed;
         UpdateCounts();UpdateSelectedDiagnostic();
         if(lastActive!=IsActive){lastActive=IsActive;ActivityChanged?.Invoke();}
     }
@@ -510,7 +519,7 @@ internal sealed class DirectoryInventoryView:UserControl
         using var cancellation=new CancellationTokenSource();
         checkCancellation=cancellation;
         int done=0;
-        checkInfo.Text=$"Checking WMI access for {rows.Length} computers on this page (no BIOS settings)...";
+        checkInfo.Text=$"Checking DNS, RPC and WMI access for {rows.Length} computers (no BIOS settings)...";
         Update();
         try
         {

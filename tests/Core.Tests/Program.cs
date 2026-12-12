@@ -1835,6 +1835,13 @@ using(var rosterCancellation=new CancellationTokenSource())
 }
 
 
+var dnsFailure=new RemoteNetworkObservation(RemoteDnsState.Timeout,RemoteRpcState.NotTested,"Fixture");
+var rpcFailure=new RemoteNetworkObservation(RemoteDnsState.Resolved,RemoteRpcState.Refused,"Fixture");
+var rpcOpen=new RemoteNetworkObservation(RemoteDnsState.Resolved,RemoteRpcState.Reachable,"Fixture");
+Check(dnsFailure.BlockingStatus=="DNS unavailable"&&rpcFailure.BlockingStatus=="RPC unavailable"&&rpcOpen.BlockingStatus is null,"quick network observation distinguishes DNS, RPC refusal and reachable port");
+Check(DirectoryAccess.ClassifyFailure(unchecked((int)0x800706BA),false,true)=="WMI unavailable","reachable RPC port does not establish WMI availability");
+Check(DirectoryInventoryPolicy.RosterMessage(8,3542,3542,[]).Contains("3542 retained")&&
+    DirectoryInventoryPolicy.RosterMessage(8,3542,3542,["Fixture limit"]).Contains("Reason: Fixture limit"),"LDAP roster reports precise completeness evidence");
 var diagNow=DateTimeOffset.UtcNow;
 var diagStart=new RemoteDiagnostic(diagNow){Target=RemoteCheck.Confirmed};
 var diagDenied=diagStart.Failed(RemoteLayer.WindowsWmi,@"root\cimv2: connect",unchecked((int)0x80070005));

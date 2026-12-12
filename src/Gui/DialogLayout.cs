@@ -34,6 +34,11 @@ internal static class DialogLayout
             window.SetCurrentValue(Control.FontSizeProperty,13d);
         window.SetCurrentValue(FrameworkElement.UseLayoutRoundingProperty,true);
         window.SetCurrentValue(UIElement.SnapsToDevicePixelsProperty,true);
+        // Main workspaces and dialogs must support edge resizing and maximize.
+        // Fixed-size confirmation/message boxes are not application windows.
+        if(window.ResizeMode is ResizeMode.NoResize or ResizeMode.CanMinimize)
+            window.SetCurrentValue(Window.ResizeModeProperty,ResizeMode.CanResize);
+        window.SetCurrentValue(Window.SizeToContentProperty,SizeToContent.Manual);
         FitInitialWindow(window);
     }
 
@@ -75,7 +80,7 @@ internal static class DialogLayout
         {
             double height=owner.ActualHeight>0?owner.ActualHeight:owner.Height;
             if(!double.IsFinite(height)||height<=0)height=600;
-            scroll.MaxHeight=Math.Min(limit,Math.Max(90,(height-80)*0.52));
+            scroll.MaxHeight=Math.Max(90,Math.Min(Math.Max(limit,height*0.48),(height-80)*0.60));
         }
         owner.SizeChanged+=(_,_)=>Resize();
         Resize();return scroll;
