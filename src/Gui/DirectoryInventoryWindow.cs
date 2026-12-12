@@ -50,7 +50,7 @@ internal sealed class DirectoryInventoryView:UserControl
         filter=new(){MinWidth=150,MaxLength=256};
     private readonly ComboBox osFilter=new(){MinWidth=110,ItemsSource=new[]{"All OS","Windows 11","Windows 10","Windows Server","Windows","Linux"},SelectedIndex=0},
         accountFilter=new(){MinWidth=100,ItemsSource=new[]{"All accounts","Enabled","Disabled","Unknown"},SelectedIndex=0},
-        accessFilter=new(){MinWidth=120,ItemsSource=new[]{"All statuses","Online","No access","No response","WMI unavailable","Authentication issue","Identity mismatch","Not Lenovo","Not checked","Not eligible","Disabled","Unknown"},SelectedIndex=0};
+        accessFilter=new(){MinWidth=120,ItemsSource=new[]{"All statuses","Online","No access","No response","DNS unavailable","RPC unavailable","WMI unavailable","Authentication issue","Identity mismatch","Not Lenovo","Not checked","Not eligible","Disabled","Unknown"},SelectedIndex=0};
     private readonly CheckBox autoCheck=new(){Content="Auto-check page",IsChecked=true,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(8,0,4,0)};
     private readonly Func<string,string?,RemoteInventoryReport> scanManual;
     private readonly Func<string,string,string?,DirectoryInventoryReport> listComputers;
@@ -75,6 +75,7 @@ internal sealed class DirectoryInventoryView:UserControl
     private readonly DataGrid remoteSettings=new(){AutoGenerateColumns=false,IsReadOnly=true,CanUserAddRows=false,
         EnableRowVirtualization=true,EnableColumnVirtualization=true,MaxHeight=170};
     private readonly StackPanel remoteResult=new(){Visibility=Visibility.Collapsed};
+    private readonly BiosHelpPanel remoteHelp=new();
     private readonly TextBox report=new(){IsReadOnly=true,TextWrapping=TextWrapping.Wrap,
         VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
     private readonly Button search=MakeButton("Refresh AD"),scan=MakeButton("Read BIOS"),
@@ -195,13 +196,26 @@ internal sealed class DirectoryInventoryView:UserControl
         remoteSettings.Columns.Add(new DataGridTextColumn{Header="Current value",Binding=new Binding("DisplayValue"),Width=new DataGridLength(1,DataGridLengthUnitType.Star)});
         SetId(remoteSettings,"RemoteSettingsGrid","Remote BIOS settings (read only)");
         remoteResult.Children.Add(remoteSummary);remoteResult.Children.Add(resultDiagnostic);remoteResult.Children.Add(remoteSettings);
+        remoteResult.Children.Add(remoteHelp);
+        remoteSettings.SelectionChanged+=(_,_)=>{
+            var setting=remoteSettings.SelectedItem as Setting;
+            remoteHelp.Present(setting,setting is null?[]:DesktopOptions.Read(setting)?.Values??LegacyChoices.Read(setting.Raw),null,true);
+        };
         var resultBody=new StackPanel();
         SetId(selectedDiagnostic,"SelectedAccessDiagnostic","Selected AD computer access diagnostics");
         SetId(resultDiagnostic,"RemoteReadDiagnostic","Last explicit remote BIOS diagnostic");
         resultBody.Children.Add(selectedDiagnostic);
         resultBody.Children.Add(remoteResult);
         resultBody.Children.Add(new Expander{Header="Raw JSON",Content=report});
-        details.Content=new ScrollViewer{Content=resultBody,MaxHeight=220,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
+        var detailsScroll=new ScrollViewer{Content=resultBody,MaxHeight=220,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
+        details.Content=detailsScroll;
+        SizeChanged+=(_,_)=>{
+            double h=ActualHeight;
+            if(h<=0||!double.IsFinite(h))return;
+            detailsScroll.MaxHeight=Math.Clamp(h*0.42,100,900);
+            remoteSettings.MaxHeight=Math.Clamp(h*0.30,80,700);
+            report.MaxHeight=Math.Clamp(h*0.30,80,700);
+        };
         SetId(details,"RemoteDetails","Inventory details and diagnostics");
         Grid.SetRow(details,4);root.Children.Add(details);
         var actions=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,5,0,0)};
@@ -343,6 +357,7 @@ internal sealed class DirectoryInventoryView:UserControl
         compliance.IsEnabled=idle;
         copy.IsEnabled=export.IsEnabled=!busy&&reportValue is not null;
         session.IsEnabled=idle;close.IsEnabled=!busy;progress.IsIndeterminate=busy||Checking;
+        progress.Visibility=busy||Checking?Visibility.Visible:Visibility.Collapsed;
         UpdateCounts();UpdateSelectedDiagnostic();
         if(lastActive!=IsActive){lastActive=IsActive;ActivityChanged?.Invoke();}
     }
@@ -406,6 +421,7 @@ internal sealed class DirectoryInventoryView:UserControl
     private void ClearReport()
     {
         reportValue=null;report.Clear();remoteSettings.ItemsSource=null;remoteSummary.Text="";resultDiagnostic.Text="";
+        remoteHelp.Present(null,[],null,true);
         remoteResult.Visibility=Visibility.Collapsed;details.IsExpanded=false;
     }
     private void Begin(string message){busy=true;ClearReport();status.Text=message;Update();}
@@ -510,7 +526,7 @@ internal sealed class DirectoryInventoryView:UserControl
         using var cancellation=new CancellationTokenSource();
         checkCancellation=cancellation;
         int done=0;
-        checkInfo.Text=$"Checking WMI access for {rows.Length} computers on this page (no BIOS settings)...";
+        checkInfo.Text=$"Checking DNS, RPC and WMI access for {rows.Length} computers (no BIOS settings)...";
         Update();
         try
         {

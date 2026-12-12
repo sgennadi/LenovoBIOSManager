@@ -131,8 +131,17 @@ internal sealed class FirmwareUpdateWindow:Window
         };
         copy.Click+=(_,_)=>{try{if(report.Text.Length>0)Clipboard.SetText(report.Text);}catch(Exception ex){status.Text=ex.GetType().Name;}};
         Closing+=(_,e)=>{if(operation is not null){if(!launchRunning)operation.Cancel();e.Cancel=true;}};
+        SizeChanged+=(_,_)=>ResizeContent();
+        Loaded+=(_,_)=>ResizeContent();
         status.Text="Ready. No catalog or hardware request made.";
         Update();
+    }
+    private void ResizeContent()
+    {
+        double height=ActualHeight>0?ActualHeight:Height;
+        if(!double.IsFinite(height))return;
+        checks.MaxHeight=Math.Clamp(height*0.38,100,900);
+        report.MaxHeight=Math.Clamp(height*0.40,120,1000);
     }
     private static Button Btn(string label)=>new(){Content=label,Padding=new Thickness(10,5,10,5),Margin=new Thickness(0,0,6,4)};
     private static void SetId(DependencyObject item,string id)=>System.Windows.Automation.AutomationProperties.SetAutomationId(item,id);
@@ -182,6 +191,7 @@ internal sealed class FirmwareUpdateWindow:Window
     private void Update()
     {
         bool idle=operation is null,editable=idle&&!LaunchAttempted;
+        progress.Visibility=idle?Visibility.Collapsed:Visibility.Visible;
         check.IsEnabled=editable;
         foreach(var c in new Control[]{packages,fileHash,signerHash,parent,browse})c.IsEnabled=editable;
         notes.IsEnabled=editable&&NotesUri() is not null;

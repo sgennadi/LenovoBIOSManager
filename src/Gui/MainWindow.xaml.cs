@@ -13,6 +13,7 @@ public partial class MainWindow : Window
     private bool busy;
     private bool writeAttempted;
     private bool choicesFromApi,reopeningChoices;
+    private readonly BiosHelpPanel settingHelp=new();
     private readonly Dictionary<string,ChoiceReport> choiceCache=new(StringComparer.Ordinal);
     private readonly Func<Inventory,string,ChoiceReport> inspectChoices;
     private readonly DirectoryInventoryView directoryView;
@@ -23,6 +24,7 @@ public partial class MainWindow : Window
     {
         inspectChoices=inspect??provider.InspectChoices;
         InitializeComponent();
+        SettingHelpHost.Content=settingHelp;
         directoryView=directory??new DirectoryInventoryView(false,true,RemoteDomainSession.Controller??"auto");
         DirectoryHost.Content=directoryView;
         directoryView.ActivityChanged+=()=>SetBusy(busy);
@@ -101,6 +103,7 @@ public partial class MainWindow : Window
             UiBrand.IconButton(ApplyButton,"\uE73E",label);
         ApplyButton.ToolTip=reason??"Review and confirm the selected firmware change.";
         if(ApplyReason is not null)ApplyReason.Text=reason??"Ready to review and confirm the change.";
+        settingHelp.Present(selected,Choices.Items.Cast<string>(),Choices.SelectedItem as string);
     }
     private async Task ScanAsync()
     {

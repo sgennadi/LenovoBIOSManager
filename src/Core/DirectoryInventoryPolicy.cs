@@ -21,6 +21,18 @@ public static class DirectoryInventoryPolicy
     // Larger, paged GUI roster. Existing batch and CLI search limits are unchanged.
     public const int MaxRosterComputers=10000;
     public const int RosterLdapPageSize=500;
+    // LDAP_SERVER_DOMAIN_SCOPE_OID: one naming context; no continuation referrals.
+    public const string RosterDomainScopeOid="1.2.840.113556.1.4.1339";
+    public const int MaxRosterPages=100;
+    public const int RosterDeadlineSeconds=90;
+    public static string RosterMessage(int pages,int observed,int retained,IEnumerable<string> reasons)
+    {
+        var issues=reasons.Distinct(StringComparer.Ordinal).ToArray();
+        string counts=$"{pages} LDAP page(s), {observed} account row(s) received, {retained} retained.";
+        return issues.Length==0?"Selected AD naming context loaded. "+counts:
+            "Selected AD scope incomplete. "+counts+" Reason: "+string.Join("; ",issues)+
+                ". Narrow the OU or optional prefix if necessary.";
+    }
     public const int RosterViewPageSize=50;
     public static string RosterFilter(string prefix)=>prefix.Length==0?"(objectCategory=computer)":ComputerFilter(prefix);
     public static bool ValidLabel(string? value)=>value is {Length:>=1 and <=63}&&

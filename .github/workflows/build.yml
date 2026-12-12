@@ -112,7 +112,7 @@ jobs:
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: LenovoBIOSManager-0.1.0-preview.7-win-x64
+          name: LenovoBIOSManager-0.1.0-preview.8-win-x64
           path: |
             out/GUI/
             out/CLI/

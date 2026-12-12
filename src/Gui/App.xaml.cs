@@ -18,6 +18,7 @@ public partial class App : Application
     {
 #pragma warning disable WPF0001
         Current.ThemeMode=theme switch{"Light"=>ThemeMode.Light,"Dark"=>ThemeMode.Dark,_=>ThemeMode.System};
+        AppPalette.Apply();
 #pragma warning restore WPF0001
     }
 }

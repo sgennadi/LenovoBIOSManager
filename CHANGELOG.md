@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.0-preview.8
+
+- Add offline, advisory BIOS setting and firmware-reported value descriptions, with explicit unknown-value fallback and Lenovo reference links in local and remote views.
+- Replace system-dependent pink/purple accents with a muted blue/slate application palette; preserve Windows high contrast.
+- Limit paged AD roster to the authenticated naming context and report exact partial-list reasons.
+- Add bounded DNS and TCP 135 prechecks before automatic WMI access checks, retaining direct explicit BIOS reads.
+- Enable application window resizing and maximize; adapt preflight, report and remote inventory height to available space and hide idle progress bars.
+
 ## 0.1.0-preview.7
 
 - Add guided application update discovery, independently pinned GitHub ZIP download, protected side-by-side staging and explicit full-file-verified version switch. Preview builds default to the preview channel. Preserve manual ZIP and rollback, existing versions and firmware-write guards.
