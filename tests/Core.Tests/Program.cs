@@ -198,6 +198,68 @@ ApplicationPackageReport ReviewAppZip(byte[] bytes,string? pin=null,string? fold
 bool BadAppZip(byte[] bytes,string? pin=null)
 {try{_=ReviewAppZip(bytes,pin);return false;}catch(InvalidDataException){return true;}}
 var appZipFixture=MakeAppZip(appPackageNames);
+
+var appDownloadPin=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(appZipFixture));
+var appDownloadRelease=new ApplicationRelease("v1.0.0","1.0.0",false,
+    "https://github.com/sgennadi/LenovoBIOSManager/releases/tag/v1.0.0",
+    appAsset.name,appAsset.browser_download_url,appZipFixture.Length,appDownloadPin);
+var appCdn=new Uri("https://release-assets.githubusercontent.com/github-production-release-asset/123/fixture.zip?signature=fixture");
+HttpResponseMessage AppRedirect(Uri uri)
+{
+    var response=new HttpResponseMessage(System.Net.HttpStatusCode.Found);
+    response.Headers.Location=uri;return response;
+}
+HttpResponseMessage AppBytes(byte[] bytes)=>new(System.Net.HttpStatusCode.OK){Content=new ByteArrayContent(bytes)};
+Check(ApplicationAssetDownload.Source(appDownloadRelease,"0.9.0",appDownloadPin).MaxBytes==appZipFixture.Length,
+    "release download requires exact reviewed asset identity and size");
+Check(ApplicationAssetDownload.AllowedRedirect(appCdn)&&
+    ApplicationAssetDownload.AllowedRedirect(new Uri("https://objects.githubusercontent.com/github-production-release-asset-2e65be/123/fixture?token=x"))&&
+    !ApplicationAssetDownload.AllowedRedirect(new Uri("https://release-assets.githubusercontent.com.example.invalid/github-production-release-asset/123/fixture"))&&
+    !ApplicationAssetDownload.AllowedRedirect(new Uri("https://release-assets.githubusercontent.com:8443/github-production-release-asset/123/fixture"))&&
+    !ApplicationAssetDownload.AllowedRedirect(new Uri("https://release-assets.githubusercontent.com/unrelated/123/fixture"))&&
+    !ApplicationAssetDownload.AllowedRedirect(new Uri("http://release-assets.githubusercontent.com/github-production-release-asset/123/fixture"))&&
+    !ApplicationAssetDownload.AllowedRedirect(new Uri("https://user@release-assets.githubusercontent.com/github-production-release-asset/123/fixture")),
+    "release CDN redirects have narrow HTTPS host/path policy");
+using(var handler=new AppHttpSequence([AppRedirect(appCdn),AppBytes(appZipFixture)]))
+using(var client=new HttpClient(handler))
+using(var output=new MemoryStream())
+{
+    var downloaded=await ApplicationAssetDownload.CopyAsync(client,appDownloadRelease,"0.9.0",appDownloadPin,output,null,null);
+    Check(downloaded.Bytes==appZipFixture.Length&&output.ToArray().SequenceEqual(appZipFixture)&&handler.Requests.Count==2&&
+        handler.Requests[0].AbsoluteUri==appDownloadRelease.AssetUrl&&handler.Requests[1]==appCdn,
+        "bounded release redirect downloads exact pinned bytes without credentials");
+}
+async Task<bool> RejectAppAsset(ApplicationRelease release,string current,string pin,HttpResponseMessage[] responses,int requests)
+{
+    using var handler=new AppHttpSequence(responses);
+    using var client=new HttpClient(handler);using var output=new MemoryStream();
+    try{await ApplicationAssetDownload.CopyAsync(client,release,current,pin,output,null,null);return false;}
+    catch(InvalidDataException){return handler.Requests.Count==requests;}
+}
+Check(await RejectAppAsset(appDownloadRelease,"0.9.0",new string('F',64),[],0),"published metadata conflicting with independent pin rejected before download");
+Check(await RejectAppAsset(appDownloadRelease,"1.0.0",appDownloadPin,[],0),"automatic download cannot downgrade or reinstall current version");
+Check(await RejectAppAsset(appDownloadRelease with{AssetUrl="https://example.invalid/archive.zip"},"0.9.0",appDownloadPin,[],0),
+    "arbitrary release asset rejected before request");
+Check(await RejectAppAsset(appDownloadRelease,"0.9.0",appDownloadPin,[AppRedirect(new Uri("https://example.invalid/package.zip"))],1),
+    "foreign redirect never followed");
+Check(await RejectAppAsset(appDownloadRelease,"0.9.0",appDownloadPin,[AppRedirect(appCdn),AppRedirect(appCdn)],2),
+    "redirect loop rejected");
+Check(await RejectAppAsset(appDownloadRelease,"0.9.0",appDownloadPin,[AppBytes([1,2,3])],1),
+    "release download size mismatch rejected");
+var appChangedBytes=appZipFixture.ToArray();appChangedBytes[0]^=1;
+Check(await RejectAppAsset(appDownloadRelease,"0.9.0",appDownloadPin,[AppBytes(appChangedBytes)],1),
+    "same-size release download hash mismatch rejected");
+using(var handler=new AppHttpSequence([]))
+using(var client=new HttpClient(handler))
+using(var output=new MemoryStream())
+using(var cancelled=new CancellationTokenSource())
+{
+    cancelled.Cancel();bool rejected=false;
+    try{await ApplicationAssetDownload.CopyAsync(client,appDownloadRelease,"0.9.0",appDownloadPin,output,null,null,cancelled.Token);}
+    catch(OperationCanceledException){rejected=true;}
+    Check(rejected&&handler.Requests.Count==0,"pre-cancelled application download does not contact release endpoint");
+}
+
 Check(ReviewAppZip(appZipFixture).Files.Length==5,"fixed application archive");
 Check(BadAppZip(appZipFixture,new string('A',64)),"wrong archive hash blocked");
 Check(BadAppZip(MakeAppZip([..appPackageNames,"../evil.exe"])),"archive traversal blocked");
@@ -1817,6 +1879,18 @@ sealed class Fake(Inventory inventory,string[] choices):IBiosProvider
     public string Save(){Calls.Add("save");return SaveResult;}
 }
 
+sealed class AppHttpSequence(HttpResponseMessage[] responses):HttpMessageHandler
+{
+    public List<Uri> Requests{get;}=[];
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if(request.Headers.Authorization is not null||request.Headers.Contains("Cookie"))throw new InvalidOperationException("Credentials on asset request.");
+        if(Requests.Count>=responses.Length)throw new InvalidOperationException("Unexpected extra HTTP request.");
+        var response=responses[Requests.Count];Requests.Add(request.RequestUri!);response.RequestMessage=request;
+        return Task.FromResult(response);
+    }
+}
 sealed class HttpFixture(HttpResponseMessage response):HttpMessageHandler
 {
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken cancellationToken)

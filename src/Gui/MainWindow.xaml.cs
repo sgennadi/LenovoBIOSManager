@@ -159,7 +159,7 @@ public partial class MainWindow : Window
     private void AppUpdateClick(object sender,RoutedEventArgs e)
     {
         if(Blocked)return;
-        var dialog=new ApplicationUpdateWindow(!writeAttempted){Owner=this};
+        var dialog=new ApplicationUpdateWindow(!writeAttempted,autoCheck:true){Owner=this};
         dialog.ShowDialog();
         if(dialog.VersionStarted)Close();
     }

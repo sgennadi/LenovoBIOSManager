@@ -47,6 +47,15 @@ public static class MediaDownload
             throw new HttpRequestException($"Unexpected HTTP status {(int)response.StatusCode}; direct HTTP 200 required.");
         if(response.RequestMessage?.RequestUri is Uri finalUri&&!finalUri.Equals(source.Uri))
             throw new InvalidDataException("Redirects are not permitted.");
+        return await CopyResponseAsync(response,source,output,reserveCheck,progress,ct).ConfigureAwait(false);
+    }
+    // Shared bounded streaming verification. The caller must establish the
+    // transport policy and validate HTTP status and response URI first.
+    internal static async Task<VerifiedDownload> CopyResponseAsync(HttpResponseMessage response,DownloadSource source,
+        Stream output,Action<long>? reserveCheck,IProgress<TransferProgress>? progress,CancellationToken ct)
+    {
+        if(!WimReadiness.IsSha256(source.Sha256)||source.MaxBytes<=0||source.MaxBytes>MaxWim)
+            throw new InvalidDataException("Invalid download policy.");
         if(response.Content.Headers.ContentEncoding.Any(x=>!x.Equals("identity",StringComparison.OrdinalIgnoreCase)))
             throw new InvalidDataException("Encoded content not supported.");
         if(response.Content.Headers.ContentLength is not long length||length<=0||length>source.MaxBytes)
