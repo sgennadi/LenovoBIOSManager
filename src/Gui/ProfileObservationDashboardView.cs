@@ -10,7 +10,8 @@ namespace LenovoBiosManager.Gui;
 internal sealed class ProfileObservationDashboardView:DashboardPane
 {
     private readonly TextBox manifest=new(){IsReadOnly=true},hash=new(){MaxLength=64},folder=new(){IsReadOnly=true};
-    private readonly Button load=new(){Content="Select manifest..."},browse=new(){Content="Select folder..."},refresh=new(){Content="Import reports"};
+    private readonly Button load=new(){Content="Select manifest..."},browse=new(){Content="Select folder..."},refresh=new(){Content="Import reports"},
+        setup=new(){Content="Reporting setup..."};
     private readonly TextBlock status=new(){TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,6,0,4)};
     private readonly DataGrid grid=new(){AutoGenerateColumns=false,IsReadOnly=true,CanUserAddRows=false,EnableRowVirtualization=true};
     internal ProfileObservationDashboardView()
@@ -23,7 +24,8 @@ internal sealed class ProfileObservationDashboardView:DashboardPane
         AddField(top,"Independent manifest SHA-256",hash,null);
         AddField(top,"Central report folder",folder,browse);
         refresh.HorizontalAlignment=HorizontalAlignment.Left;refresh.Padding=new Thickness(10,4,10,4);
-        top.Children.Add(refresh);top.Children.Add(status);
+        var actions=new WrapPanel();actions.Children.Add(refresh);setup.Margin=new Thickness(6,0,0,0);actions.Children.Add(setup);
+        top.Children.Add(actions);top.Children.Add(status);
         DockPanel.SetDock(top,Dock.Top);root.Children.Add(top);
         foreach(var (label,property,width) in new[]{("Computer","Target",2d),("Status","Status",1.4),("Matched","Matched",0.7),("Total","Total",0.7),("Observed UTC","CapturedUtc",1.5)})
             grid.Columns.Add(new DataGridTextColumn{Header=label,Binding=new Binding(property),Width=new DataGridLength(width,DataGridLengthUnitType.Star)});
@@ -32,6 +34,7 @@ internal sealed class ProfileObservationDashboardView:DashboardPane
         browse.Click+=(_,_)=>{var picker=new OpenFolderDialog{Title="Choose profile observation report folder"};if(picker.ShowDialog(DialogOwner)==true)folder.Text=picker.FolderName;};
         foreach(var field in new[]{manifest,hash,folder})field.TextChanged+=(_,_)=>{grid.ItemsSource=null;status.Text="No current observation snapshot.";Update();};
         refresh.Click+=async(_,_)=>await RefreshAsync();
+        setup.Click+=(_,_)=>{if(!IsActive)new ProfileReportingWindow(manifest.Text,hash.Text.Trim(),folder.Text){Owner=DialogOwner}.ShowDialog();};
         SetId(manifest,"ProfileObservationManifest");SetId(hash,"ProfileObservationHash");
         SetId(folder,"ProfileObservationFolder");SetId(refresh,"ImportProfileObservations");
         status.Text="Select an approved manifest and report folder.";Update();
@@ -46,7 +49,7 @@ internal sealed class ProfileObservationDashboardView:DashboardPane
     private void Update()
     {
         bool idle=!IsActive;
-        load.IsEnabled=browse.IsEnabled=hash.IsEnabled=idle;
+        load.IsEnabled=browse.IsEnabled=hash.IsEnabled=setup.IsEnabled=idle;
         refresh.IsEnabled=idle&&manifest.Text.Length>0&&folder.Text.Length>0&&WimReadiness.IsSha256(hash.Text.Trim());
     }
     private async Task RefreshAsync()

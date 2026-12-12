@@ -69,6 +69,7 @@ static int Help()
     reporting-infrastructure <ReportingPlan.json> <reviewed-plan-sha256> <existing-local-parent> <check|apply> --silent
     profile-reporting-plan <manifest.json> <approved-sha256> <auto|DC-FQDN> <report-share-root> <client-cli-path> <client-manifest-path> <client-spool-path> <empty-export-directory> --silent
     profile-reporting-infrastructure <ProfileReportingPlan.json> <reviewed-plan-sha256> <existing-local-parent> <check|apply> --silent
+    profile-reporting-client-setup <ProfileReportingPlan.json> <reviewed-plan-sha256> <approved-cli-sha256> <check|apply> --silent
     reporting-client-setup <ReportingPlan.json> <reviewed-plan-sha256> <approved-cli-sha256> <check|apply> --silent
     deployment-health <ReportingPlan.json> <reviewed-plan-sha256> <approved-cli-sha256> --silent
     app-update-check <stable|preview> --silent
@@ -515,6 +516,11 @@ try
     if(args is ["profile-reporting-infrastructure",var prInfraPlan,var prInfraPin,var prParent,var prInfraMode,"--silent"]&&prInfraMode is ("check" or "apply"))
     {
         var result=FirmwareReportingInfrastructure.RunProfile(prInfraPlan,prInfraPin,prParent,prInfraMode=="apply");
+        Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));return result.ExitCode;
+    }
+    if(args is ["profile-reporting-client-setup",var prSetupPlan,var prSetupPin,var prExePin,var prSetupMode,"--silent"]&&prSetupMode is ("check" or "apply"))
+    {
+        var result=FirmwareClientSetup.RunProfile(prSetupPlan,prSetupPin,prExePin,prSetupMode=="apply");
         Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));return result.ExitCode;
     }
     if(args is ["reporting-client-setup",var clientSetupPlan,var clientSetupPin,var clientSetupExePin,var clientSetupMode,"--silent"]&&clientSetupMode is ("check" or "apply"))

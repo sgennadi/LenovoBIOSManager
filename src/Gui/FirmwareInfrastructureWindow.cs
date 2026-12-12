@@ -14,7 +14,9 @@ internal sealed class FirmwareInfrastructureWindow:Window
     private sealed record Inputs(string PlanPath,string Hash,string Parent);
     private Inputs? previewInput,checkedInput;
     private DateTimeOffset? checkedUtc;
-    private FirmwareReportingPlan? plan;
+    private sealed record PreviewPlan(string Share,FirmwareReportingFolder[] Folders,string Destination,string Summary);
+    private PreviewPlan? plan;
+    private readonly bool profileMode;
     private bool busy;
     private readonly TextBox path=new(),hash=new(){MaxLength=64},parent=new();
     private readonly Button browsePlan=Btn("Browse..."),browseParent=Btn("Browse..."),
@@ -27,9 +29,10 @@ internal sealed class FirmwareInfrastructureWindow:Window
     private readonly TextBox result=new(){IsReadOnly=true,TextWrapping=TextWrapping.Wrap,
         VerticalScrollBarVisibility=ScrollBarVisibility.Auto,MinHeight=55};
 
-    public FirmwareInfrastructureWindow()
+    public FirmwareInfrastructureWindow(bool profileMode=false,string initialPlan="")
     {
-        Title="Infrastructure Setup";Width=980;Height=700;MinWidth=600;MinHeight=480;
+        this.profileMode=profileMode;
+        Title=profileMode?"Profile reporting infrastructure":"Infrastructure Setup";Width=980;Height=700;MinWidth=600;MinHeight=480;
         WindowStartupLocation=WindowStartupLocation.CenterOwner;FontSize=13;UseLayoutRounding=true;
         var root=new Grid{Margin=new Thickness(14)};
         foreach(var h in new[]{GridLength.Auto,new GridLength(2,GridUnitType.Star),new GridLength(1,GridUnitType.Star),GridLength.Auto})
@@ -38,7 +41,7 @@ internal sealed class FirmwareInfrastructureWindow:Window
         fields.Children.Add(new TextBlock{Text="Infrastructure Setup",FontSize=24,FontWeight=FontWeights.SemiBold});
         fields.Children.Add(new TextBlock{Text="Preview a reviewed reporting plan. Check and create only on the named domain member file server as administrator. Existing shares and folders are never taken over.",
             TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,4,0,8)});
-        fields.Children.Add(Field("ReportingPlan.json",path,browsePlan));
+        fields.Children.Add(Field(profileMode?"ProfileReportingPlan.json":"ReportingPlan.json",path,browsePlan));
         fields.Children.Add(Field("Independently reviewed SHA-256",hash));
         fields.Children.Add(Field("Existing protected local NTFS parent",parent,browseParent));
         fields.Children.Add(summary);
@@ -61,7 +64,7 @@ internal sealed class FirmwareInfrastructureWindow:Window
         apply.Click+=async(_,_)=>await RunAsync(true);
         close.Click+=(_,_)=>Close();
         Closing+=(_,e)=>{if(busy)e.Cancel=true;};
-        Reset();
+        path.Text=initialPlan;Reset();
     }
     private static Button Btn(string value)=>new(){Content=value,Padding=new Thickness(10,5,10,5),Margin=new Thickness(0,0,6,4)};
     private static FrameworkElement Field(string label,TextBox box,Button? button=null)
@@ -99,13 +102,19 @@ internal sealed class FirmwareInfrastructureWindow:Window
         try
         {
             var data=await Task.Run(()=>{
+                if(profileMode)
+                {
+                    var p=ProfileReportingPlanner.Load(input.PlanPath,input.Hash,DateTimeOffset.UtcNow);
+                    return new PreviewPlan(p.ReportShare,p.Folders,ProfileReportingPlanner.Destination(input.Parent,p),
+                        $"BIOS profiles | expires {p.TaskEndUtc:u}");
+                }
                 var loaded=FirmwareReportingInfrastructurePolicy.Load(input.PlanPath,input.Hash,DateTimeOffset.UtcNow);
-                string destination=FirmwareReportingInfrastructurePolicy.Destination(input.Parent,loaded);
-                return (Plan:loaded,Destination:destination);
+                return new PreviewPlan(loaded.ReportShare,loaded.Folders,FirmwareReportingInfrastructurePolicy.Destination(input.Parent,loaded),
+                    $"Wave {loaded.Wave} | expires {loaded.TaskEndUtc:u}");
             });
-            plan=data.Plan;previewInput=input;roster.ItemsSource=plan.Folders;
-            summary.Text=$"{plan.ReportShare} | {plan.Folders.Length} computers | Wave {plan.Wave} | expires {plan.TaskEndUtc:u}";
-            result.Text="New local root: "+data.Destination+Environment.NewLine+
+            plan=data;previewInput=input;roster.ItemsSource=plan.Folders;
+            summary.Text=$"{plan.Share} | {plan.Folders.Length} computers | {plan.Summary}";
+            result.Text="New local root: "+plan.Destination+Environment.NewLine+
                 "SYSTEM and Administrators: full control."+Environment.NewLine+
                 "Each listed computer SID: access to its own reporting directory and its own report files."+Environment.NewLine+
                 "Encrypted SMB, access-based enumeration, no offline caching. No existing resources changed.";
@@ -121,8 +130,8 @@ internal sealed class FirmwareInfrastructureWindow:Window
         if(create)
         {
             if(!FreshCheck(input)){checkedInput=null;status.Text="Check expired. Run Check server again.";Update();return;}
-            string destination=FirmwareReportingInfrastructurePolicy.Destination(input.Parent,plan);
-            if(MessageBox.Show(this,"Create the new reporting share "+plan.ReportShare+" at "+destination+
+            string destination=plan.Destination;
+            if(MessageBox.Show(this,"Create the new reporting share "+plan.Share+" at "+destination+
                 "? Existing resources will not be taken over. A failed creation may leave partial resources.",
                 "Create reporting infrastructure",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
         }
@@ -130,7 +139,8 @@ internal sealed class FirmwareInfrastructureWindow:Window
         status.Text=create?"Creating new isolated reporting infrastructure...":"Checking server and current AD account SIDs...";
         try
         {
-            var outcome=await Task.Run(()=>FirmwareReportingInfrastructure.Run(input.PlanPath,input.Hash,input.Parent,create));
+            var outcome=await Task.Run(()=>profileMode?FirmwareReportingInfrastructure.RunProfile(input.PlanPath,input.Hash,input.Parent,create):
+                FirmwareReportingInfrastructure.Run(input.PlanPath,input.Hash,input.Parent,create));
             result.Text=JsonSerializer.Serialize(outcome,Codec.Json);status.Text=outcome.Status+": "+outcome.Message;
             if(!create&&outcome.Status=="ReadyForReview"){checkedInput=input;checkedUtc=DateTimeOffset.UtcNow;}
         }

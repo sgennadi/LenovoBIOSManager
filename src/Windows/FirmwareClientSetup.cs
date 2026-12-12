@@ -98,6 +98,71 @@ public static class FirmwareClientSetup
         finally{Release(registered);Release(validation);Release(folder);Release(service);}
     }
 
+    public static FirmwareClientSetupResult RunProfile(string planPath,string planHash,string cliHash,bool apply)
+    {
+        string? target=null,task=null,spool=null;int created=0;bool mutation=false;
+        object? service=null,folder=null,validation=null,registered=null;
+        FirmwareClientSetupResult Result(string status,string message,int code)=>new(status,message,code,target,task,spool,null,created);
+        try
+        {
+            if(!WmiProvider.IsAdministrator()||!WimReadiness.IsSha256(cliHash))
+                return Result("Blocked","Administrator/SYSTEM and independently approved CLI hash required.",2);
+            var plan=ProfileReportingPlanner.Load(planPath,planHash,DateTimeOffset.UtcNow);
+            var spec=ProfileReportingPlanner.Rebuild(plan,DateTimeOffset.UtcNow);
+            task=spec.TaskName;spool=spec.Spool;
+            RequireLocalFile(spec.JobPath);
+            using var manifestInput=new FileStream(spec.JobPath,FileMode.Open,FileAccess.Read,FileShare.Read);
+            var manifest=FleetProfileDeployment.LoadApproved(manifestInput,plan.ManifestSha256);
+            var identity=RemoteBiosInventory.DeploymentIdentity(new System.Management.ManagementScope(@"root\cimv2"));
+            target=identity.Target;
+            var selected=ProfileReportingPlanner.Select(plan,manifest,target,identity.DeviceHash);
+            if(selected is null)return Result("NotTargeted","Outside profile reporting roster. No setup writes.",0);
+            void CheckIdentity()
+            {
+                if(RemoteBiosInventory.DeploymentIdentity(new System.Management.ManagementScope(@"root\cimv2"))!=identity)
+                    throw new InvalidDataException("Local device identity changed.");
+                var accounts=ActiveDirectoryInventory.ResolveFirmwareReportingAccounts(plan.Controller,plan.Domain,[selected.Target]);
+                if(accounts.Length!=1||!string.Equals(accounts[0].Target,selected.Target,StringComparison.OrdinalIgnoreCase)||
+                    accounts[0].Sid!=selected.ComputerSid)
+                    throw new InvalidDataException("AD computer account changed.");
+            }
+            CheckIdentity();
+            RequireLocalFile(spec.Executable);
+            string binaryDirectory=Path.GetDirectoryName(spec.Executable)!;
+            if(new DirectoryInfo(binaryDirectory).EnumerateFileSystemInfos().Take(2).Count()!=1)
+                throw new InvalidDataException("Dedicated protected directory containing only the reviewed single-file CLI required.");
+            using var exe=new FileStream(spec.Executable,FileMode.Open,FileAccess.Read,FileShare.Read);
+            if(exe.Length is <=0 or >1024L*1024*1024||
+                !Convert.ToHexString(SHA256.HashData(exe)).Equals(cliHash,StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Installed CLI differs from approved digest.");
+            bool needsSpool=NeedsDirectory(spool);
+            var comType=Type.GetTypeFromProgID("Schedule.Service",throwOnError:true)!;
+            service=Activator.CreateInstance(comType)??throw new InvalidOperationException("Task Scheduler unavailable.");
+            dynamic scheduler=service;scheduler.Connect();folder=scheduler.GetFolder(@"\");
+            validation=ValidateNewTask(folder!,spec);
+            if(!apply)return Result("ReadyForReview","Pinned manifest, CLI, AD account, local identity and task syntax checked. No writes.",0);
+            ProfileReportingPlanner.Validate(plan,DateTimeOffset.UtcNow);
+            CheckIdentity();RequireNewTask(folder!,spec.TaskName);
+            needsSpool=NeedsDirectory(spool);
+            mutation=true;
+            if(needsSpool){CreateProtected(spool);created++;}
+            ProfileReportingPlanner.Validate(plan,DateTimeOffset.UtcNow);
+            RequireLocalFile(spec.Executable);RequireLocalFile(spec.JobPath);
+            registered=CreateNewReportingTask(folder!,spec);
+            if(registered is null)throw new InvalidDataException("Task registration result missing.");
+            dynamic actual=registered;
+            if((string)actual.Path!="\\"+spec.TaskName||!(bool)actual.Enabled)
+                throw new InvalidDataException("Task registration readback differs.");
+            return Result("Created","Protected spool and new profile reporting task ready. Verify publication under SYSTEM.",0);
+        }
+        catch(Exception ex)
+        {
+            return Result(mutation?"ReviewRequired":"Blocked",ex.GetType().Name+": "+ex.Message+
+                (mutation?" Partial resources may remain; inspect locally.":" No setup writes attempted."),mutation?3:2);
+        }
+        finally{Release(registered);Release(validation);Release(folder);Release(service);}
+    }
+
     private static void FixedNtfs(string path)
     {
         var drive=new DriveInfo(Path.GetPathRoot(path)??throw new InvalidDataException("Missing drive."));

@@ -548,7 +548,12 @@ Use a separate administrator-provisioned ordinary SMB share (FQDN) with existing
     LenovoBIOSManager.Cli.exe profile-reporting-infrastructure ProfileReportingPlan.json APPROVED_PLAN_SHA256 C:\ProtectedShareParent check --silent
     LenovoBIOSManager.Cli.exe profile-reporting-infrastructure ProfileReportingPlan.json APPROVED_PLAN_SHA256 C:\ProtectedShareParent apply --silent
 
-The planner resolves current AD computer account SIDs and exports a 72-hour review bundle for the eligible manifest roster. The task XML contains only the fixed profile reporting action. Review the exported plan and hash independently. Server setup is local to the named domain file server and can only create a new encrypted SMB share and isolated device directories in an existing protected NTFS parent. Existing resources are never replaced. The task export does not install the client task; use existing deployment tooling after independently reviewing and protecting the CLI, manifest and spool paths. No GPO changes, credential distribution, BIOS writing or remote process invocation are performed.
+The planner resolves current AD computer account SIDs and exports a 72-hour review bundle for the eligible manifest roster. The task XML contains only the fixed profile reporting action. Review the exported plan and hash independently. Server setup is local to the named domain file server and can only create a new encrypted SMB share and isolated device directories in an existing protected NTFS parent. Existing resources are never replaced. The task export is separate from setup. Dashboard > BIOS profiles > Reporting setup prepares the plan and opens the existing server/client setup dialogs in profile mode. On targeted clients, run the following commands or use the client dialog:
+
+    LenovoBIOSManager.Cli.exe profile-reporting-client-setup ProfileReportingPlan.json APPROVED_PLAN_SHA256 APPROVED_CLI_SHA256 check --silent
+    LenovoBIOSManager.Cli.exe profile-reporting-client-setup ProfileReportingPlan.json APPROVED_PLAN_SHA256 APPROVED_CLI_SHA256 apply --silent
+
+Client setup checks the exact local device, current AD SID, pinned single-file CLI and pinned manifest, and validates the reconstructed task with Task Scheduler. It can create a protected spool and register a new reporting-only task as SYSTEM, never overwriting another task. The task runs at boot and every two hours during the 72-hour plan window. Use existing deployment tooling to distribute the trusted files and invoke setup. No GPO changes, credential distribution, BIOS writing or remote process invocation are performed.
 
 ### Smart BIOS Update: fleet catalog review
 
