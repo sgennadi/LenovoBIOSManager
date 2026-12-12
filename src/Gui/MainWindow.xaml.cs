@@ -112,6 +112,8 @@ public partial class MainWindow : Window
     }
     internal void PresentInventory(Inventory loaded)
     {
+            // Never retain a selection or its authorization flag across a new scan.
+            SettingsGrid.SelectedItem=null;Choices.ItemsSource=null;choicesFromApi=false;
             choiceCache.Clear();inventory=loaded;
             Navigation.SelectedItem=BiosTab;
             LocalComputerName.Text=Environment.MachineName+" (local) | "+loaded.Model+" | BIOS "+loaded.BiosVersion;

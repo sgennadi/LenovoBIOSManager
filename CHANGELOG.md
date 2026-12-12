@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.0-preview.7
+
+- Embed the AD inventory workspace in a six-section main shell with a pinned local computer and grouped credentials, reporting, infrastructure and media operations.
+- Remove the separate Read choices action; load explicit choices when the list opens and cache successful results only until a new inventory.
+- Prioritize single-device BIOS reads over queued page observations, reserve one of eight slots, and show structured remote settings separately from local writable state.
+- Consolidate remote JSON export and collapse diagnostic details. Preserve specialized review dialogs, existing CLI, WinPE and firmware-write authorization.
+- Add native WPF fixtures for the navigation, lazy choice cache and priority read workflow.
+
 ## 0.1.0-preview.6
 
 - Automatically list AD computers using paged LDAP and local search/OS/account/access filters; bounded automatic per-page access checks with distinct denial/no-response states, cancellation and no automatic BIOS inventory.
