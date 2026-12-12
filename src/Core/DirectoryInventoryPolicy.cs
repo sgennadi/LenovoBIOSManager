@@ -8,7 +8,12 @@ public sealed record DirectoryComputer(string Name,string DnsHostName,string Dis
 public sealed record DirectoryInventoryReport(string Status,string Message,string? Controller=null,
     string? Domain=null,string? BaseDn=null,DirectoryComputer[]? Computers=null);
 
-public sealed record RemoteInventoryReport(string Status,string Message,string Target,Inventory? Inventory=null);
+public sealed record RemoteInventoryReport(string Status,string Message,string Target,Inventory? Inventory=null)
+{
+    // Live UI evidence; keep the established JSON/CLI/batch schema.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public RemoteDiagnostic? Diagnostic{get;init;}
+}
 
 public static class DirectoryInventoryPolicy
 {

@@ -1,6 +1,10 @@
 namespace LenovoBiosManager.Core;
 
-public sealed record DirectoryAccessObservation(string Target,string State,string Detail,DateTimeOffset CheckedUtc);
+public sealed record DirectoryAccessObservation(string Target,string State,string Detail,DateTimeOffset CheckedUtc)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public RemoteDiagnostic? Diagnostic{get;init;}
+}
 
 public static class DirectoryAccess
 {
