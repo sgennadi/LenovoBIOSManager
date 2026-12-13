@@ -114,6 +114,27 @@ Check(RemoteSettingBatch.Reason(remoteBatchState,[change,change],remoteBatchTime
 Check(RemoteSettingBatch.Reason(remoteBatchState,[change with{Desired="Unknown"}],remoteBatchTime)!=null,"remote batch rejects unreported value");
 Check(ProfileApplyPolicy.HasOverlappingSettings(["WakeOnLAN","WakeonLAN"])&&
     !ProfileApplyPolicy.HasOverlappingSettings(["BootUpNumLockStatus","OptionKeysDisplay"]),"batch alias groups recognize new independent names");
+var localBatchFolder=Path.Combine(Path.GetTempPath(),"LBM-LocalBatch-"+Guid.NewGuid().ToString("N"));
+try
+{
+    using var localBatchSession=new RemoteEditAuthFixture();
+    var localBatchEngine=new LocalSettingBatch(new LocalBatchFixture(remoteBatchInventory,remoteBatchState.Rows),_=>localBatchSession);
+    var localBatchReview=localBatchEngine.Review(remoteBatchInventory,remoteBatchChanges.Select(c=>c.Name));
+    Check(LocalSettingBatch.Reason(localBatchReview,remoteBatchChanges,DateTimeOffset.UtcNow) is null,"local batch review uses exact independent choices");
+    var localOutcome=localBatchEngine.Apply(localBatchReview,remoteBatchChanges,null,localBatchFolder);
+    Check(localOutcome.SaveAcknowledged&&localOutcome.StagedCount==3&&localBatchSession.Calls.SequenceEqual(new[]{"stage","stage","stage","save"})&&
+        localOutcome.BackupPath is string localIntent&&File.Exists(localIntent)&&File.Exists(localIntent+".result.json"),"local batch one Save and durable result");
+    using var localBlockedSession=new RemoteEditAuthFixture();
+    var localChangedEngine=new LocalSettingBatch(new LocalBatchFixture(remoteBatchInventory with{BiosVersion="Changed"},remoteBatchState.Rows),_=>localBlockedSession);
+    Check(localChangedEngine.Apply(localBatchReview,remoteBatchChanges,null,localBatchFolder).Status=="Blocked"&&localBlockedSession.Calls.Count==0,
+        "local batch blocks changed firmware before staging");
+    using var localFailedSession=new RemoteEditAuthFixture{FailStage=2};
+    var localFailedEngine=new LocalSettingBatch(new LocalBatchFixture(remoteBatchInventory,remoteBatchState.Rows),_=>localFailedSession);
+    Check(localFailedEngine.Apply(localBatchReview,remoteBatchChanges,null,localBatchFolder) is {Status:"StageFailed",StagedCount:1,SaveAcknowledged:false}&&
+        localFailedSession.Calls.SequenceEqual(new[]{"stage","stage"}),"local batch stops at rejected stage");
+}
+finally{if(Directory.Exists(localBatchFolder))Directory.Delete(localBatchFolder,true);}
+
 
 
 

@@ -21,30 +21,40 @@ public static class RemoteSettingBatch
 
     public static string? Reason(RemoteSettingBatchSnapshot state,IReadOnlyList<Change> changes,DateTimeOffset now)
     {
-        if(state.Rows is null||state.Rows.Length is <1||state.Rows.Length>Policy.PilotSettingCount||
-            state.Rows.Any(r=>r is null||!Policy.IsPilotSetting(r.Name)||r.Choices is null||
+        if(!DirectoryInventoryPolicy.ValidFqdn(state.Target)||!WimReadiness.IsSha256(state.DeviceHash)||
+            state.BootUtc==default||state.BootUtc>now.AddMinutes(5))
+            return "Verified remote identity and boot required.";
+        return ReviewReason(state.Inventory,state.Rows,changes,now);
+    }
+
+    internal static string? ReviewReason(Inventory inventory,RemoteReviewedChoice[] rows,IReadOnlyList<Change> changes,DateTimeOffset now)
+    {
+        if(inventory.CapturedAt>now.AddMinutes(5)||inventory.CapturedAt<now.AddMinutes(-10))
+            return "Fresh BIOS inventory required. Read BIOS again.";
+        if(rows is null||rows.Length is <1||rows.Length>Policy.PilotSettingCount||
+            rows.Any(r=>r is null||!Policy.IsPilotSetting(r.Name)||r.Choices is null||
                 r.Choices.Length is <1 or >512||
                 r.Choices.Any(v=>v is null||v.Length>256||!Policy.IsSafeToken(v))||
                 r.Choices.Distinct(StringComparer.OrdinalIgnoreCase).Count()!=r.Choices.Length)||
-            ProfileApplyPolicy.HasOverlappingSettings(state.Rows.Select(r=>r.Name)))
+            ProfileApplyPolicy.HasOverlappingSettings(rows.Select(r=>r.Name)))
             return "Invalid or overlapping reviewed setting list.";
-        if(changes.Count is <1||changes.Count>state.Rows.Length||
-            changes.Any(c=>c is null||!state.Rows.Any(r=>r.Name==c.Name))||
+        if(changes.Count is <1||changes.Count>rows.Length||
+            changes.Any(c=>c is null||!rows.Any(r=>r.Name==c.Name))||
             ProfileApplyPolicy.HasOverlappingSettings(changes.Select(c=>c.Name)))
             return "Select at least one distinct reviewed change; overlapping aliases are blocked.";
-        foreach(var row in state.Rows)
+        foreach(var row in rows)
         {
-            var setting=state.Inventory.Settings.Where(s=>s.Name==row.Name).Take(2).ToArray();
-            if(setting.Length!=1||!RemoteSettingEdit.CanReview(state.Inventory,setting[0])||
-                !row.Choices.Contains(RemoteSettingEdit.Current(state.Inventory,setting[0]),StringComparer.Ordinal))
+            var setting=inventory.Settings.Where(s=>s.Name==row.Name).Take(2).ToArray();
+            if(setting.Length!=1||!RemoteSettingEdit.CanReview(inventory,setting[0])||
+                !row.Choices.Contains(RemoteSettingEdit.Current(inventory,setting[0]),StringComparer.Ordinal))
                 return "Reviewed setting or current firmware value unavailable.";
-            if(DesktopSettingPolicy.IsCandidate(state.Inventory)&&
+            if(DesktopSettingPolicy.IsCandidate(inventory)&&
                 !row.Choices.OrderBy(v=>v,StringComparer.Ordinal).SequenceEqual(
                     DesktopOptions.Read(setting[0])!.Values.OrderBy(v=>v,StringComparer.Ordinal)))
                 return "Embedded choices changed or incomplete.";
         }
         foreach(var change in changes)
-            if(RemoteSettingEdit.Reason(state.For(change.Name),change,now) is string reason)
+            if(RemoteSettingEdit.ReviewChange(inventory,rows.Single(r=>r.Name==change.Name).Choices,change) is string reason)
                 return change.Name+": "+reason;
         return null;
     }
@@ -53,14 +63,25 @@ public static class RemoteSettingBatch
         a.Target.Equals(b.Target,StringComparison.OrdinalIgnoreCase)&&
         a.DeviceHash.Equals(b.DeviceHash,StringComparison.OrdinalIgnoreCase)&&a.BootUtc==b.BootUtc&&
         FleetProfileDeployment.SameInventory(a.Inventory,b.Inventory)&&
-        a.Rows.Length==b.Rows.Length&&a.Rows.Zip(b.Rows).All(pair=>
+        SameRows(a.Rows,b.Rows);
+
+    internal static bool SameRows(RemoteReviewedChoice[] a,RemoteReviewedChoice[] b)=>
+        a.Length==b.Length&&a.Zip(b).All(pair=>
             pair.First.Name==pair.Second.Name&&pair.First.Choices.OrderBy(v=>v,StringComparer.Ordinal)
                 .SequenceEqual(pair.Second.Choices.OrderBy(v=>v,StringComparer.Ordinal)));
 
     public static ProfileApplyResult Apply(RemoteSettingBatchSnapshot approved,IReadOnlyList<Change> changes,
         string? password,Func<RemoteSettingBatchSnapshot> read,
         Func<RemoteSettingBatchSnapshot,Change[],string> reserve,IAuthenticatedSettingSession session,
-        Func<DateTimeOffset> clock)
+        Func<DateTimeOffset> clock)=>
+        ApplyReviewed(approved,changes,password,read,reserve,session,clock,s=>s.Inventory,Reason,Same);
+
+    // Both local and remote callers retain their distinct identity/locking
+    // policy and use the same exact review, journal and stage/save sequence.
+    internal static ProfileApplyResult ApplyReviewed<T>(T approved,IReadOnlyList<Change> changes,string? password,
+        Func<T> read,Func<T,Change[],string> reserve,IAuthenticatedSettingSession session,
+        Func<DateTimeOffset> clock,Func<T,Inventory> inventory,
+        Func<T,IReadOnlyList<Change>,DateTimeOffset,string?> reasonFor,Func<T,T,bool> same)
     {
         string? backup=null;int staged=0;bool attempted=false,saved=false;
         ProfileApplyResult Result(string status,string message,bool rejected=false)=>
@@ -68,19 +89,19 @@ public static class RemoteSettingBatch
         try
         {
             var requested=changes.ToArray();
-            if(Reason(approved,requested,clock()) is string reason)return Result("Blocked",reason);
-            var capability=RemoteSettingEdit.Inspect(approved.Inventory);
+            if(reasonFor(approved,requested,clock()) is string reason)return Result("Blocked",reason);
+            var capability=RemoteSettingEdit.Inspect(inventory(approved));
             if(!capability.Eligible||(capability.Mode=="NoPassword"?password is not null:
                 password is null||!AuthenticatedSettings.SafePassword(capability,password)))
                 return Result("Blocked","Unsupported authentication input.");
             var fresh=read();
-            if(Reason(fresh,requested,clock()) is not null||!Same(approved,fresh))
-                return Result("Blocked","Remote inventory, identity or selections changed. Read again.");
+            if(reasonFor(fresh,requested,clock()) is not null||!same(approved,fresh))
+                return Result("Blocked","BIOS inventory, identity or selections changed. Read again.");
             backup=reserve(fresh,requested);
             if(string.IsNullOrWhiteSpace(backup))throw new InvalidDataException("Missing durable intent.");
             var last=read();
-            if(Reason(last,requested,clock()) is not null||!Same(fresh,last))
-                return Result("Blocked","Remote state changed after intent creation. No stage attempted.");
+            if(reasonFor(last,requested,clock()) is not null||!same(fresh,last))
+                return Result("Blocked","BIOS state changed after intent creation. No stage attempted.");
             foreach(var change in requested)
             {
                 attempted=true;
@@ -109,8 +130,8 @@ public static class RemoteSettingBatch
         catch(Exception)
         {
             return Result(attempted?"UnknownWriteState":"Blocked",attempted?
-                "Remote firmware state may be pending; inspect before retrying. Details suppressed.":
-                "Remote prerequisite or intent failed; no stage attempted.");
+                "Firmware state may be pending; inspect before retrying. Details suppressed.":
+                "Prerequisite or intent failed; no stage attempted.");
         }
     }
 }

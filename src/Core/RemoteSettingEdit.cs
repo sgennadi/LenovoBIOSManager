@@ -43,24 +43,29 @@ public static class RemoteSettingEdit
             string.IsNullOrWhiteSpace(snapshot.Inventory.Model)||snapshot.Inventory.Model=="Unknown"||
             string.IsNullOrWhiteSpace(snapshot.Inventory.BiosVersion)||snapshot.Inventory.BiosVersion=="Unknown")
             return "Verified recent remote identity, boot and BIOS inventory required.";
-        if(snapshot.Choices.Length is <1 or >512||snapshot.Choices.Any(v=>v.Length>256||!Policy.IsSafeToken(v))||
-            !snapshot.Choices.Contains(change.Expected,StringComparer.Ordinal))
+        return ReviewChange(snapshot.Inventory,snapshot.Choices,change);
+    }
+
+    internal static string? ReviewChange(Inventory inventory,string[] choices,Change change)
+    {
+        if(choices.Length is <1 or >512||choices.Any(v=>v.Length>256||!Policy.IsSafeToken(v))||
+            !choices.Contains(change.Expected,StringComparer.Ordinal))
             return "Firmware did not report a usable current value and selections.";
-        var capability=Inspect(snapshot.Inventory);
+        var capability=Inspect(inventory);
         if(!capability.Eligible)return capability.Detail;
-        if(DesktopSettingPolicy.IsCandidate(snapshot.Inventory))
+        if(DesktopSettingPolicy.IsCandidate(inventory))
         {
-            var reason=DesktopSettingPolicy.Validate(snapshot.Inventory,change);
+            var reason=DesktopSettingPolicy.Validate(inventory,change);
             if(reason is not null)return reason;
-            var row=snapshot.Inventory.Settings.Single(s=>s.Name==change.Name);
+            var row=inventory.Settings.Single(s=>s.Name==change.Name);
             var embedded=DesktopOptions.Read(row);
-            if(embedded is null||!snapshot.Choices.OrderBy(v=>v,StringComparer.Ordinal)
+            if(embedded is null||!choices.OrderBy(v=>v,StringComparer.Ordinal)
                 .SequenceEqual(embedded.Values.OrderBy(v=>v,StringComparer.Ordinal)))
                 return "Reviewed choices differ from the exact embedded firmware options.";
             return null;
         }
-        return snapshot.Inventory.PasswordState==0?Policy.Validate(snapshot.Inventory,change,snapshot.Choices):
-            AuthenticatedSettings.Validate(snapshot.Inventory,change,snapshot.Choices);
+        return inventory.PasswordState==0?Policy.Validate(inventory,change,choices):
+            AuthenticatedSettings.Validate(inventory,change,choices);
     }
 
     public static bool SameSnapshot(RemoteSettingSnapshot approved,RemoteSettingSnapshot fresh)=>

@@ -23,6 +23,18 @@ public static class AuthenticatedSettingManager
         return new ProfileApplyService(new WmiProvider()).ApplyAuthenticated(profile,approved,inventory,password,
             backupDirectory??WmiProvider.BackupDirectory,mode=>new Session(mode));
     }
+    public static LocalSettingBatchSnapshot ReviewBatch(Inventory inventory,IEnumerable<string> names)
+    {
+        if(!WmiProvider.IsAdministrator())throw new UnauthorizedAccessException("Administrator required.");
+        return new LocalSettingBatch(new WmiProvider(),mode=>new Session(mode)).Review(inventory,names);
+    }
+
+    public static ProfileApplyResult ApplyBatch(LocalSettingBatchSnapshot approved,IReadOnlyList<Change> changes,string? password)
+    {
+        if(!WmiProvider.IsAdministrator())return new("Blocked","Administrator rights required.",0,false);
+        return new LocalSettingBatch(new WmiProvider(),mode=>new Session(mode)).Apply(approved,changes,password,WmiProvider.BackupDirectory);
+    }
+
     private sealed class Session:IAuthenticatedSettingSession
     {
         private BoundMethod? stage,auth,save;
