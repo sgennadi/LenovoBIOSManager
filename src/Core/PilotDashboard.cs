@@ -70,7 +70,7 @@ public static class PilotDashboard
                 r.Architecture is "X86" or "X64" or "Arm" or "Arm64" or "Wasm" or "S390x" or "LoongArch64" or "Ppc64le" or "RiscV64"&&
                 Optional(r.Model)&&Optional(r.ProductName)&&Optional(r.SystemFamily)&&Optional(r.BiosVersion)&&
                 r.SettingCount is null or >=0 and <=100000&&r.WarningCount is null or >=0 and <=100000&&
-                FixedSet(r.ObservedKnownClasses,Classes)&&FixedSet(r.ReviewReasons,Reasons)&&r.Choices is not null&&r.Choices.Length<=8,
+                FixedSet(r.ObservedKnownClasses,Classes)&&FixedSet(r.ReviewReasons,Reasons)&&r.Choices is not null&&r.Choices.Length<=Policy.PilotSettingCount,
                 "Invalid hardware evidence fields.");
             var choiceElements=root.GetProperty("Choices");
             foreach(var item in choiceElements.EnumerateArray())Fields(item,ChoiceFields);

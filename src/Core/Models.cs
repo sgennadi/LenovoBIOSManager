@@ -62,6 +62,7 @@ public static class Policy
         "BootUpNumLockStatus", "OptionKeysDisplay"
     };
     public static bool IsPilotSetting(string name) => PilotNames.Contains(name);
+    public static int PilotSettingCount=>PilotNames.Count;
     public static bool IsSafeToken(string value) => !string.IsNullOrWhiteSpace(value) &&
         value == value.Trim() && !value.Any(c => char.IsControl(c) || c is ',' or ';');
     // Additional documented desktop controls have a strict vocabulary.

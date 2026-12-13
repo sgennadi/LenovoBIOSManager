@@ -110,6 +110,17 @@ bool BadPilotBytes(byte[] data)
     catch(Exception ex) when(ex is InvalidDataException or System.Text.Json.JsonException or InvalidOperationException or FormatException){return true;}
 }
 Check(PilotDashboard.Decode(PilotBytes(dashboardHardware),"hardware.json",dashboardNow).Kind=="Hardware","dashboard decodes hardware observations");
+var expandedEvidence=dashboardHardware with{
+    SettingCount=10,
+    Choices=new[]{"WakeOnLAN","WakeOnLANFromDock","WakeOnLANDock","AfterPowerLoss","After Power Loss",
+        "RestoreACPowerLoss","ACPowerRecovery","BootUpNumLockStatus","OptionKeysDisplay"}
+        .Select(name=>dashboardHardware.Choices[0] with{Setting=name}).ToArray()
+};
+Check(PilotDashboard.Decode(PilotBytes(expandedEvidence),"expanded.json",dashboardNow).Kind=="Hardware",
+    "dashboard accepts the expanded documented pilot list");
+Check(BadPilotBytes(PilotBytes(expandedEvidence with{Choices=[..expandedEvidence.Choices,
+    dashboardHardware.Choices[0] with{Setting="SecureBoot"}]})),"dashboard still rejects unauthorized names");
+
 Check(PilotDashboard.Decode(PilotBytes(dashboardDomain),"domain.json",dashboardNow).Kind=="Domain","dashboard decodes domain observations");
 Check(BadPilotBytes(PilotBytes(dashboardHardware with{WarningCount=1})),"dashboard rejects contradictory observed hardware");
 Check(BadPilotBytes(PilotBytes(dashboardHardware with{SchemaVersion=2})),"dashboard rejects unsupported schema");

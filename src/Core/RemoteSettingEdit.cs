@@ -25,8 +25,10 @@ public static class RemoteSettingEdit
         if(!Inspect(inventory).Eligible||!Policy.IsPilotSetting(setting.Name)||!Policy.IsSafeToken(setting.Name))return false;
         var rows=inventory.Settings.Where(s=>s.Name.Equals(setting.Name,StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
         if(rows.Length!=1||rows[0]!=setting)return false;
-        return DesktopSettingPolicy.IsCandidate(inventory)?DesktopOptions.Read(setting) is not null:
-            Policy.IsSafeToken(setting.Value)&&setting.Value.Length<=256;
+        return DesktopSettingPolicy.IsCandidate(inventory)?
+            DesktopOptions.Read(setting) is DesktopOptions options&&Policy.IsPermittedValue(setting.Name,options.Current)&&
+                options.Values.Any(v=>v!=options.Current&&Policy.IsPermittedValue(setting.Name,v)):
+            Policy.IsPermittedValue(setting.Name,setting.Value)&&setting.Value.Length<=256;
     }
 
     public static string Current(Inventory inventory,Setting setting)=>
