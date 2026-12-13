@@ -164,7 +164,7 @@ internal static class Program
             var previousContext=System.Threading.SynchronizationContext.Current;
             System.Threading.SynchronizationContext.SetSynchronizationContext(
                 new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
-            try{ExerciseUnifiedWorkspace();ExerciseDashboardWorkspace();ExerciseSmartFirmwareUpdate();ExerciseGuidedApplicationUpdate();ExerciseDesktopSelection();ExerciseManualRemoteTarget();ExerciseAutomaticDirectoryRoster();ExercisePriorityRemoteRead();ExerciseBiosPasswordSession();ExerciseAcceptanceEditor();}
+            try{ExerciseUnifiedWorkspace();ExerciseDashboardWorkspace();ExerciseSmartFirmwareUpdate();ExerciseGuidedApplicationUpdate();ExercisePublishedStartup();ExerciseDesktopSelection();ExerciseManualRemoteTarget();ExerciseAutomaticDirectoryRoster();ExercisePriorityRemoteRead();ExerciseBiosPasswordSession();ExerciseAcceptanceEditor();}
             finally{System.Threading.SynchronizationContext.SetSynchronizationContext(previousContext);}
             Console.WriteLine($"PASS: {factories.Length} window types, {layouts} logical layout measurements, {shown} native window/theme opens. Local acceptance editor workflow tested separately; no firmware or deployment buttons clicked.");
         }
@@ -463,6 +463,7 @@ internal static class Program
         var verified=new ApplicationPackageReport("VerifiedInstalledVersion",next,pin,[],folder);
         int checks=0,preparations=0,verifications=0,starts=0,confirmations=0;
         bool confirm=false,changed=false;
+        var startupSignal=new TaskCompletionSource<ApplicationStartupResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         var actions=new ApplicationUpdateActions(
             (installed,channel,token)=>{
                 Interlocked.Increment(ref checks);
@@ -483,10 +484,11 @@ internal static class Program
                 return changed?verified with{PackageSha256=wrong}:verified;
             },
             ()=>true,(_,version)=>{confirmations++;return confirm&&version==next;},
-            executable=>{
-                if(executable!=Path.Combine(folder,"GUI","LenovoBIOSManager.exe"))
-                    throw new InvalidOperationException("Unexpected launch path");
+            (executable,selected,token)=>{
+                if(executable!=Path.Combine(folder,"GUI","LenovoBIOSManager.exe")||selected!=next)
+                    throw new InvalidOperationException("Unexpected launch path or version");
                 Interlocked.Increment(ref starts); // fixture only, no process
+                return startupSignal.Task;
             });
         var window=new ApplicationUpdateWindow(true,true,current,actions){ShowActivated=false,ShowInTaskbar=false,Width=900,Height=780};
         try
@@ -531,11 +533,73 @@ internal static class Program
             Assert(starts==0&&!restart.IsEnabled&&status.Text.Contains("verification failed"),
                 "changed installed tree cannot launch");
             changed=false;Click(prepare);WaitFor(()=>preparations==3&&restart.IsEnabled,"prepare after verification failure");
-            Click(restart);WaitFor(()=>window.VersionStarted,"confirmed switch starts verified path fixture");
+            Click(restart);WaitFor(()=>starts==1&&window.LaunchAttempted,"verified launch waits for readiness");
+            Assert(window.IsVisible&&!window.VersionStarted&&!check.IsEnabled&&!restart.IsEnabled,
+                "old update window remains open while child startup is unconfirmed");
+            startupSignal.SetResult(new("Ready","Synthetic ready window",42));
+            WaitFor(()=>window.VersionStarted,"confirmed responsive startup fixture");
             Assert(starts==1&&verifications==2&&confirmations==3,"exactly one confirmed process start after fresh verification");
             Console.WriteLine("PASS: guided application update, automatic preview discovery, independent pin, side-by-side preparation and explicit verified switch.");
         }
         finally{if(window.IsLoaded)window.Close();}
+        // Repeat with a failed startup outcome. No real process is started here.
+        var failure=new ApplicationUpdateWindow(true,true,current,actions with{
+            Start=(_,_,_)=>Task.FromResult(new ApplicationStartupResult("Exited","Synthetic startup failure; current version retained.",43,1))
+        }){ShowActivated=false,ShowInTaskbar=false,Width=900,Height=780};
+        try
+        {
+            failure.Show();Pump();failure.UpdateLayout();
+            IEnumerable<DependencyObject> Children(DependencyObject node)
+            {
+                yield return node;
+                for(int i=0;i<VisualTreeHelper.GetChildrenCount(node);i++)
+                    foreach(var child in Children(VisualTreeHelper.GetChild(node,i)))yield return child;
+            }
+            T FindFailure<T>(string id) where T:DependencyObject=>Children(failure).OfType<T>()
+                .Single(x=>System.Windows.Automation.AutomationProperties.GetAutomationId(x)==id);
+            var check=FindFailure<Button>("ApplicationUpdateCheck");
+            var prepare=FindFailure<Button>("ApplicationUpdatePrepare");
+            var launch=FindFailure<Button>("ApplicationUpdateRestart");
+            var status=FindFailure<TextBlock>("ApplicationUpdateStatus");
+            WaitFor(()=>check.IsEnabled,"failed startup fixture release check");
+            FindFailure<TextBox>("ApplicationUpdatePin").Text=pin;
+            FindFailure<TextBox>("ApplicationUpdateParent").Text=parent;
+            Pump();prepare.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            WaitFor(()=>launch.IsEnabled,"failed startup fixture prepared");
+            launch.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            WaitFor(()=>failure.LaunchAttempted&&status.Text.Contains("Synthetic startup failure"),"failed startup result");
+            Assert(failure.IsVisible&&!failure.VersionStarted&&!launch.IsEnabled&&!check.IsEnabled,
+                "failed launch preserves current window and blocks automatic retry");
+        }
+        finally{if(failure.IsLoaded)failure.Close();}
+    }
+
+    private static void ExercisePublishedStartup()
+    {
+        // Actual packaged GUI on the disposable Windows CI runner. Startup
+        // itself must not scan BIOS, query AD, or perform any firmware action.
+        string executable=Path.GetFullPath(Path.Combine("out","GUI","LenovoBIOSManager.exe"));
+        string version=ApplicationUpdates.CurrentVersion(typeof(MainWindow).Assembly);
+        if(!File.Exists(executable))throw new FileNotFoundException("Published GUI fixture missing.",executable);
+        using var child=Process.Start(new ProcessStartInfo(executable){UseShellExecute=false,
+            WorkingDirectory=Path.GetDirectoryName(executable)!})??throw new InvalidOperationException("GUI process not started.");
+        try
+        {
+            var observed=Task.Run(()=>ApplicationStartupMonitor.ObserveAsync(child,version,TimeSpan.FromSeconds(25))).GetAwaiter().GetResult();
+            Assert(observed.Ready&&observed.ProcessId==child.Id,"published GUI produces responsive expected-version main window: "+observed.Status);
+            string wrongVersion=version=="9.9.9"?"9.9.8":"9.9.9";
+            var wrong=Task.Run(()=>ApplicationStartupMonitor.ObserveAsync(child,wrongVersion,TimeSpan.FromSeconds(1))).GetAwaiter().GetResult();
+            Assert(wrong.Status=="TimedOut","unrelated expected version cannot pass readiness");
+            child.CloseMainWindow();
+            if(!child.WaitForExit(5000))throw new InvalidOperationException("Published GUI fixture did not close normally.");
+            var exited=ApplicationStartupMonitor.ObserveAsync(child,version,TimeSpan.FromSeconds(1)).GetAwaiter().GetResult();
+            Assert(exited.Status=="Exited","exited child cannot pass startup observation");
+        }
+        finally
+        {
+            // Test-only cleanup of this exclusively created fixture process.
+            if(!child.HasExited){child.Kill();child.WaitForExit(5000);}
+        }
     }
 
     private static void ExerciseDesktopSelection()

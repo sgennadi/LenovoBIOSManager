@@ -16,7 +16,7 @@ internal sealed record ApplicationUpdateActions(
     Func<string,string,string,string,CancellationToken,ApplicationPackageReport> VerifyInstalled,
     Func<bool> Elevated,
     Func<Window,string,bool> Confirm,
-    Action<string> Start)
+    Func<string,string,CancellationToken,Task<ApplicationStartupResult>> Start)
 {
     internal static ApplicationUpdateActions Native()=>new(ApplicationUpdates.CheckAsync,
         (release,current,channel,pin,parent,progress,token)=>ApplicationUpdatePreparation.PrepareAsync(release,current,channel,pin,parent,progress,token),
@@ -24,10 +24,7 @@ internal sealed record ApplicationUpdateActions(
         (owner,version)=>MessageBox.Show(owner,"Open verified version "+version+" and close the current session? "+
             "Existing tasks and settings are not rolled back.","Switch application version",MessageBoxButton.YesNo,
             MessageBoxImage.Warning,MessageBoxResult.No)==MessageBoxResult.Yes,
-        executable=>{
-            using var started=Process.Start(new ProcessStartInfo(executable){UseShellExecute=false,
-                WorkingDirectory=Path.GetDirectoryName(executable)!})??throw new InvalidOperationException("New application could not be started.");
-        });
+        ApplicationStartupMonitor.StartAsync);
 }
 
 internal sealed class ApplicationUpdateWindow:Window
@@ -52,6 +49,7 @@ internal sealed class ApplicationUpdateWindow:Window
         prepareUpdate=new(){Content="Download and prepare",Padding=new Thickness(10,5,10,5)},
         restart=new(){Content="Open prepared version",Padding=new Thickness(10,5,10,5)};
     public bool VersionStarted{get;private set;}
+    public bool LaunchAttempted=>switchAttempted;
     private readonly bool allowSwitch;
     private readonly TextBox zipPath=new(),targetVersion=new(){MaxLength=64},digest=new(){MaxLength=64},parent=new();
     private readonly Button pickZip=new(){Content="Browse..."},pickParent=new(){Content="Browse..."},
@@ -70,7 +68,7 @@ internal sealed class ApplicationUpdateWindow:Window
         var header=new StackPanel();
         header.Children.Add(new TextBlock{Text="Application Updates",FontSize=24,FontWeight=FontWeights.SemiBold});
         header.Children.Add(new TextBlock{Text="Installed version: "+version,Margin=new Thickness(0,5,0,5)});
-        header.Children.Add(new TextBlock{Text="Download and prepare a verified new application version without replacing this installation. Opening a new version requires your confirmation. No BIOS update.",TextWrapping=TextWrapping.Wrap});
+        header.Children.Add(new TextBlock{Text="Download and prepare a verified new application version without replacing this installation. Opening a new version requires confirmation and observed main-window readiness. No BIOS update.",TextWrapping=TextWrapping.Wrap});
         var choices=new WrapPanel{Margin=new Thickness(0,8,0,8)};
         choices.Children.Add(new TextBlock{Text="Channel: ",VerticalAlignment=VerticalAlignment.Center});
         choices.Children.Add(channel);header.Children.Add(choices);
@@ -137,7 +135,7 @@ internal sealed class ApplicationUpdateWindow:Window
     private static void SetId(DependencyObject element,string id)=>System.Windows.Automation.AutomationProperties.SetAutomationId(element,id);
     private string? PrepareReason()
     {
-        if(!allowSwitch)return "Switching disabled after a BIOS write attempt.";
+        if(!allowSwitch)return "Version switching disabled in this application session (prior BIOS write or version launch attempt).";
         if(switchAttempted)return "A version launch was attempted. Inspect the outcome before another switch.";
         if(result?.Status!="UpdateAvailable"||result.Release is not ApplicationRelease release)
             return "Check for a newer supported release.";
@@ -170,7 +168,7 @@ internal sealed class ApplicationUpdateWindow:Window
         inspect.IsEnabled=valid;
         stage.IsEnabled=valid&&parent.Text.Trim().Length>0&&ApplicationUpdates.IsNewer(targetVersion.Text.Trim(),version)&&actions.Elevated();
         switchVersion.IsEnabled=valid&&allowSwitch&&parent.Text.Trim().Length>0&&targetVersion.Text.Trim()!=version;
-        switchVersion.ToolTip=allowSwitch?"Verify the selected installed version, then open it and close this session.":"Switching disabled after a BIOS write attempt.";
+        switchVersion.ToolTip=allowSwitch?"Verify the selected installed version, then open it and close this session.":"Version switching disabled in this application session (prior BIOS write or version launch attempt).";
         string? reason=PrepareReason();
         bool ready=reason is null&&PreparedMatches();
         prepareUpdate.IsEnabled=editable&&reason is null&&!ready;
@@ -224,16 +222,25 @@ internal sealed class ApplicationUpdateWindow:Window
                 string.IsNullOrWhiteSpace(verified.Directory))
                 throw new InvalidDataException("Prepared version changed since review.");
             string executable=Path.Combine(verified.Directory,"GUI","LenovoBIOSManager.exe");
-            switchAttempted=true;
-            actions.Start(executable);VersionStarted=true;
-            status.Text="Verified version opened.";
+            await StartVerifiedAsync(executable,selected,cts.Token);
         }
         catch(Exception ex){prepared=null;status.Text=switchAttempted?
-            "Version launch outcome unavailable. Do not retry automatically. "+ex.GetType().Name:
+            "Version launch outcome unavailable. Current version retained; inspect the new process before another BIOS operation. "+ex.GetType().Name:
             "Version verification failed: "+ex.Message;}
         finally{active=null;starting=false;progress.IsIndeterminate=false;Update();}
         if(VersionStarted)Close();
     }
+    private async Task StartVerifiedAsync(string executable,string selected,CancellationToken token)
+    {
+        switchAttempted=true;
+        status.Text="Waiting for the verified version's responsive main window...";
+        var startup=await actions.Start(executable,selected,token);
+        details.Text=JsonSerializer.Serialize(startup,Codec.Json);
+        VersionStarted=startup.Ready;
+        status.Text=startup.Ready?"Verified version started and main window observed.":
+            startup.Status+": "+startup.Message+" No automatic retry or rollback.";
+    }
+
     private static FrameworkElement Field(string title,TextBox box,Button? browse=null)
     {
         var panel=new StackPanel{Margin=new Thickness(0,0,0,5)};
@@ -254,7 +261,7 @@ internal sealed class ApplicationUpdateWindow:Window
         {
             var report=await Task.Run(()=>{
                 if(mode=="stage")return ApplicationPackageStage.Stage(zip,selected,version,pin,root,cts.Token);
-                if(mode=="switch")return ApplicationPackageStage.VerifyInstalled(zip,selected,pin,root,cts.Token);
+                if(mode=="switch")return actions.VerifyInstalled(zip,selected,pin,root,cts.Token);
                 using var input=new FileStream(zip,FileMode.Open,FileAccess.Read,FileShare.Read);
                 return ApplicationPackage.Inspect(input,selected,pin,token:cts.Token);
             });
@@ -262,17 +269,19 @@ internal sealed class ApplicationUpdateWindow:Window
             details.Text=JsonSerializer.Serialize(report,Codec.Json);
             if(mode=="switch")
             {
-                string executable=Path.Combine(report.Directory!,"GUI","LenovoBIOSManager.exe");
-                // This path is derived from the independently pinned, protected
-                // installation, not from an imported arbitrary command.
-                switchAttempted=true;
-                actions.Start(executable);
-                VersionStarted=true;
+                if(report.Status!="VerifiedInstalledVersion"||report.Version!=selected||
+                    !report.PackageSha256.Equals(pin,StringComparison.OrdinalIgnoreCase)||string.IsNullOrWhiteSpace(report.Directory))
+                    throw new InvalidDataException("Installed version does not match the reviewed package.");
+                string executable=Path.Combine(report.Directory,"GUI","LenovoBIOSManager.exe");
+                // Older versions also require startup observation before handoff.
+                await StartVerifiedAsync(executable,selected,cts.Token);
             }
-            status.Text=report.Status;
+            else status.Text=report.Status;
         }
         catch(OperationCanceledException){status.Text="Cancelled.";}
-        catch(Exception ex){status.Text="Package operation unavailable: "+ex.Message;}
+        catch(Exception ex){status.Text=switchAttempted?
+            "Version launch outcome unavailable. Current version retained; inspect the new process. "+ex.GetType().Name:
+            "Package operation unavailable: "+ex.Message;}
         finally{active=null;starting=false;Update();}
         if(VersionStarted)Close();
     }

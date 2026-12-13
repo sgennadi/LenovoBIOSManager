@@ -11,7 +11,7 @@ public partial class MainWindow : Window
     private readonly WmiProvider provider = new();
     private Inventory? inventory;
     private bool busy;
-    private bool writeAttempted;
+    private bool writeAttempted,updateLaunchAttempted;
     private bool choicesFromApi,reopeningChoices;
     private readonly Dictionary<string,ChoiceReport> choiceCache=new(StringComparer.Ordinal);
     private readonly Func<Inventory,string,ChoiceReport> inspectChoices;
@@ -179,9 +179,11 @@ public partial class MainWindow : Window
     private void AppUpdateClick(object sender,RoutedEventArgs e)
     {
         if(Blocked)return;
-        var dialog=new ApplicationUpdateWindow(!writeAttempted,autoCheck:true){Owner=this};
+        var dialog=new ApplicationUpdateWindow(!writeAttempted&&!updateLaunchAttempted,autoCheck:true){Owner=this};
         dialog.ShowDialog();
+        updateLaunchAttempted|=dialog.LaunchAttempted;
         if(dialog.VersionStarted)Close();
+        else if(dialog.LaunchAttempted)Status.Text="Update startup not confirmed. Current version retained. Inspect the candidate process before another BIOS operation.";
     }
     private void ThemeChanged(object sender,SelectionChangedEventArgs e)
     {
