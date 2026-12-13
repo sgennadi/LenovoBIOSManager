@@ -17,6 +17,8 @@ namespace LenovoBiosManager.WinPE
                 Console.WriteLine("LenovoBIOSManager.WinPE.exe scan --silent");
                 Console.WriteLine("LenovoBIOSManager.WinPE.exe audit --silent");
                 Console.WriteLine("LenovoBIOSManager.WinPE.exe audit --log-directory <absolute-local-directory> --silent");
+                Console.WriteLine("LenovoBIOSManager.WinPE.exe inventory-usb --silent");
+                Console.WriteLine("LenovoBIOSManager.WinPE.exe inventory-usb --drive <drive-letter> --silent");
                 Console.WriteLine("LenovoBIOSManager.WinPE.exe sdbm-status --silent");
                 Console.WriteLine("LenovoBIOSManager.WinPE.exe svp-plan <exact-model> <exact-bios> --silent");
                 Console.WriteLine("LenovoBIOSManager.WinPE.exe svp-initialize <exact-model> <exact-bios> --stdin --silent");
@@ -24,6 +26,8 @@ namespace LenovoBiosManager.WinPE
                 return 0;
             }
             if(args.Length==1&&args[0]=="--self-test")return SelfTest();
+            if(args.Length==2&&args[0]=="inventory-usb"&&args[1]=="--silent")return ExportInventoryUsb(null);
+            if(args.Length==4&&args[0]=="inventory-usb"&&args[1]=="--drive"&&args[3]=="--silent")return ExportInventoryUsb(args[2]);
             if(args.Length==2&&args[0]=="audit"&&args[1]=="--silent")return Audit(null);
             if(args.Length==4&&args[0]=="audit"&&args[1]=="--log-directory"&&args[3]=="--silent")return Audit(args[2]);
             if(args.Length==4&&args[0]=="svp-plan"&&args[3]=="--silent")
@@ -220,6 +224,7 @@ namespace LenovoBiosManager.WinPE
             result=InitialSvpSequence("invalid,secret",s=>{throw new Exception();},s=>{throw new Exception();});
             check(result=="Blocked");
             AuditSelfTest(check);
+            UsbInventorySelfTest(check);
             Console.WriteLine(passed+" WinPE simulated policy tests passed (no WMI or firmware access).");
             return 0;
         }
