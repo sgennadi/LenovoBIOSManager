@@ -126,6 +126,39 @@ public static partial class RemoteBiosInventory
         }
     }
 
+    // A persistent fleet run uses one credential snapshot for both LDAP
+    // revalidation and every WMI read, never a later session's password.
+    public static string EnterpriseOwnerKey()
+    {
+        using var credential=RemoteDomainSession.Acquire();
+        return EnterpriseOwnerKey(credential);
+    }
+    private static string EnterpriseOwnerKey(RemoteDomainCredential? credential)
+    {
+        using var identity=System.Security.Principal.WindowsIdentity.GetCurrent();
+        string sid=identity.User?.Value??throw new UnauthorizedAccessException("Windows identity unavailable.");
+        string account=credential is null?"windows":credential.Account.Domain+"|"+credential.Account.Login.ToUpperInvariant();
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(sid+"|"+account)));
+    }
+    public static async Task<EnterpriseInventoryProgress> RunEnterpriseAsync(EnterpriseInventoryStore store,Guid jobId,
+        string controller,int parallelism,IProgress<EnterpriseInventoryProgress>? progress,CancellationToken cancellation)
+    {
+        using var credential=RemoteDomainSession.Acquire();
+        string owner=EnterpriseOwnerKey(credential);
+        var job=store.Get(jobId);
+        if(!job.OwnerKey.Equals(owner,StringComparison.OrdinalIgnoreCase)||
+            credential is not null&&!credential.Account.Domain.Equals(job.Domain,StringComparison.OrdinalIgnoreCase))
+            throw new UnauthorizedAccessException("Reconnect with the original operator and domain session.");
+        var roster=await Task.Run(()=>ActiveDirectoryInventory.ListComputersCore(controller,job.Prefix,job.BaseDn,credential,cancellation))
+            .ConfigureAwait(false);
+        cancellation.ThrowIfCancellationRequested();
+        return await store.RunAsync(jobId,roster,job.Prefix,owner,target=>{
+            using var copy=credential?.Copy();
+            return ScanCore(target,copy);
+        },parallelism,progress,cancellation).ConfigureAwait(false);
+    }
+
     public static RemoteInventoryReport Scan(string target)
     {
         using var credential=RemoteDomainSession.Acquire();

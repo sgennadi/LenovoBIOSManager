@@ -94,7 +94,6 @@ public static partial class ActiveDirectoryInventory
             var dnSeen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             // Bound by entries, time and number of pages even if a DC returns
             // repeated/malformed pages or undersized pages with a cookie.
-            var cookies=new HashSet<string>(StringComparer.Ordinal);
             for(int page=0;page<DirectoryInventoryPolicy.MaxRosterPages;page++)
             {
                 if(cancellation.IsCancellationRequested||deadline.Elapsed>=DirectoryInventoryPolicy.RosterDeadline){partial=true;break;}
@@ -105,12 +104,13 @@ public static partial class ActiveDirectoryInventory
                     ex.Response.ResultCode is ResultCode.SizeLimitExceeded or ResultCode.TimeLimitExceeded or ResultCode.AdminLimitExceeded)
                 {response=(SearchResponse)ex.Response!;partial=true;terminalError=true;}
                 partial|=response.References.Count!=0;
+                int previousUnique=dnSeen.Count;
                 foreach(SearchResultEntry entry in response.Entries)
                 {
                     if(observed>=DirectoryInventoryPolicy.MaxRosterComputers){partial=true;break;}
                     observed++;
                     string name=Value(entry,"name"),dns=Value(entry,"dNSHostName"),os=Value(entry,"operatingSystem"),dn=entry.DistinguishedName;
-                    if(!DirectoryInventoryPolicy.ValidSearchBase(dn,nc)||!name.StartsWith(prefix,StringComparison.OrdinalIgnoreCase))
+                    if(!DirectoryInventoryPolicy.ValidSearchBase(dn,scope)||!name.StartsWith(prefix,StringComparison.OrdinalIgnoreCase))
                     {partial=true;continue;}
                     if(!dnSeen.Add(dn))
                     {
@@ -130,8 +130,7 @@ public static partial class ActiveDirectoryInventory
                 byte[] cookie=controls[0].Cookie;
                 if(cookie.Length==0)break;
                 if(observed>=DirectoryInventoryPolicy.MaxRosterComputers||page==DirectoryInventoryPolicy.MaxRosterPages-1||
-                    cookie.Length>65536||response.Entries.Count==0||
-                    !cookies.Add(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(cookie))))
+                    cookie.Length>65536||dnSeen.Count==previousUnique)
                 {partial=true;break;}
                 paging.Cookie=cookie;
             }

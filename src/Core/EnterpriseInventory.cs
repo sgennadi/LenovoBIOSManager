@@ -102,7 +102,9 @@ public sealed class EnterpriseInventoryStore
         {
             if(DirectoryInventoryPolicy.ValidFqdn(row.DnsHostName)&&!seen.Add(row.DnsHostName))
                 ambiguous.Add(row.DnsHostName);
-            if(DirectoryAccess.Eligible(row,roster.Domain!))eligible.Add(row.DnsHostName.ToLowerInvariant());
+            if(DirectoryAccess.Eligible(row,roster.Domain!)&&
+                DirectoryInventoryPolicy.ValidSearchBase(row.DistinguishedName,roster.BaseDn!))
+                eligible.Add(row.DnsHostName.ToLowerInvariant());
         }
         eligible.ExceptWith(ambiguous);
         return eligible;
@@ -242,7 +244,7 @@ public sealed class EnterpriseInventoryStore
                     update.Parameters["$settings"].Value=row.Inventory?.Settings.Length??0;
                     update.Parameters["$hr"].Value=(object?)row.Diagnostic?.HResult??DBNull.Value;
                     update.Parameters["$utc"].Value=Stamp(row.Diagnostic?.CheckedUtc??DateTimeOffset.UtcNow);
-                    update.Parameters["$id"].Value=Key(id);update.Parameters["$target"].Value=row.Target;
+                    update.Parameters["$id"].Value=Key(id);update.Parameters["$target"].Value=row.Target.ToLowerInvariant();
                     if(update.ExecuteNonQuery()!=1)throw new InvalidDataException("Queue target changed while recording observation.");
                 }
                 tx.Commit();

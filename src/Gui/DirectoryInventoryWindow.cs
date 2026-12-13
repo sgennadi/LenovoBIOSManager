@@ -107,7 +107,7 @@ internal sealed class DirectoryInventoryView:UserControl
         copy=MakeButton("Copy JSON"),export=MakeButton("Export JSON..."),close=MakeButton("Close"),
         discover=MakeButton("Select DC..."),browse=MakeButton("Select OU..."),compliance=MakeButton("Compliance..."),deployment=MakeButton("Plan deployment..."),firmware=MakeButton("Smart BIOS Update..."),
         previous=MakeButton("Previous"),next=MakeButton("Next"),check=MakeButton("Check status");
-    private readonly Button session=MakeButton("Domain Session");
+    private readonly Button session=MakeButton("Domain Session"),enterprise=MakeButton("Inventory jobs...");
     private readonly MenuItem captureProfileItem=new(){Header="Save Smart Profile..."};
      private string? lastRemoteRequested;
     private readonly TextBlock sessionInfo=new(){TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,3,0,5)};
@@ -173,7 +173,8 @@ internal sealed class DirectoryInventoryView:UserControl
         scopeActions.Children.Add(discover);scopeActions.Children.Add(browse);scope.Children.Add(scopeActions);
         fields.Children.Add(new Expander{Header="Directory scope",Content=scope,Margin=new Thickness(0,3,0,3)});
         var fleetActions=new WrapPanel();
-        foreach(var b in new[]{compliance,deployment,firmware})fleetActions.Children.Add(b);
+        UiBrand.IconButton(enterprise,"\uE9F9");SetId(enterprise,"EnterpriseInventoryJobs","Persistent fleet inventory jobs");
+        foreach(var b in new[]{enterprise,compliance,deployment,firmware})fleetActions.Children.Add(b);
         fields.Children.Add(new Expander{Header="Fleet actions",Content=fleetActions,Margin=new Thickness(0,3,0,3)});
         var scroll=new ScrollViewer{Content=fields,MaxHeight=200,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
         DockPanel.SetDock(scroll,Dock.Top);rosterArea.Children.Add(scroll);
@@ -363,6 +364,17 @@ internal sealed class DirectoryInventoryView:UserControl
         browse.Click+=async(_,_)=>await BrowseAsync();
         search.Click+=async(_,_)=>await SearchAsync();
         scan.Click+=async(_,_)=>await ScanAsync();
+        enterprise.Click+=(_,_)=>{
+            if(busy||Checking||directory is not {Status:"Complete"} current)return;
+            CancelSelectionRead();
+            try
+            {
+                var targets=FilteredRoster().Where(row=>current.Domain is string domain&&DirectoryAccess.Eligible(row.Computer,domain))
+                    .Select(row=>row.DnsHostName).ToArray();
+                new EnterpriseInventoryWindow(current,prefix.Text.Trim(),targets){Owner=DialogOwner}.ShowDialog();
+            }
+            catch(Exception ex){status.Text="Inventory jobs: "+RemoteWmiDiagnostics.SingleLine(ex.Message);}
+        };
         firmware.Click+=(_,_)=>{
             if(busy||Checking)return;
             var targets=SelectedTargets();
@@ -457,6 +469,7 @@ internal sealed class DirectoryInventoryView:UserControl
         degree.IsEnabled=idle;
         deployment.IsEnabled=firmware.IsEnabled=idle&&selected.Length>0;
         compliance.IsEnabled=idle;
+        enterprise.IsEnabled=idle&&directory?.Status=="Complete";
         copy.IsEnabled=export.IsEnabled=!busy&&reportValue is not null;
         RefreshProfileExport();
         session.IsEnabled=idle;close.IsEnabled=!busy;progress.IsIndeterminate=busy||Checking;
@@ -480,14 +493,18 @@ internal sealed class DirectoryInventoryView:UserControl
     private DirectoryComputerView[] EligiblePage()=>directory?.Domain is string domain?
         pageRows.Where(row=>DirectoryAccess.Eligible(row.Computer,domain)).ToArray():[];
     private void FilterChanged(){page=0;RenderPage();}
-    private void RenderPage()
+    private DirectoryComputerView[] FilteredRoster()
     {
-        CancelSelectionRead();
         string query=filter.Text,os=osFilter.SelectedItem as string??"All OS",
             account=accountFilter.SelectedItem as string??"All accounts",access=accessFilter.SelectedItem as string??"All statuses";
         string manufacturer=manufacturerFilter.SelectedItem as string??"All manufacturers";
-        var filtered=roster.Where(row=>DirectoryAccess.Matches(row.Computer,row.Access,query,os,account,access)&&
+        return roster.Where(row=>DirectoryAccess.Matches(row.Computer,row.Access,query,os,account,access)&&
             (manufacturer=="All manufacturers"||manufacturer==row.Manufacturer)).ToArray();
+    }
+    private void RenderPage()
+    {
+        CancelSelectionRead();
+        var filtered=FilteredRoster();
         filteredCount=filtered.Length;
         page=Math.Clamp(page,0,Math.Max(0,(filteredCount-1)/DirectoryInventoryPolicy.RosterViewPageSize));
         pageRows=filtered.Skip(page*DirectoryInventoryPolicy.RosterViewPageSize).Take(DirectoryInventoryPolicy.RosterViewPageSize).ToArray();

@@ -4,6 +4,8 @@ Independent, unofficial C# implementation for local Lenovo firmware inventory. N
 
 ## Enterprise inventory development
 
+- Computers > Fleet actions > Inventory jobs opens the persistent queue for every eligible computer matching the current filters across all roster pages. New job saves the selection; Start / Resume re-reads the exact AD scope using one fixed credential snapshot for LDAP and subsequent WMI. Saved jobs are listed only for the same operator/domain/base DN/prefix. Results are paginated from SQLite; pause stops queued requests and persists returned observations. The initial implementation has four default workers, maximum eight, to avoid changing existing remote WMI concurrency guarantees. No service or unattended credential storage yet.
+
 - Separate read-only persistent SQLite inventory queue for up to 100,000 authorized AD targets; checkpoint transactions of at most 200, pause/resume after interruption, exact operator/domain/OU/prefix binding, skip no-longer-eligible targets, stop on authentication errors. Initial results store only compact metadata and status, not raw BIOS settings or passwords. Existing write/batch limits unchanged. LDAP roster has a 100,000-entry/512-page/5-minute safety budget and rejects ambiguous/repeated paging evidence; partial lists cannot create/resume enterprise jobs. This development stage still needs CI and live scale tests.
 
 ## Changes in rc.2
