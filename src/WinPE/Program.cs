@@ -15,6 +15,8 @@ namespace LenovoBiosManager.WinPE
             if(args.Length==1&&args[0]=="--help")
             {
                 Console.WriteLine("LenovoBIOSManager.WinPE.exe scan --silent");
+                Console.WriteLine("LenovoBIOSManager.WinPE.exe audit --silent");
+                Console.WriteLine("LenovoBIOSManager.WinPE.exe audit --log-directory <absolute-local-directory> --silent");
                 Console.WriteLine("LenovoBIOSManager.WinPE.exe sdbm-status --silent");
                 Console.WriteLine("LenovoBIOSManager.WinPE.exe svp-plan <exact-model> <exact-bios> --silent");
                 Console.WriteLine("LenovoBIOSManager.WinPE.exe svp-initialize <exact-model> <exact-bios> --stdin --silent");
@@ -22,6 +24,8 @@ namespace LenovoBiosManager.WinPE
                 return 0;
             }
             if(args.Length==1&&args[0]=="--self-test")return SelfTest();
+            if(args.Length==2&&args[0]=="audit"&&args[1]=="--silent")return Audit(null);
+            if(args.Length==4&&args[0]=="audit"&&args[1]=="--log-directory"&&args[3]=="--silent")return Audit(args[2]);
             if(args.Length==4&&args[0]=="svp-plan"&&args[3]=="--silent")
                 return InitialSvp(args[1],args[2],false);
             if(args.Length==5&&args[0]=="svp-initialize"&&args[3]=="--stdin"&&args[4]=="--silent")
@@ -32,6 +36,11 @@ namespace LenovoBiosManager.WinPE
                 Console.Error.WriteLine("Invalid command. Use --help.");
                 return 2;
             }
+            return Scan(args[0],Console.Out);
+        }
+
+        private static int Scan(string command,System.IO.TextWriter output)
+        {
             try
             {
                 bool pe=IsPe();
@@ -50,7 +59,7 @@ namespace LenovoBiosManager.WinPE
                     legacy=Probe("Lenovo_SetBiosPassword",warnings);
                 }
                 string status=Status(pe,lenovo,model,version,mode,passwordState,warnings.Count);
-                Console.WriteLine(Json(new[]{
+                output.WriteLine(Json(new[]{
                     Pair("Status",status),Pair("WinPE",pe?"Yes":"No"),
                     Pair("Manufacturer",manufacturer),Pair("Model",model),Pair("BiosVersion",version),
                     Pair("Sdbm",mode),Pair("PasswordState",passwordState),
@@ -58,12 +67,12 @@ namespace LenovoBiosManager.WinPE
                     Pair("Scope","Read-only observation; no write capability authorized."),
                     Pair("Warnings",string.Join(" | ",warnings))
                 }));
-                if(args[0]=="sdbm-status")return status=="SdbmActiveNoPassword"?0:2;
+                if(command=="sdbm-status")return status=="SdbmActiveNoPassword"?0:2;
                 return pe&&lenovo&&Known(model)&&Known(version)&&warnings.Count==0?0:2;
             }
             catch(Exception ex)
             {
-                Console.WriteLine(Json(new[]{Pair("Status","Unavailable"),Pair("Error",ex.GetType().Name)}));
+                output.WriteLine(Json(new[]{Pair("Status","Unavailable"),Pair("Error",ex.GetType().Name)}));
                 return 2;
             }
         }
@@ -210,6 +219,7 @@ namespace LenovoBiosManager.WinPE
             check(result=="UnknownWriteState");
             result=InitialSvpSequence("invalid,secret",s=>{throw new Exception();},s=>{throw new Exception();});
             check(result=="Blocked");
+            AuditSelfTest(check);
             Console.WriteLine(passed+" WinPE simulated policy tests passed (no WMI or firmware access).");
             return 0;
         }

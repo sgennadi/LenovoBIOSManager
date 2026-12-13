@@ -4,6 +4,8 @@ Independent, unofficial C# implementation for local Lenovo firmware inventory. N
 
 ## Current maintenance changes
 
+- WinPE ISO path handling incorporates the standalone Lenovo BIOS Provisioning 0.1.6 startup fix: compute a default log directory only after arguments are parsed, anchor it to the executable with an assembly-path fallback, and accept an explicit absolute local log directory. With the current bundled CLI, run X:\LenovoBIOSManager\LenovoBIOSManager.WinPE.exe audit --log-directory X:\LenovoBIOSManager\Logs --silent after WinPE initialization. The audit --silent command also works from a different working directory and creates a unique UTF-8 JSON observation in the executable's Logs subdirectory. It is read-only; no INI profiles, passwords or startup automation are imported. Logs on X: disappear after reboot. ADK wrappers capture their absolute directory before DandISetEnv and restore it afterward; /bootex and existing ISO verification remain unchanged.
+
 - Application-scoped blue-gray selection and control accents, independent of Windows accent color (native high contrast is respected).
 - Startup credential view: configure optional AD credentials and/or an existing global BIOS SVP, or Skip all. AD connection loads the directory roster; BIOS credentials are not tested or written at startup. Passwords remain session-only. Both settings are editable later.
 - Computers: selecting a single eligible AD row automatically reads BIOS by default. A 350 ms delay coalesces rapid selection changes. Turn off Auto-read BIOS for manual mode. No automatic reads from manual target typing, multi-selection, filtering, page loading or status observations. No automatic writes.

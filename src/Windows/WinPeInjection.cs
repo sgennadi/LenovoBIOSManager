@@ -153,7 +153,8 @@ public static class WinPeInjection
                 JsonSerializer.Serialize(manifest,new{Schema=1,Status="InjectedForReview",CreatedUtc=DateTimeOffset.UtcNow,
                     BootIndex=before.BootIndex,SourceSha256=sourceHash.ToUpperInvariant(),WimSha256=resultHash,
                     ToolSha256=toolHash.ToUpperInvariant(),AdkComponentsAdded=added.ToArray(),ImagePath=WinPeInjectionPolicy.ImageDirectory+"/"+WinPeInjectionPolicy.ToolName,
-                    Note="Image edited offline. No startup script changed; no password included or firmware operation attempted."},Codec.Json);
+                    AuditCommand=@"X:\LenovoBIOSManager\LenovoBIOSManager.WinPE.exe audit --log-directory X:\LenovoBIOSManager\Logs --silent",
+                    Note="Image edited offline. No startup script changed; no password included or firmware operation attempted. The audit command requires the current bundled WinPE CLI; X: logs are volatile."},Codec.Json);
                 manifest.Flush(true);
             }
             return new("InjectedForReview","Tool injected and verified in a separate WIM. Source unchanged; actual WinPE runtime and boot not verified.",

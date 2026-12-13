@@ -1034,6 +1034,13 @@ isoCatalogFixture[isoCatalog+28]^=1;isoCatalogFixture[isoCatalog+104]=255;
 Check(!WinPeIsoPolicy.HasDualBootCatalog(new MemoryStream(isoCatalogFixture)),"out-of-range boot image rejected");
 Check(!WinPeIsoPolicy.HasDualBootCatalog(new MemoryStream(new byte[100])),"truncated ISO rejected");
 Check(WinPeIsoPolicy.ValidBatchPath(@"C:\Program Files (x86)\Windows Kits\10"),"ADK standard path supports spaces and parentheses");
+var adkWrapper=WinPeIsoPolicy.AdkBatch(@"C:\Program Files (x86)\Windows Kits\10\Deployment Tools\DandISetEnv.bat",
+    WinPeIsoPolicy.BootExCommand(@"C:\ADK\MakeWinPEMedia.cmd",@"D:\PE Work",@"D:\PE Work\result.iso"));
+Check(adkWrapper.IndexOf("set \"LBM_WORK=%~dp0\"",StringComparison.Ordinal)<adkWrapper.IndexOf("call \"",StringComparison.Ordinal)&&
+    adkWrapper.Contains("cd /d \"%LBM_WORK%\"\r\nif errorlevel 1 exit /b 1\r\ncall \"C:\\ADK\\MakeWinPEMedia.cmd\"")&&
+    adkWrapper.EndsWith("exit /b %errorlevel%\r\n"),"ADK wrapper captures original directory before environment and restores before MakeWinPEMedia");
+Check(FirmwareRejected(()=>WinPeIsoPolicy.AdkBatch(@"C:\ADK\unexpected.bat","echo fixture")),"ADK wrapper requires exact environment script");
+
 Check(!WinPeIsoPolicy.ValidBatchPath(@"C:\PE%TEMP%\Image"),"batch expansion rejected");
 Check(!WinPeIsoPolicy.ValidBatchPath(@"C:\PE!VAR!\Image"),"delayed expansion rejected");
 Check(!WinPeIsoPolicy.ValidBatchPath(@"C:\PE&whoami"),"batch metacharacters rejected");

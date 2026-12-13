@@ -19,6 +19,19 @@ public static class WinPeIsoPolicy
     public static bool IsBootExLoader(string path)=>new[]{"bootmgr.efi","efi/boot/bootx64.efi",
         "efi/microsoft/boot/bootmgfw.efi"}.Contains(path,StringComparer.OrdinalIgnoreCase);
 
+    // DandISetEnv can change the working directory. Capture the location
+    // of the generated wrapper first and restore it before running ADK.
+    public static string AdkBatch(string environment,string command)
+    {
+        if(!ValidBatchPath(environment)||!environment.EndsWith(@"\DandISetEnv.bat",StringComparison.OrdinalIgnoreCase)||
+            string.IsNullOrWhiteSpace(command)||command.Any(char.IsControl))
+            throw new ArgumentException("Trusted ADK environment and one fixed command required.");
+        return "@echo off\r\nsetlocal EnableExtensions DisableDelayedExpansion\r\n"+
+            "set \"LBM_WORK=%~dp0\"\r\ncall \""+environment+"\"\r\n"+
+            "if errorlevel 1 exit /b 1\r\ncd /d \"%LBM_WORK%\"\r\n"+
+            "if errorlevel 1 exit /b 1\r\n"+command+"\r\nexit /b %errorlevel%\r\n";
+    }
+
     public static string BootExCommand(string script,string work,string iso)
     {
         if(!ValidBatchPath(script)||!ValidBatchPath(work)||!ValidBatchPath(iso)||

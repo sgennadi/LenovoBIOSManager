@@ -195,8 +195,7 @@ public static class WinPeIsoBuilder
         string fileName=stage+".cmd";
         using(var output=new FileStream(Path.Combine(workspace,fileName),FileMode.CreateNew,FileAccess.Write,FileShare.None))
         using(var writer=new StreamWriter(output,System.Text.Encoding.ASCII))
-            writer.Write("@echo off\r\nsetlocal DisableDelayedExpansion\r\ncall \""+environment+
-                "\"\r\nif errorlevel 1 exit /b 1\r\n"+command+"\r\nexit /b %errorlevel%\r\n");
+            writer.Write(WinPeIsoPolicy.AdkBatch(environment,command));
         var start=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"cmd.exe")){
             UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=workspace,
             RedirectStandardOutput=true,RedirectStandardError=true,RedirectStandardInput=true};
