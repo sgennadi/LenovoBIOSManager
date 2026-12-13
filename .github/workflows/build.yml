@@ -103,8 +103,12 @@ jobs:
           dotnet run --project tests/Gui.Integration/Gui.Integration.csproj -c Release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Create and verify release-shaped ZIP
+        id: package
         shell: pwsh
-        run: ./pack-release.ps1
+        run: |
+          ./pack-release.ps1
+          [xml]$props = Get-Content -LiteralPath 'Directory.Build.props' -Raw
+          "version=$($props.Project.PropertyGroup.Version)" >> $env:GITHUB_OUTPUT
       - uses: actions/upload-artifact@v4
         with:
           name: verified-application-package
@@ -112,7 +116,7 @@ jobs:
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: LenovoBIOSManager-0.1.0-preview.7-win-x64
+          name: LenovoBIOSManager-${{ steps.package.outputs.version }}-win-x64
           path: |
             out/GUI/
             out/CLI/

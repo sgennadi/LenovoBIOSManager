@@ -1,6 +1,14 @@
-# Lenovo BIOS Manager 0.1.0-preview.7
+# Lenovo BIOS Manager 0.1.0-rc.1
 
-Independent, unofficial C# implementation for local Lenovo firmware inventory. No Lenovo source code included. Experimental preview; Windows CI and simulated tests are not production hardware acceptance. Windows 10/11 x64, .NET 10 SDK for build. The GUI uses WPF with PerMonitorV2 DPI awareness, the CLI uses native .NET and System.Management (no PowerShell runtime needed). Network access is used for explicitly requested catalog, media, application release, remote inventory and reporting workflows; read the relevant sections before use.
+Independent, unofficial C# implementation for local Lenovo firmware inventory. No Lenovo source code included. Release candidate for controlled pilot testing; Windows CI and simulated tests are not production hardware acceptance. Windows 10/11 x64, .NET 10 SDK for build. The GUI uses WPF with PerMonitorV2 DPI awareness, the CLI uses native .NET and System.Management (no PowerShell runtime needed). Network access is used for explicitly requested catalog, media, application release, remote inventory and reporting workflows; read the relevant sections before use.
+
+## Changes in rc.1
+
+- Local and remote batch editing: choose independent supported rows, review exact device-reported options, change only selected values and call Save once. Existing single-row workflow is retained. Remote Apply supports existing SVP via Opcode/Legacy, isolated device-specific password overrides, and protected identity/boot-bound journals. No automatic retry, reboot, rollback or unrestricted writes.
+- Eligible ThinkCentre/ThinkStation systems without the selection API can use strictly parsed embedded Optional choices for direct single-device editing. Additional documented names are BootUpNumLockStatus (On/Off) and OptionKeysDisplay (Enabled/Disabled). Security, boot-order and storage changes remain outside the write list.
+- BIOS profile deployment plans, local dispatch, read-only result collection, independent profile dashboard, protected SMB delivery and reporting-only client tasks are integrated. No unattended protected-profile Apply or remote firmware flash is authorized by reporting.
+- Application Updates reuse verified archives, retain existing installations and verify the expected new responsive main window before closing the previous session.
+- Expanded Windows CI and test fixtures, including actual packaged GUI startup. Real hardware and domain acceptance remain required. See [Release candidate pilot](docs/Release-Candidate.md) and [Preview pilot acceptance](docs/Preview-Pilot.md).
 
 ## Changes in preview.7
 
@@ -713,8 +721,8 @@ The command reconstructs the fixed reporting-only task XML, rejects arbitrary co
 
 ### Manual pilot acceptance checklist
 
-    LenovoBIOSManager.Cli.exe pilot-acceptance-template 0.1.0-preview.7 REVIEWED_ZIP_SHA256 Acceptance.json --silent
-    LenovoBIOSManager.Cli.exe pilot-acceptance-check Acceptance.json 0.1.0-preview.7 REVIEWED_ZIP_SHA256 C:\PilotEvidence --silent
+    LenovoBIOSManager.Cli.exe pilot-acceptance-template 0.1.0-rc.1 REVIEWED_ZIP_SHA256 Acceptance.json --silent
+    LenovoBIOSManager.Cli.exe pilot-acceptance-check Acceptance.json 0.1.0-rc.1 REVIEWED_ZIP_SHA256 C:\PilotEvidence --silent
 
 Open **Dashboard → Pilot results / acceptance → Pilot acceptance...** for the graphical editor. Enter independent package pins, create or open a checklist, select each case, and record actual results. Add already redacted local evidence to the chosen existing folder, save a new JSON file, then check its evidence. Editing invalidates the saved check; externally changed manifests are detected. The template contains 15 required cases, all NotTested. Record only actual test results, dates, tested environment and concise redacted notes. Store evidence in a separate trusted local folder as uppercase SHA-256 plus .evidence, with each digest listed in the corresponding item. Hashes bind exact evidence bytes, not authenticity. The tested version and independent ZIP digest must match; the checker does not validate the ZIP itself or transfer approval between builds. Pass/Fail requires evidence; missing, changed or oversized evidence prevents completion. ReadyForManualReview (exit 0) is not Stable approval, and all other valid states return 3. No firmware, domain, task or release action occurs.
 

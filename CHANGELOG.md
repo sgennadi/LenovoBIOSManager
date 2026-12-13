@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.0-rc.1
+
+- Add explicit local and remote multi-setting review and single-save execution, using fresh firmware-reported choices, overlap checks, pre-write backups and existing application write guards.
+- Support remote existing-SVP Opcode and Legacy interfaces and separate per-device overrides bound to FQDN and device fingerprint. Rejected authorization does not retry a firmware write.
+- Support validated embedded Optional choices on eligible ThinkCentre and ThinkStation systems without GetBiosSelections; add the documented BootUpNumLockStatus and OptionKeysDisplay values to the narrow write list.
+- Add device/boot-bound remote intent journals, protected directory provisioning, fresh identity and method schema checks, and explicit pending-reboot results.
+- Add fleet profile preparation with automatic authorization-mode detection, pinned local dispatch, read-only observations and a profile dashboard with search, filters, per-setting details and JSON export.
+- Add protected SMB profile reporting, AD computer-account planning, server/client setup, and reporting-only SYSTEM scheduled tasks.
+- Add setting/value descriptions, resizable details, and preserve lazy choice retrieval and explicit inventory reads.
+- Improve application update preparation with revalidated archive reuse and side-by-side recovery. Keep the previous GUI open until the expected new main window responds; preserve prior installations and independent SHA-256 approval.
+- Extend simulated, native Windows and WPF integration tests. This release candidate is not a production-approved Stable release; physical Lenovo, live AD/SMB and vendor-firmware acceptance remain outstanding.
+
 ## 0.1.0-preview.7
 
 - Add guided application update discovery, independently pinned GitHub ZIP download, protected side-by-side staging and explicit full-file-verified version switch. Preview builds default to the preview channel. Preserve manual ZIP and rollback, existing versions and firmware-write guards.
