@@ -2104,7 +2104,8 @@ Check(diagSettings.WindowsWmi==RemoteCheck.Confirmed&&diagSettings.LenovoNamespa
     diagSettings.Recommendation.Contains("Remote Enable"),"settings refusal after namespace success takes priority over metadata issue");
 var diagReadable=diagNamespace with{BiosSettings=RemoteCheck.Confirmed};
 Check(diagReadable.BiosLabel=="Readable"&&diagReadable.Detail.Contains("Network reachability was not tested independently")&&
-    diagReadable.Recommendation.Contains("Remote changes are not supported"),"readable settings do not claim network or write approval");
+    diagReadable.Recommendation.Contains("This read did not change settings")&&
+    diagReadable.Recommendation.Contains("only for eligible settings"),"readable settings do not claim network or write approval");
 var diagMismatch=diagStart with{WindowsWmi=RemoteCheck.Confirmed,Identity=RemoteCheck.Mismatch};
 Check(diagMismatch.Manufacturer==RemoteMaker.NotTested&&diagMismatch.Recommendation.Contains("actual Windows hostname"),"mismatched identity does not infer vendor");
 var diagBlocked=new RemoteDiagnostic(diagNow){Target=RemoteCheck.Blocked};

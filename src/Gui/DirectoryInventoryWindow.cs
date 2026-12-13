@@ -166,7 +166,7 @@ internal sealed class DirectoryInventoryView:UserControl
         foreach(var b in new[]{compliance,deployment,firmware})fleetActions.Children.Add(b);
         fields.Children.Add(new Expander{Header="Fleet actions",Content=fleetActions,Margin=new Thickness(0,3,0,3)});
         var scroll=new ScrollViewer{Content=fields,MaxHeight=200,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
-        Grid.SetRow(scroll,1);root.Children.Add(scroll);
+        DockPanel.SetDock(scroll,Dock.Top);rosterArea.Children.Add(scroll);
 
         var rosterPanel=new DockPanel();
         var filters=new StackPanel();
@@ -231,7 +231,7 @@ internal sealed class DirectoryInventoryView:UserControl
         DockPanel.SetDock(scan,Dock.Right);scanRow.Children.Add(scan);scanRow.Children.Add(host);
         parallelOptions.Children.Add(new TextBlock{Text="Parallel BIOS reads",VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,3,8,3)});
         parallelOptions.Children.Add(degree);
-        scanArea.Children.Add(scanRow);scanArea.Children.Add(parallelOptions);scanArea.Children.Add(status);scanArea.Children.Add(progress);
+        scanArea.Children.Add(scanRow);scanArea.Children.Add(parallelOptions);
         DockPanel.SetDock(scanArea,Dock.Bottom);rosterArea.Children.Add(scanArea);rosterArea.Children.Add(rosterPanel);
         Grid.SetRow(rosterArea,2);root.Children.Add(rosterArea);
         SetId(resultSplitter,"RemoteSettingsSplitter","Resize computers and BIOS settings");
@@ -259,8 +259,9 @@ internal sealed class DirectoryInventoryView:UserControl
         SetId(expandSettings,"ExpandRemoteSettings","Expand or restore remote BIOS settings");
         expandSettings.Click+=(_,_)=>ToggleSettingsPane();
         resultHeading.Children.Add(headingRow);resultHeading.Children.Add(remoteSummary);
-        resultHeading.Children.Add(new TextBlock{Text="Select one or more supported rows (Ctrl / Shift), then Edit / Apply. Drag the divider to resize.",
-            TextWrapping=TextWrapping.Wrap});
+        remoteSummary.MaxHeight=45;remoteSummary.TextTrimming=TextTrimming.CharacterEllipsis;
+        remoteSummary.SetBinding(FrameworkElement.ToolTipProperty,new Binding("Text"){Source=remoteSummary});
+        headingRow.ToolTip="Select one or more supported rows (Ctrl / Shift), then Edit / Apply. Drag the divider to resize.";
         remoteResult.Children.Add(resultHeading);
         Grid.SetRow(remoteSettings,1);remoteResult.Children.Add(remoteSettings);
         Grid.SetRow(remoteHelp,2);remoteResult.Children.Add(remoteHelp);
@@ -293,7 +294,10 @@ internal sealed class DirectoryInventoryView:UserControl
         saveItem.Click+=(_,_)=>export.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         exportMenu.SetBinding(UIElement.IsEnabledProperty,new Binding(nameof(UIElement.IsEnabled)){Source=export});
         actions.Children.Add(editSetting);actions.Children.Add(exportMenu);actions.Children.Add(close);
-        var footer=new StackPanel();footer.Children.Add(editReason);footer.Children.Add(actions);
+        status.MaxHeight=42;status.TextTrimming=TextTrimming.CharacterEllipsis;
+        status.SetBinding(FrameworkElement.ToolTipProperty,new Binding("Text"){Source=status});
+        var footer=new StackPanel();footer.Children.Add(status);footer.Children.Add(progress);
+        footer.Children.Add(editReason);footer.Children.Add(actions);
         Grid.SetRow(footer,5);root.Children.Add(footer);Content=root;
         foreach(var input in new[]{controller,prefix,baseDn})
             input.TextChanged+=(_,_)=>{if(!updatingScope){ClearDirectory();Update();}};
@@ -505,10 +509,10 @@ internal sealed class DirectoryInventoryView:UserControl
     }
     private void SetResultPane(bool visible)
     {
-        if(expandedSettings)ToggleSettingsPane();
+        if(expandedSettings&&!visible)ToggleSettingsPane();
         remoteResult.Visibility=visible?Visibility.Visible:Visibility.Collapsed;
         resultSplitter.Visibility=visible?Visibility.Visible:Visibility.Collapsed;
-        rosterHeight.MinHeight=visible?105:0;resultHeight.MinHeight=visible?105:0;
+        rosterHeight.MinHeight=visible?90:0;resultHeight.MinHeight=visible?100:0;
         rosterHeight.Height=new GridLength(1,GridUnitType.Star);
         resultHeight.Height=visible?new GridLength(1.15,GridUnitType.Star):GridLength.Auto;
         splitterHeight.Height=new GridLength(visible?7:0);
@@ -527,7 +531,7 @@ internal sealed class DirectoryInventoryView:UserControl
         }
         else
         {
-            rosterArea.Visibility=Visibility.Visible;rosterHeight.MinHeight=105;
+            rosterArea.Visibility=Visibility.Visible;rosterHeight.MinHeight=90;
             rosterHeight.Height=savedRosterHeight;resultHeight.Height=savedResultHeight;
             splitterHeight.Height=new GridLength(7);resultSplitter.Visibility=Visibility.Visible;
             expandedSettings=false;expandSettings.Content="Expand BIOS";

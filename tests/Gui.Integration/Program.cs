@@ -311,7 +311,8 @@ internal static class Program
                 double.IsPositiveInfinity(remoteGrid.MaxHeight),"remote edit action is outside scrolling diagnostics; BIOS grid has no fixed height cap");
             double before=remoteGrid.ActualHeight;
             expand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();window.UpdateLayout();
-            Assert(!grid.IsVisible&&remoteGrid.ActualHeight>before&&edit.IsVisible,"expand BIOS frees computer roster space");
+            Assert(!grid.IsVisible&&remoteGrid.ActualHeight>before&&edit.IsVisible,
+                $"expand BIOS frees computer roster space (before={before}, after={remoteGrid.ActualHeight}, rosterVisible={grid.IsVisible}, editVisible={edit.IsVisible}, window={window.ActualWidth}x{window.ActualHeight})");
             expand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();window.UpdateLayout();
             Assert(grid.IsVisible&&Find<GridSplitter>("RemoteSettingsSplitter").IsVisible,"restore split workspace");
             Assert(!edit.IsEnabled&&Find<TextBlock>("RemoteEditReason").Text.Length>0,"unsupported remote edit explains why");
