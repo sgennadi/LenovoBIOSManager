@@ -19,8 +19,10 @@ public static class DirectoryInventoryPolicy
 {
     public const int MaxComputers=200;
     // Larger, paged GUI roster. Existing batch and CLI search limits are unchanged.
-    public const int MaxRosterComputers=10000;
+    public const int MaxRosterComputers=100000;
     public const int RosterLdapPageSize=500;
+    public const int MaxRosterPages=512;
+    public static readonly TimeSpan RosterDeadline=TimeSpan.FromMinutes(5);
     public const int RosterViewPageSize=50;
     public static string RosterFilter(string prefix)=>prefix.Length==0?"(objectCategory=computer)":ComputerFilter(prefix);
     public static bool ValidLabel(string? value)=>value is {Length:>=1 and <=63}&&

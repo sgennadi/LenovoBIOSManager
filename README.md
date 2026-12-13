@@ -2,6 +2,10 @@
 
 Independent, unofficial C# implementation for local Lenovo firmware inventory. No Lenovo source code included. Release candidate for controlled pilot testing; Windows CI and simulated tests are not production hardware acceptance. Windows 10/11 x64, .NET 10 SDK for build. The GUI uses WPF with PerMonitorV2 DPI awareness, the CLI uses native .NET and System.Management (no PowerShell runtime needed). Network access is used for explicitly requested catalog, media, application release, remote inventory and reporting workflows; read the relevant sections before use.
 
+## Enterprise inventory development
+
+- Separate read-only persistent SQLite inventory queue for up to 100,000 authorized AD targets; checkpoint transactions of at most 200, pause/resume after interruption, exact operator/domain/OU/prefix binding, skip no-longer-eligible targets, stop on authentication errors. Initial results store only compact metadata and status, not raw BIOS settings or passwords. Existing write/batch limits unchanged. LDAP roster has a 100,000-entry/512-page/5-minute safety budget and rejects ambiguous/repeated paging evidence; partial lists cannot create/resume enterprise jobs. This development stage still needs CI and live scale tests.
+
 ## Changes in rc.2
 
 - WIM remount startup verification now distinguishes Microsoft's WIM-mount reparse tag (0x80000008) from symlinks, junctions and unrelated offline files. Inspect each Windows/System32 path component in the private mount and hash the projected file contents. The exception is not applied to external source or destination paths. This addresses the native read-only remount fixture failure; no startup automation or credential embedding is added.

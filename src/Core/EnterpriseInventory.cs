@@ -1,0 +1,259 @@
+using Microsoft.Data.Sqlite;
+
+namespace LenovoBiosManager.Core;
+
+public sealed record EnterpriseInventoryJob(Guid Id,string Domain,string BaseDn,string Prefix,string OwnerKey,
+    DateTimeOffset CreatedUtc,int Total,int Pending,int Complete,int NotLenovo,int Other)
+{
+    public int Processed=>Total-Pending;
+    public string State=>Pending==0?"Finished":"Pending";
+}
+
+public sealed record EnterpriseInventoryRow(string Target,string Status,string Manufacturer,string Model,string Bios,
+    int Settings,int? HResult,string? CheckedUtc);
+
+public sealed record EnterpriseInventoryProgress(EnterpriseInventoryJob Job,string Reason);
+
+// Read-only inventory queue. The unit of durable completion is one transaction
+// of at most 200 observations, not a fleet-wide firmware operation.
+public sealed class EnterpriseInventoryStore
+{
+    public const int MaxJobs=1000,MaxTargets=100000,MaxResultPage=500;
+    private readonly string path;
+    private readonly string connectionString;
+
+    public EnterpriseInventoryStore(string databasePath)
+    {
+        path=Path.GetFullPath(databasePath);
+        string parent=Path.GetDirectoryName(path)??throw new ArgumentException("Database directory required.");
+        if(!Directory.Exists(parent))throw new DirectoryNotFoundException(parent);
+        RequirePlain(parent);
+        foreach(string file in new[]{path,path+"-wal",path+"-shm",path+".writer"})
+            if(File.Exists(file)&&(File.GetAttributes(file)&FileAttributes.ReparsePoint)!=0)
+                throw new IOException("Redirected queue file.");
+        connectionString=new SqliteConnectionStringBuilder{DataSource=path,Mode=SqliteOpenMode.ReadWriteCreate,Pooling=false,DefaultTimeout=15}.ToString();
+        using var gate=Writer();
+        using var db=Open();
+        using var version=Command(db,"PRAGMA user_version");
+        long schema=Convert.ToInt64(version.ExecuteScalar(),System.Globalization.CultureInfo.InvariantCulture);
+        if(schema==1)return;
+        if(schema!=0)throw new InvalidDataException("Unknown enterprise queue schema.");
+        using var wal=Command(db,"PRAGMA journal_mode=WAL");
+        if(!string.Equals(Convert.ToString(wal.ExecuteScalar()),"wal",StringComparison.OrdinalIgnoreCase))
+            throw new IOException("SQLite WAL unavailable.");
+        using var tx=db.BeginTransaction();
+        using var create=Command(db,"""
+            CREATE TABLE jobs(id TEXT PRIMARY KEY, domain TEXT NOT NULL, base_dn TEXT NOT NULL,
+                prefix TEXT NOT NULL, owner_key TEXT NOT NULL, created_utc TEXT NOT NULL);
+            CREATE TABLE targets(job_id TEXT NOT NULL REFERENCES jobs(id), target TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'Pending', manufacturer TEXT NOT NULL DEFAULT '',
+                model TEXT NOT NULL DEFAULT '', bios TEXT NOT NULL DEFAULT '',
+                settings INTEGER NOT NULL DEFAULT 0, hresult INTEGER, checked_utc TEXT,
+                PRIMARY KEY(job_id,target));
+            CREATE INDEX pending_targets ON targets(job_id,status,target);
+            PRAGMA user_version=1;
+            """,tx);
+        create.ExecuteNonQuery();tx.Commit();
+    }
+
+    private static void RequirePlain(string directory)
+    {
+        for(var d=new DirectoryInfo(directory);d is not null;d=d.Parent)
+            if(!d.Exists||(d.Attributes&FileAttributes.ReparsePoint)!=0)
+                throw new IOException("Queue path must be an existing non-redirected directory.");
+    }
+
+    private FileStream Writer()=>new(path+".writer",FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);
+
+    private SqliteConnection Open()
+    {
+        var db=new SqliteConnection(connectionString);
+        try
+        {
+            db.Open();
+            using var cmd=Command(db,"PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL; PRAGMA busy_timeout=15000;");
+            cmd.ExecuteNonQuery();return db;
+        }
+        catch{db.Dispose();throw;}
+    }
+    private static SqliteCommand Command(SqliteConnection db,string sql,SqliteTransaction? tx=null)
+    {
+        var cmd=db.CreateCommand();cmd.CommandText=sql;cmd.Transaction=tx;return cmd;
+    }
+    private static string Key(Guid id)=>id.ToString("N");
+    private static string Stamp(DateTimeOffset time)=>time.ToUniversalTime().ToString("O",System.Globalization.CultureInfo.InvariantCulture);
+    private static string Text(string? value,int max=512)
+    {
+        string s=new((value??"").Where(c=>!char.IsControl(c)).Take(max).ToArray());
+        return s;
+    }
+
+    public static HashSet<string> AuthorizedTargets(DirectoryInventoryReport roster)
+    {
+        if(roster.Status!="Complete"||!DirectoryInventoryPolicy.ValidFqdn(roster.Domain)||
+            roster.BaseDn is not {Length:>0 and <=2048}||roster.BaseDn.Any(char.IsControl)||
+            roster.Computers is not {Length:<=MaxTargets})
+            throw new InvalidDataException("Complete authenticated AD roster required; partial lists cannot create or resume fleet jobs.");
+        var rows=roster.Computers;
+        var eligible=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var ambiguous=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach(var row in rows)
+        {
+            if(DirectoryInventoryPolicy.ValidFqdn(row.DnsHostName)&&!seen.Add(row.DnsHostName))
+                ambiguous.Add(row.DnsHostName);
+            if(DirectoryAccess.Eligible(row,roster.Domain!))eligible.Add(row.DnsHostName.ToLowerInvariant());
+        }
+        eligible.ExceptWith(ambiguous);
+        return eligible;
+    }
+
+    public EnterpriseInventoryJob Create(DirectoryInventoryReport roster,string prefix,string ownerKey,IEnumerable<string> requested)
+    {
+        var allowed=AuthorizedTargets(roster);
+        if(!WimReadiness.IsSha256(ownerKey)||prefix.Length!=0&&!DirectoryInventoryPolicy.ValidPrefix(prefix))
+            throw new ArgumentException("Exact account identity and directory scope required.");
+        var input=requested.Take(MaxTargets+1).ToArray();
+        if(input.Length is <1 or >MaxTargets||input.Any(t=>!allowed.Contains(t))||
+            input.Distinct(StringComparer.OrdinalIgnoreCase).Count()!=input.Length)
+            throw new ArgumentException("Select unique eligible computer FQDNs from the complete AD roster.");
+        var id=Guid.NewGuid();var now=DateTimeOffset.UtcNow;
+        using var gate=Writer();using var db=Open();
+        using var count=Command(db,"SELECT count(*) FROM jobs");
+        if(Convert.ToInt64(count.ExecuteScalar())>=MaxJobs)throw new InvalidOperationException("Queue job limit reached.");
+        using var tx=db.BeginTransaction();
+        using(var insert=Command(db,"INSERT INTO jobs VALUES($id,$domain,$scope,$prefix,$owner,$utc)",tx))
+        {
+            insert.Parameters.AddWithValue("$id",Key(id));insert.Parameters.AddWithValue("$domain",roster.Domain!.ToLowerInvariant());
+            insert.Parameters.AddWithValue("$scope",roster.BaseDn!);insert.Parameters.AddWithValue("$prefix",prefix);
+            insert.Parameters.AddWithValue("$owner",ownerKey.ToUpperInvariant());insert.Parameters.AddWithValue("$utc",Stamp(now));
+            insert.ExecuteNonQuery();
+        }
+        using(var insert=Command(db,"INSERT INTO targets(job_id,target) VALUES($id,$target)",tx))
+        {
+            insert.Parameters.AddWithValue("$id",Key(id));var target=insert.Parameters.Add("$target",SqliteType.Text);
+            insert.Prepare();
+            foreach(var name in input){target.Value=name.ToLowerInvariant();insert.ExecuteNonQuery();}
+        }
+        tx.Commit();
+        return Get(db,id);
+    }
+
+    private static EnterpriseInventoryJob ReadJob(SqliteDataReader r)=>new(Guid.ParseExact(r.GetString(0),"N"),
+        r.GetString(1),r.GetString(2),r.GetString(3),r.GetString(4),
+        DateTimeOffset.Parse(r.GetString(5),System.Globalization.CultureInfo.InvariantCulture),
+        r.GetInt32(6),r.GetInt32(7),r.GetInt32(8),r.GetInt32(9),r.GetInt32(10));
+    private const string JobQuery="""
+        SELECT j.id,j.domain,j.base_dn,j.prefix,j.owner_key,j.created_utc,count(t.target),
+            sum(CASE WHEN t.status='Pending' THEN 1 ELSE 0 END),
+            sum(CASE WHEN t.status='Complete' THEN 1 ELSE 0 END),
+            sum(CASE WHEN t.status='NotLenovo' THEN 1 ELSE 0 END),
+            sum(CASE WHEN t.status NOT IN ('Pending','Complete','NotLenovo') THEN 1 ELSE 0 END)
+        FROM jobs j JOIN targets t ON j.id=t.job_id
+        """;
+    private static EnterpriseInventoryJob Get(SqliteConnection db,Guid id)
+    {
+        using var cmd=Command(db,JobQuery+" WHERE j.id=$id GROUP BY j.id");
+        cmd.Parameters.AddWithValue("$id",Key(id));using var r=cmd.ExecuteReader();
+        if(!r.Read())throw new InvalidDataException("Inventory job missing.");
+        return ReadJob(r);
+    }
+    public EnterpriseInventoryJob Get(Guid id){using var db=Open();return Get(db,id);}
+    public EnterpriseInventoryJob[] List(string ownerKey,string domain,string baseDn,string prefix)
+    {
+        using var db=Open();
+        using var cmd=Command(db,JobQuery+" WHERE j.owner_key=$owner AND j.domain=$domain COLLATE NOCASE AND j.base_dn=$scope COLLATE NOCASE AND j.prefix=$prefix COLLATE NOCASE GROUP BY j.id ORDER BY j.created_utc DESC LIMIT 1000");
+        cmd.Parameters.AddWithValue("$owner",ownerKey.ToUpperInvariant());cmd.Parameters.AddWithValue("$domain",domain);
+        cmd.Parameters.AddWithValue("$scope",baseDn);cmd.Parameters.AddWithValue("$prefix",prefix);
+        using var r=cmd.ExecuteReader();var rows=new List<EnterpriseInventoryJob>();
+        while(r.Read())rows.Add(ReadJob(r));return rows.ToArray();
+    }
+    public EnterpriseInventoryRow[] Rows(Guid id,int offset=0,int limit=100)
+    {
+        if(offset<0||offset>=MaxTargets||limit is <1 or >MaxResultPage)throw new ArgumentOutOfRangeException(nameof(offset));
+        using var db=Open();
+        using var cmd=Command(db,"SELECT target,status,manufacturer,model,bios,settings,hresult,checked_utc FROM targets WHERE job_id=$id ORDER BY target LIMIT $limit OFFSET $offset");
+        cmd.Parameters.AddWithValue("$id",Key(id));cmd.Parameters.AddWithValue("$limit",limit);cmd.Parameters.AddWithValue("$offset",offset);
+        using var r=cmd.ExecuteReader();var rows=new List<EnterpriseInventoryRow>();
+        while(r.Read())rows.Add(new(r.GetString(0),r.GetString(1),r.GetString(2),r.GetString(3),r.GetString(4),r.GetInt32(5),
+            r.IsDBNull(6)?null:r.GetInt32(6),r.IsDBNull(7)?null:r.GetString(7)));
+        return rows.ToArray();
+    }
+    private static string[] Pending(SqliteConnection db,Guid id)
+    {
+        using var cmd=Command(db,"SELECT target FROM targets WHERE job_id=$id AND status='Pending' ORDER BY target LIMIT 200");
+        cmd.Parameters.AddWithValue("$id",Key(id));using var reader=cmd.ExecuteReader();var result=new List<string>();
+        while(reader.Read())result.Add(reader.GetString(0));return result.ToArray();
+    }
+    private static bool AuthenticationFailure(int? hr)=>hr is int value&&unchecked((uint)value) is
+        0x8007052E or 0x8009030C or 0x8009030E or 0x80090322;
+
+    public async Task<EnterpriseInventoryProgress> RunAsync(Guid id,DirectoryInventoryReport current,string prefix,string ownerKey,
+        Func<string,RemoteInventoryReport> scan,int parallelism=4,IProgress<EnterpriseInventoryProgress>? progress=null,
+        CancellationToken cancellation=default)
+    {
+        if(parallelism is <1 or >RemoteBatchInventory.MaxParallelism)throw new ArgumentOutOfRangeException(nameof(parallelism));
+        var allowed=AuthorizedTargets(current);
+        using var gate=Writer();using var db=Open();var job=Get(db,id);
+        if(!job.OwnerKey.Equals(ownerKey,StringComparison.OrdinalIgnoreCase)||
+            !job.Domain.Equals(current.Domain,StringComparison.OrdinalIgnoreCase)||
+            !job.BaseDn.Equals(current.BaseDn,StringComparison.OrdinalIgnoreCase)||
+            !job.Prefix.Equals(prefix,StringComparison.OrdinalIgnoreCase))
+            throw new UnauthorizedAccessException("Job account or AD scope differs from the current authenticated roster.");
+        using var stop=CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        int authFailed=0;
+        RemoteInventoryReport GuardedScan(string target)
+        {
+            var report=scan(target);
+            if(AuthenticationFailure(report?.Diagnostic?.HResult))
+            {
+                Interlocked.Exchange(ref authFailed,1);
+                stop.Cancel();
+            }
+            return report!;
+        }
+        while(!stop.IsCancellationRequested)
+        {
+            string[] pending=Pending(db,id);
+            if(pending.Length==0)break;
+            var permitted=pending.Where(allowed.Contains).ToArray();
+            var completed=new List<RemoteInventoryReport>();
+            foreach(var removed in pending.Where(t=>!allowed.Contains(t)))
+                completed.Add(new("Skipped","Account absent, disabled or no longer eligible.",removed));
+            if(permitted.Length>0)
+            {
+                var batch=await RemoteBatchInventory.RunAsync(permitted,parallelism,GuardedScan,null,stop.Token).ConfigureAwait(false);
+                completed.AddRange(batch.Results.Where(r=>r.Status!="NotStarted"));
+            }
+            using(var tx=db.BeginTransaction())
+            {
+                using var update=Command(db,"""
+                    UPDATE targets SET status=$state,manufacturer=$maker,model=$model,bios=$bios,
+                        settings=$settings,hresult=$hr,checked_utc=$utc WHERE job_id=$id AND target=$target AND status='Pending'
+                    """,tx);
+                foreach(string key in new[]{"$state","$maker","$model","$bios","$settings","$hr","$utc","$id","$target"})
+                    update.Parameters.AddWithValue(key,DBNull.Value);
+                foreach(var row in completed)
+                {
+                    update.Parameters["$state"].Value=row.Status;
+                    update.Parameters["$maker"].Value=Text(row.Inventory?.Manufacturer);
+                    update.Parameters["$model"].Value=Text(row.Inventory?.Model);
+                    update.Parameters["$bios"].Value=Text(row.Inventory?.BiosVersion);
+                    update.Parameters["$settings"].Value=row.Inventory?.Settings.Length??0;
+                    update.Parameters["$hr"].Value=(object?)row.Diagnostic?.HResult??DBNull.Value;
+                    update.Parameters["$utc"].Value=Stamp(row.Diagnostic?.CheckedUtc??DateTimeOffset.UtcNow);
+                    update.Parameters["$id"].Value=Key(id);update.Parameters["$target"].Value=row.Target;
+                    if(update.ExecuteNonQuery()!=1)throw new InvalidDataException("Queue target changed while recording observation.");
+                }
+                tx.Commit();
+            }
+            job=Get(db,id);
+            try{progress?.Report(new(job,"Checkpoint saved."));}catch{}
+            if(completed.Count==0)break;
+        }
+        job=Get(db,id);
+        return new(job,Volatile.Read(ref authFailed)!=0?"Authentication failure: paused; inspect credentials before resuming.":
+            cancellation.IsCancellationRequested?"Paused: completed checkpoints retained.":
+            job.Pending==0?"Finished. Review unavailable, skipped and partial devices.":"Stopped; pending targets retained.");
+    }
+}

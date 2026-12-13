@@ -63,6 +63,12 @@ public static partial class ActiveDirectoryInventory
     public static DirectoryInventoryReport ListComputers(string controller,string prefix="",string? baseDn=null)
     {
         using var credential=RemoteDomainSession.Acquire();
+        return ListComputersCore(controller,prefix,baseDn,credential,CancellationToken.None);
+    }
+
+    internal static DirectoryInventoryReport ListComputersCore(string controller,string prefix,string? baseDn,
+        RemoteDomainCredential? credential,CancellationToken cancellation)
+    {
         string? domain=null,scope=null;
         var rows=new List<DirectoryComputer>();
         bool partial=false;
@@ -88,9 +94,10 @@ public static partial class ActiveDirectoryInventory
             var dnSeen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             // Bound by entries, time and number of pages even if a DC returns
             // repeated/malformed pages or undersized pages with a cookie.
-            for(int page=0;page<100;page++)
+            var cookies=new HashSet<string>(StringComparer.Ordinal);
+            for(int page=0;page<DirectoryInventoryPolicy.MaxRosterPages;page++)
             {
-                if(deadline.Elapsed>=TimeSpan.FromSeconds(90)){partial=true;break;}
+                if(cancellation.IsCancellationRequested||deadline.Elapsed>=DirectoryInventoryPolicy.RosterDeadline){partial=true;break;}
                 SearchResponse response;
                 bool terminalError=false;
                 try{response=(SearchResponse)ldap.SendRequest(request);}
@@ -122,7 +129,9 @@ public static partial class ActiveDirectoryInventory
                 if(controls.Length!=1){partial=true;break;}
                 byte[] cookie=controls[0].Cookie;
                 if(cookie.Length==0)break;
-                if(observed>=DirectoryInventoryPolicy.MaxRosterComputers||page==99||cookie.Length>65536)
+                if(observed>=DirectoryInventoryPolicy.MaxRosterComputers||page==DirectoryInventoryPolicy.MaxRosterPages-1||
+                    cookie.Length>65536||response.Entries.Count==0||
+                    !cookies.Add(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(cookie))))
                 {partial=true;break;}
                 paging.Cookie=cookie;
             }

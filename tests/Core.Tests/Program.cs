@@ -2054,7 +2054,7 @@ Check(DirectoryInventoryPolicy.RosterFilter("")=="(objectCategory=computer)"&&
     DirectoryInventoryPolicy.RosterFilter("PC-01")==DirectoryInventoryPolicy.ComputerFilter("PC-01"),
     "GUI roster permits blank prefix without changing fixed LDAP filter");
 Check(FirmwareRejected(()=>DirectoryInventoryPolicy.RosterFilter("*")),"roster filter injection rejected");
-Check(DirectoryInventoryPolicy.MaxComputers==200&&DirectoryInventoryPolicy.MaxRosterComputers==10000&&
+Check(DirectoryInventoryPolicy.MaxComputers==200&&DirectoryInventoryPolicy.MaxRosterComputers==100000&&
     DirectoryInventoryPolicy.RosterViewPageSize==50,"separate bounded roster and batch limits");
 var rosterFixture=new DirectoryComputer("CLIENT01","client01.example.invalid","CN=CLIENT01,OU=Classroom,DC=example,DC=invalid","Windows 11",true);
 Check(DirectoryAccess.InitialState(rosterFixture,"example.invalid")=="Not checked"&&
@@ -2134,6 +2134,7 @@ Check(!System.Text.Json.JsonSerializer.Serialize(diagReport,Codec.Json).Contains
     !System.Text.Json.JsonSerializer.Serialize(diagObservation,Codec.Json).Contains("Diagnostic"),"live diagnostic evidence does not change serialized legacy report schemas");
 
 if(OperatingSystem.IsWindows())BiosSimulatorTests.Run(Check);
+EnterpriseInventoryFixture.Test(Check).GetAwaiter().GetResult();
 Console.WriteLine($"{tests} tests passed (simulated provider; no actual BIOS access).");
 sealed class Fake(Inventory inventory,string[] choices):IBiosProvider
 {
