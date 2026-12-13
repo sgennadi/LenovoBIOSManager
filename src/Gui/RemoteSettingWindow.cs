@@ -8,9 +8,14 @@ namespace LenovoBiosManager.Gui;
 internal sealed class RemoteSettingWindow:Window
 {
     private sealed record Row(Setting Setting,string Current,ComboBox Choices,TextBlock Help);
-    private readonly RemoteBiosInventory.RemoteSettingSession editor;
+    private readonly Inventory inventory;
+    private readonly RemoteReviewedChoice[] reviewedRows;
+    private readonly string target,authenticationMode,choiceSource;
+    private readonly string? deviceKey;
+    private readonly Func<IReadOnlyList<Change>,DateTimeOffset,string?> validate;
+    private readonly Func<IReadOnlyList<Change>,string?,ProfileApplyResult> execute;
+    internal bool Attempted{get;private set;}
     private readonly List<Row> rows=[];
-    private readonly string deviceKey;
     private readonly BiosPasswordInput password=new();
     private readonly TextBlock status=new(){TextWrapping=TextWrapping.Wrap};
     private readonly Button apply=new(){Content="Apply",Padding=new Thickness(14,5,14,5)},
@@ -18,11 +23,26 @@ internal sealed class RemoteSettingWindow:Window
     private bool busy;
     internal ProfileApplyResult? Result{get;private set;}
 
-    internal RemoteSettingWindow(RemoteBiosInventory.RemoteSettingSession editor)
+    internal RemoteSettingWindow(RemoteBiosInventory.RemoteSettingSession editor):this(
+        editor.BatchSnapshot.Inventory,editor.BatchSnapshot.Rows,editor.BatchSnapshot.Target,editor.BatchSnapshot.DeviceHash,
+        editor.AuthenticationMode,editor.ChoiceSource,
+        (changes,now)=>RemoteSettingBatch.Reason(editor.BatchSnapshot,changes,now),editor.ApplyBatch){}
+
+    internal RemoteSettingWindow(LocalSettingBatchSnapshot review):this(
+        review.Inventory,review.Rows,Environment.MachineName+" (local)",null,
+        RemoteSettingEdit.Inspect(review.Inventory).Mode,
+        DesktopSettingPolicy.IsCandidate(review.Inventory)?"Embedded desktop Optional":"Firmware selection API",
+        (changes,now)=>LocalSettingBatch.Reason(review,changes,now),
+        (changes,secret)=>AuthenticatedSettingManager.ApplyBatch(review,changes,secret)){}
+
+    private RemoteSettingWindow(Inventory inventory,RemoteReviewedChoice[] reviewedRows,string target,string? deviceHash,
+        string authenticationMode,string choiceSource,Func<IReadOnlyList<Change>,DateTimeOffset,string?> validate,
+        Func<IReadOnlyList<Change>,string?,ProfileApplyResult> execute)
     {
-        this.editor=editor;var state=editor.BatchSnapshot;
-        deviceKey=BiosPasswordSession.RemoteKey(state.Target,state.DeviceHash);
-        Title="Remote BIOS settings";Width=780;Height=620;MinWidth=500;MinHeight=380;
+        this.inventory=inventory;this.reviewedRows=reviewedRows;this.target=target;this.authenticationMode=authenticationMode;
+        this.choiceSource=choiceSource;this.validate=validate;this.execute=execute;
+        deviceKey=deviceHash is null?null:BiosPasswordSession.RemoteKey(target,deviceHash);
+        Title=deviceKey is null?"Local BIOS settings":"Remote BIOS settings";Width=780;Height=620;MinWidth=500;MinHeight=380;
         WindowStartupLocation=WindowStartupLocation.CenterOwner;
         var root=new DockPanel{Margin=new Thickness(14)};
         var footer=new StackPanel();footer.Children.Add(status);
@@ -32,13 +52,13 @@ internal sealed class RemoteSettingWindow:Window
         var body=new StackPanel();
         void Text(string value,bool bold=false)=>body.Children.Add(new TextBlock{Text=value,TextWrapping=TextWrapping.Wrap,
             FontWeight=bold?FontWeights.SemiBold:FontWeights.Normal,Margin=new Thickness(0,0,0,7)});
-        Text(state.Target,true);Text(state.Inventory.Model+" | BIOS "+state.Inventory.BiosVersion);
-        Text("Device fingerprint: "+state.DeviceHash);
-        Text(editor.ChoiceSource+" | "+state.Rows.Length+" reviewed settings");
-        foreach(var reviewed in state.Rows)
+        Text(target,true);Text(inventory.Model+" | BIOS "+inventory.BiosVersion);
+        if(deviceHash is not null)Text("Device fingerprint: "+deviceHash);
+        Text(choiceSource+" | "+reviewedRows.Length+" reviewed settings");
+        foreach(var reviewed in reviewedRows)
         {
-            var setting=state.Inventory.Settings.Single(s=>s.Name==reviewed.Name);
-            string current=RemoteSettingEdit.Current(state.Inventory,setting);
+            var setting=inventory.Settings.Single(s=>s.Name==reviewed.Name);
+            string current=RemoteSettingEdit.Current(inventory,setting);
             Text(setting.Name+" = "+current,true);Text(setting.Description);
             var choices=new ComboBox{MinHeight=30,ItemsSource=reviewed.Choices.Where(v=>
                 Policy.IsPermittedValue(setting.Name,v)).ToArray(),SelectedItem=current};
@@ -46,12 +66,13 @@ internal sealed class RemoteSettingWindow:Window
             rows.Add(new(setting,current,choices,help));body.Children.Add(choices);body.Children.Add(help);
             choices.SelectionChanged+=(_,_)=>Update();
         }
-        if(editor.AuthenticationMode!="NoPassword")
+        if(authenticationMode!="NoPassword")
         {
-            Text("Existing supervisor password ("+editor.AuthenticationMode+")",true);
-            password.Configure(editor.AuthenticationMode,deviceKey);body.Children.Add(password);
+            Text("Existing supervisor password ("+authenticationMode+")",true);
+            password.Configure(authenticationMode,deviceKey);body.Children.Add(password);
         }
-        Text("One batch and one Save per device boot on this admin workstation. Staging is not atomic. Close other BIOS tools and coordinate with other administrators. No automatic reboot or retry.");
+        Text((deviceKey is null?"One batch and one Save in this local application session.":"One batch and one Save per device boot on this admin workstation.")+
+            " Staging is not atomic. Close other BIOS tools and coordinate with other administrators. No automatic reboot or retry.");
         root.Children.Add(new ScrollViewer{Content=body,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});
         Content=root;
         apply.Click+=async(_,_)=>await ApplyAsync();
@@ -68,46 +89,53 @@ internal sealed class RemoteSettingWindow:Window
         {
             row.Help.Text=row.Choices.SelectedItem is string value?BiosSettingHelp.DescribeValue(row.Setting.Name,value):
                 "Current value unavailable; select only an explicit firmware value.";
-            row.Choices.IsEnabled=!busy&&!editor.Attempted;
+            row.Choices.IsEnabled=!busy&&!Attempted;
         }
         var changes=Changes();
         string? reason=rows.Any(r=>r.Choices.SelectedItem is not string)?"Every reviewed row requires a selected value.":
-            RemoteSettingBatch.Reason(editor.BatchSnapshot,changes,DateTimeOffset.UtcNow);
-        password.IsEnabled=!busy&&!editor.Attempted;close.IsEnabled=!busy;
-        apply.IsEnabled=!busy&&!editor.Attempted&&reason is null;
+            validate(changes,DateTimeOffset.UtcNow);
+        password.IsEnabled=!busy&&!Attempted;close.IsEnabled=!busy;
+        apply.IsEnabled=!busy&&!Attempted&&reason is null;
         apply.Content=changes.Length==0?"Apply":"Apply ("+changes.Length+")";
-        if(!busy&&!editor.Attempted)status.Text=reason??changes.Length+" change(s) ready for explicit confirmation.";
+        if(!busy&&!Attempted)status.Text=reason??changes.Length+" change(s) ready for explicit confirmation.";
     }
 
     private async Task ApplyAsync()
     {
         if(!apply.IsEnabled)return;
-        var changes=Changes();var state=editor.BatchSnapshot;
-        using var selected=editor.AuthenticationMode=="NoPassword"?null:password.Take();
-        if(editor.AuthenticationMode!="NoPassword"&&selected is null)
+        var changes=Changes();
+        using var selected=authenticationMode=="NoPassword"?null:password.Take();
+        if(authenticationMode!="NoPassword"&&selected is null)
         {status.Text="Enter the individual SVP in a supported format.";return;}
         string summary=string.Join("\n",changes.Select(c=>c.Name+": "+c.Expected+" → "+c.Desired));
-        if(MessageBox.Show(this,$"Apply to {state.Target}?\n\n{summary}\n\nStart from a clean reboot. Other firmware tools must not be running. One Save is not an atomic transaction.",
-            "Confirm remote BIOS changes",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+        if(MessageBox.Show(this,$"Apply to {target}?\n\n{summary}\n\nStart from a clean reboot. Other firmware tools must not be running. One Save is not an atomic transaction.",
+            "Confirm BIOS changes",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
         string? secret=selected?.Read();
-        busy=true;Update();status.Text="Revalidating all reviewed settings and recording intent...";
+        busy=true;Attempted=true;Update();status.Text="Revalidating all reviewed settings and recording intent...";
         bool rejected=false;
         try
         {
-            Result=await Task.Run(()=>editor.ApplyBatch(changes,secret));
+            Result=await Task.Run(()=>execute(changes,secret));
             rejected=Result.AuthenticationRejected;
             if(Result.Status=="SavedPendingReboot"&&selected is not null)
-                BiosPasswordSession.RememberRemote(deviceKey,editor.AuthenticationMode,selected);
+            {
+                if(deviceKey is null)BiosPasswordSession.RememberManual(selected);
+                else BiosPasswordSession.RememberRemote(deviceKey,authenticationMode,selected);
+            }
             status.Text=Result.Status+": "+Result.Message+"\nStages acknowledged: "+Result.StagedCount+"/"+changes.Length+
                 " | Save: "+(Result.SaveAcknowledged?"acknowledged":"not acknowledged")+
                 (Result.BackupPath is string path?"\nIntent: "+path:"");
         }
-        catch(Exception ex){status.Text="Remote outcome requires review ("+ex.GetType().Name+").";}
+        catch(Exception ex){status.Text="Outcome requires review ("+ex.GetType().Name+").";}
         finally{secret=null;busy=false;Update();}
         if(rejected)
         {
-            BiosPasswordSession.RequireRemoteIndividual(deviceKey);
-            new RemoteSvpPromptWindow(state.Target,deviceKey,editor.AuthenticationMode){Owner=this}.ShowDialog();
+            if(deviceKey is null)BiosPasswordInput.RequestIndividual(this);
+            else
+            {
+                BiosPasswordSession.RequireRemoteIndividual(deviceKey);
+                new RemoteSvpPromptWindow(target,deviceKey,authenticationMode){Owner=this}.ShowDialog();
+            }
         }
     }
 }

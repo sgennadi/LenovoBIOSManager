@@ -570,6 +570,14 @@ internal static class Program
                 "selecting another row clears old choice");
             choices.SelectedItem="Disabled";Pump();
             Assert(!apply.IsEnabled&&reason.Text.Contains("permitted write list"),"read-only security row explains block");
+            grid.SelectedItems.Add(row);Pump();
+            Assert(!apply.IsEnabled&&!choices.IsEnabled,"local batch blocks mixed security and eligible selection");
+            var secondEligible=Codec.ParseSetting("AfterPowerLoss,Off;[Optional:Off,On,Last State]")!;
+            window.PresentInventory(inventory with{Settings=[row,secondEligible]});
+            grid.SelectedItems.Add(row);grid.SelectedItems.Add(secondEligible);Pump();
+            Assert(grid.SelectedItems.Count==2&&!choices.IsEnabled&&apply.IsEnabled==elevated,
+                "local multi-select enables explicit batch review without reading firmware");
+
             Console.WriteLine("PASS: native desktop selection workflow; no BIOS reads or writes requested.");
         }
         finally{window.Close();}

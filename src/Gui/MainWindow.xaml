@@ -44,12 +44,12 @@
             </WrapPanel>
             <DockPanel><TextBlock Text="Search settings" VerticalAlignment="Center" Margin="0,0,8,0"/><TextBox x:Name="SearchBox" ToolTip="Filter by setting name, current value or description" TextChanged="FilterChanged" Padding="6" AutomationProperties.Name="Search BIOS settings"/></DockPanel>
           </StackPanel>
-          <DataGrid Grid.Row="2" x:Name="SettingsGrid" AutoGenerateColumns="False" IsReadOnly="True" SelectionMode="Single" CanUserAddRows="False" SelectionChanged="SelectedChanged" HeadersVisibility="Column" EnableRowVirtualization="True" EnableColumnVirtualization="True" MinHeight="50">
+          <DataGrid Grid.Row="2" x:Name="SettingsGrid" AutoGenerateColumns="False" IsReadOnly="True" SelectionMode="Extended" CanUserAddRows="False" SelectionChanged="SelectedChanged" HeadersVisibility="Column" EnableRowVirtualization="True" EnableColumnVirtualization="True" MinHeight="50">
             <DataGrid.RowStyle><Style TargetType="DataGridRow"><Setter Property="ToolTip" Value="{Binding Description}"/></Style></DataGrid.RowStyle>
             <DataGrid.Columns><DataGridTextColumn Header="BIOS setting" Binding="{Binding Name}" Width="2*"/><DataGridTextColumn Header="Current value" Binding="{Binding DisplayValue}" Width="*"/></DataGrid.Columns>
           </DataGrid>
           <GridSplitter Grid.Row="3" Height="6" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" ResizeDirection="Rows" ResizeBehavior="PreviousAndNext" ShowsPreview="True" Background="{DynamicResource {x:Static SystemColors.ControlDarkBrushKey}}" AutomationProperties.Name="Resize BIOS settings and details"/>
-          <GroupBox Grid.Row="4" Header="Change selected setting" Margin="0,6,0,4" Padding="7" MinHeight="75">
+          <GroupBox Grid.Row="4" Header="Change selected settings" Margin="0,6,0,4" Padding="7" MinHeight="75">
             <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="210"><StackPanel>
               <TextBlock x:Name="SelectedInfo" Text="Select a setting to inspect." TextWrapping="Wrap" Margin="0,0,0,4"/>
               <DockPanel>

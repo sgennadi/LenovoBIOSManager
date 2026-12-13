@@ -91,6 +91,23 @@ public partial class MainWindow : Window
     {
         if(SettingsGrid is null||ApplyButton is null||Choices is null)return;
         var selected = SettingsGrid.SelectedItem as Setting;
+        if(SettingsGrid.SelectedItems.Count>1)
+        {
+            Choices.IsEnabled=false;
+            var rows=SettingsGrid.SelectedItems.OfType<Setting>().ToArray();
+            string? batchReason=Blocked?"Wait for the current operation.":
+                writeAttempted?"A BIOS write was already attempted in this session.":
+                !WmiProvider.IsAdministrator()?"Run as administrator.":
+                inventory is null||!RemoteSettingBatch.CanReview(inventory,rows)?"Select distinct supported settings; overlapping aliases are blocked.":null;
+            ApplyButton.IsEnabled=batchReason is null;
+            string batchLabel="Review ("+rows.Length+")";
+            if(!Equals(System.Windows.Automation.AutomationProperties.GetName(ApplyButton),batchLabel))
+                UiBrand.IconButton(ApplyButton,"\uE73E",batchLabel);
+            ApplyButton.ToolTip=batchReason??"Read the selected firmware choices and review a batch.";
+            if(ApplyReason is not null)ApplyReason.Text=batchReason??"Review selected changes before one Apply.";
+            if(ValueHelp is not null)ValueHelp.Text="";
+            return;
+        }
         bool api=inventory?.IsLenovo==true&&inventory.HasClass("Lenovo_GetBiosSelections");
         Choices.IsEnabled=!Blocked&&selected is not null&&(api||Choices.Items.Count>0);
         string? reason=ApplyAvailability.Reason(inventory,selected,Choices.SelectedItem as string,
@@ -208,7 +225,9 @@ public partial class MainWindow : Window
         if (Choices is null || SelectedInfo is null) return;
         choicesFromApi=false;
         Choices.ItemsSource = null; Choices.IsEnabled = false;
-        if(SettingsGrid.SelectedItem is Setting s)
+        if(SettingsGrid.SelectedItems.Count>1)
+            SelectedInfo.Text=SettingsGrid.SelectedItems.Count+" settings selected. Review their choices together; unchanged rows will be skipped.";
+        else if(SettingsGrid.SelectedItem is Setting s)
         {
             SelectedInfo.Text=$"{s.Name} = {s.DisplayValue} | {(Policy.IsPilotSetting(s.Name)?"Pilot allow-list":"Inventory only")}\n{s.Description}";
             // The desktop list is in the already-read row. Selection is a
@@ -231,7 +250,7 @@ public partial class MainWindow : Window
     private void ChoiceChanged(object sender,SelectionChangedEventArgs e) => UpdateButtons();
     private async void ChoicesOpened(object sender,EventArgs e)
     {
-        if(reopeningChoices||Blocked||inventory is null||!inventory.IsLenovo||
+        if(reopeningChoices||Blocked||SettingsGrid.SelectedItems.Count!=1||inventory is null||!inventory.IsLenovo||
             !inventory.HasClass("Lenovo_GetBiosSelections")||SettingsGrid.SelectedItem is not Setting selected)return;
         if(choiceCache.ContainsKey(selected.Name))return;
         var current=inventory;
@@ -285,10 +304,38 @@ public partial class MainWindow : Window
         try { Codec.WriteInventory(dialog.FileName,inventory); Status.Text=$"Exported: {dialog.FileName}"; }
         catch(Exception ex){Status.Text=$"Export failed (choose a new file): {ex.Message}";}
     }
+    private async Task ReviewLocalBatchAsync()
+    {
+        if(Blocked||writeAttempted||!ApplyButton.IsEnabled||inventory is null||!WmiProvider.IsAdministrator())return;
+        var approved=inventory;
+        var rows=SettingsGrid.SelectedItems.OfType<Setting>().ToArray();
+        if(rows.Length<2||!RemoteSettingBatch.CanReview(approved,rows))return;
+        var names=rows.Select(s=>s.Name).ToArray();
+        SetBusy(true);Status.Text="Reading explicit firmware choices for the selected settings...";
+        try
+        {
+            var review=await Task.Run(()=>AuthenticatedSettingManager.ReviewBatch(approved,names));
+            var window=new RemoteSettingWindow(review){Owner=this};
+            window.ShowDialog();
+            if(window.Attempted)
+            {
+                writeAttempted=true;inventory=null;choiceCache.Clear();SettingsGrid.ItemsSource=null;
+                DeviceInfo.Text="Local write attempted. Scan BIOS explicitly to verify.";
+                Capabilities.Text="";
+                Status.Text=(window.Result?.Status??"ReviewRequired")+": "+(window.Result?.Message??"Inspect BIOS before another operation.");
+                if(window.Result?.BackupPath is string path)Diagnostics.Text+="\nIntent: "+path;
+            }
+            else Status.Text="Local batch review closed. No write attempted.";
+        }
+        catch(Exception ex){Status.Text="Batch review unavailable: "+ex.GetType().Name+". Scan again.";}
+        finally{SetBusy(false);RefreshSessionInfo();}
+    }
+
     private async void ApplyClick(object sender,RoutedEventArgs e)
     {
-        if(Blocked||writeAttempted||!ApplyButton.IsEnabled||inventory is null||!WmiProvider.IsAdministrator()||
-            SettingsGrid.SelectedItem is not Setting selected||Choices.SelectedItem is not string value)return;
+        if(Blocked||writeAttempted||!ApplyButton.IsEnabled||inventory is null||!WmiProvider.IsAdministrator())return;
+        if(SettingsGrid.SelectedItems.Count>1){await ReviewLocalBatchAsync();return;}
+        if(SettingsGrid.SelectedItem is not Setting selected||Choices.SelectedItem is not string value)return;
         bool desktop=DesktopSettingPolicy.IsCandidate(inventory);
         if(!desktop&&!choicesFromApi)return;
         var change=new Change(selected.Name,desktop?selected.DisplayValue:selected.Value,value);
