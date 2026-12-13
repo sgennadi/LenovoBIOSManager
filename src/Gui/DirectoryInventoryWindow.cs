@@ -288,7 +288,14 @@ internal sealed class DirectoryInventoryView:UserControl
         SetId(resultDiagnostic,"RemoteReadDiagnostic","Last explicit remote BIOS diagnostic");
         resultBody.Children.Add(selectedDiagnostic);resultBody.Children.Add(resultDiagnostic);
         resultBody.Children.Add(new Expander{Header="Raw JSON",Content=report});
-        details.Content=new ScrollViewer{Content=resultBody,MaxHeight=125,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
+        // Fluent Expander templates may retain the measured content height
+        // while collapsing. Explicitly exclude the diagnostic body from the
+        // layout when closed so it cannot consume the BIOS table viewport.
+        var diagnosticScroll=new ScrollViewer{Content=resultBody,MaxHeight=125,
+            VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Visibility=Visibility.Collapsed};
+        details.Content=diagnosticScroll;
+        details.Expanded+=(_,_)=>diagnosticScroll.Visibility=Visibility.Visible;
+        details.Collapsed+=(_,_)=>diagnosticScroll.Visibility=Visibility.Collapsed;
         SetId(details,"RemoteDetails","Inventory details and diagnostics");
         var resultContainer=new Grid{HorizontalAlignment=HorizontalAlignment.Stretch,VerticalAlignment=VerticalAlignment.Stretch};
         resultContainer.RowDefinitions.Add(new RowDefinition{Height=new GridLength(1,GridUnitType.Star)});
@@ -541,6 +548,7 @@ internal sealed class DirectoryInventoryView:UserControl
             rosterHeight.MinHeight=0;rosterArea.Visibility=Visibility.Collapsed;
             rosterHeight.Height=new GridLength(0);splitterHeight.Height=new GridLength(0);
             resultSplitter.Visibility=Visibility.Collapsed;resultHeight.Height=new GridLength(1,GridUnitType.Star);
+            details.IsExpanded=false;details.Visibility=Visibility.Collapsed;
             expandedSettings=true;expandSettings.Content="Restore computers";
         }
         else
@@ -548,6 +556,7 @@ internal sealed class DirectoryInventoryView:UserControl
             rosterArea.Visibility=Visibility.Visible;rosterHeight.MinHeight=90;
             rosterHeight.Height=savedRosterHeight;resultHeight.Height=savedResultHeight;
             splitterHeight.Height=new GridLength(7);resultSplitter.Visibility=Visibility.Visible;
+            details.Visibility=Visibility.Visible;
             expandedSettings=false;expandSettings.Content="Expand BIOS";
         }
     }
