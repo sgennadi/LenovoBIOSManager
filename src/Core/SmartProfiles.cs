@@ -21,7 +21,7 @@ public static class SmartProfiles
     {
         if(p.Schema!=1||!Label(p.Name)||!Label(p.SourceModel)||!Label(p.SourceBios)||
             p.Settings is null||p.Settings.Length is <1 or >MaxEntries||
-            p.Settings.Any(s=>s is null||!Token(s.Name)||!Token(s.Desired)||!Policy.IsPilotSetting(s.Name))||
+            p.Settings.Any(s=>s is null||!Token(s.Name)||!Token(s.Desired)||!Policy.IsPermittedValue(s.Name,s.Desired))||
             p.Settings.Select(s=>s.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=p.Settings.Length)
             throw new InvalidDataException("Invalid profile schema, unsupported setting, or duplicate name.");
     }
@@ -33,7 +33,7 @@ public static class SmartProfiles
     public static Setting[] CaptureCandidates(Inventory source)=>!CompleteSource(source)?[]:
         source.Settings.GroupBy(s=>s.Name,StringComparer.OrdinalIgnoreCase)
             .Where(g=>g.Count()==1).Select(g=>g.Single())
-            .Where(s=>Policy.IsPilotSetting(s.Name)&&Token(s.Name)&&Token(s.Value))
+            .Where(s=>Token(s.Name)&&Token(s.Value)&&Policy.IsPermittedValue(s.Name,s.Value))
             .OrderBy(s=>s.Name,StringComparer.Ordinal).ToArray();
 
     public static SmartProfile Capture(Inventory source,string label,IEnumerable<string> names)

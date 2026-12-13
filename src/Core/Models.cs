@@ -58,11 +58,21 @@ public static class Policy
     private static readonly HashSet<string> PilotNames = new(StringComparer.Ordinal)
     {
         "WakeOnLAN", "WakeonLAN", "WakeOnLANFromDock", "WakeOnLANDock",
-        "AfterPowerLoss", "After Power Loss", "RestoreACPowerLoss", "ACPowerRecovery"
+        "AfterPowerLoss", "After Power Loss", "RestoreACPowerLoss", "ACPowerRecovery",
+        "BootUpNumLockStatus", "OptionKeysDisplay"
     };
     public static bool IsPilotSetting(string name) => PilotNames.Contains(name);
     public static bool IsSafeToken(string value) => !string.IsNullOrWhiteSpace(value) &&
         value == value.Trim() && !value.Any(c => char.IsControl(c) || c is ',' or ';');
+    // Additional documented desktop controls have a strict vocabulary.
+    // The device must also report the exact desired value in its own choices.
+    public static bool IsPermittedValue(string name,string value)=>IsPilotSetting(name)&&IsSafeToken(value)&&
+        (name switch
+        {
+            "BootUpNumLockStatus"=>value is "On" or "Off",
+            "OptionKeysDisplay"=>value is "Enabled" or "Disabled",
+            _=>true
+        });
     public static bool Success(string value) => value.Equals("Success", StringComparison.OrdinalIgnoreCase);
     public static string? Validate(Inventory inventory, Change change, string[] choices)
     {
@@ -77,7 +87,8 @@ public static class Policy
         if (!inventory.HasClass("Lenovo_SetBiosSetting") || !inventory.HasClass("Lenovo_SaveBiosSettings") ||
             !inventory.HasClass("Lenovo_GetBiosSelections")) return "Required WMI capabilities not detected.";
         if (!IsPilotSetting(change.Name)) return "Not in the preview write allow-list.";
-        if (!IsSafeToken(change.Name) || !IsSafeToken(change.Desired)) return "Invalid setting/value format.";
+        if (!IsSafeToken(change.Name) || !IsPermittedValue(change.Name,change.Desired) ||
+            !IsPermittedValue(change.Name,change.Expected)) return "Invalid or unsupported setting/value format.";
         var matches = inventory.Settings.Where(s => s.Name.Equals(change.Name,StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
         if (matches.Length != 1 || matches[0].Name != change.Name) return "Setting missing or ambiguous.";
         if (matches[0].Value != change.Expected) return "Current value changed since preview; rescan.";

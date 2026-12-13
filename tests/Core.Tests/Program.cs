@@ -12,6 +12,21 @@ Check(BiosSettingHelp.DescribeValue("AfterPowerLoss","Last State").Contains("bef
 Check(BiosSettingHelp.DescribeValue("SecureBoot","Custom")==BiosSettingHelp.UnknownValue,"unknown choice is not guessed");
 Check(BiosSettingHelp.DescribeValue("UnrecognizedFeature","Enable")==BiosSettingHelp.UnknownValue,"unknown setting is not guessed");
 Check(!Policy.IsPilotSetting("SecureBoot"),"descriptive help does not authorize firmware writes");
+var numLockFixture=valid with{Settings=[new("BootUpNumLockStatus","On","BootUpNumLockStatus,On")]};
+var numLockChange=new Change("BootUpNumLockStatus","On","Off");
+Check(Policy.Validate(numLockFixture,numLockChange,["On","Off"]) is null,"documented NumLock change allowed");
+Check(Policy.Validate(numLockFixture,numLockChange with{Desired="Enable"},["On","Enable"])!=null,"undocumented NumLock value blocked");
+Check(Policy.Validate(numLockFixture,numLockChange,["On"])!=null,"NumLock still requires device-reported choice");
+var optionKeysFixture=valid with{Settings=[new("OptionKeysDisplay","Enabled","OptionKeysDisplay,Enabled")]};
+Check(Policy.Validate(optionKeysFixture,new("OptionKeysDisplay","Enabled","Disabled"),["Enabled","Disabled"]) is null,
+    "documented option-key display change allowed");
+Check(!Policy.IsPilotSetting("FastBoot")&&!Policy.IsPilotSetting("USBBootSupport")&&!Policy.IsPilotSetting("NumLock"),
+    "no guessed names or boot-path changes added");
+Check(SmartProfiles.CaptureCandidates(numLockFixture).Length==1&&
+    SmartProfiles.CaptureCandidates(numLockFixture with{Settings=[new("BootUpNumLockStatus","Enabled","BootUpNumLockStatus,Enabled")]}).Length==0,
+    "profile capture respects documented value vocabulary");
+Check(BiosSettingHelp.DescribeValue("OptionKeysDisplay","Disabled").Contains("keys remain functional"),"option keys help explains display only");
+
 Check(!System.Text.Json.JsonSerializer.Serialize(valid.Settings[0]).Contains("Description"),"BIOS help does not alter exported inventory schema");
 var remoteNow=DateTimeOffset.UtcNow;
 var remoteFixture=new RemoteSettingSnapshot("pc.example.invalid",new string('A',64),remoteNow.AddHours(-1),valid,choices);
@@ -1804,6 +1819,12 @@ Check(DesktopSettingPolicy.Validate(desktopInventory,desktopChange with{Expected
 Check(DesktopSettingPolicy.Validate(desktopInventory,desktopChange with{Desired="Disabled"})!=null,"desktop no-op blocked");
 Check(DesktopSettingPolicy.Validate(desktopInventory,desktopChange with{Desired="Enable"})!=null,"unreported value blocked");
 var desktopSecurityRow=Codec.ParseSetting("SecureBoot,Enabled;[Optional:Enabled,Disabled]")!;
+var desktopNumLock=Codec.ParseSetting("BootUpNumLockStatus,On;[Optional:On,Off]")!;
+Check(DesktopSettingPolicy.Validate(desktopInventory with{Settings=[desktopNumLock]},new("BootUpNumLockStatus","On","Off")) is null,
+    "desktop embedded NumLock choices supported");
+var desktopBadNumLock=Codec.ParseSetting("BootUpNumLockStatus,On;[Optional:On,Enable]")!;
+Check(DesktopSettingPolicy.Validate(desktopInventory with{Settings=[desktopBadNumLock]},new("BootUpNumLockStatus","On","Enable"))!=null,
+    "desktop embedded undocumented value cannot authorize write");
 Check(!RemoteSettingEdit.CanReview(desktopInventory with{Settings=[desktopSecurityRow]},desktopSecurityRow),"remote desktop security changes remain blocked");
 Check(DesktopSettingPolicy.Validate(desktopInventory with{Settings=[desktopSecurityRow]},new("SecureBoot","Enabled","Disabled"))!=null,"desktop security write blocked");
 Check(ApplyAvailability.Reason(desktopInventory,desktopRow,"Automatic",desktopOptions!.Values,false,true,false,false)==null,

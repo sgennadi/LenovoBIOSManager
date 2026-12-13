@@ -69,7 +69,9 @@ public static class DesktopSettingPolicy
             return "Setting missing, ambiguous or changed. Rescan.";
         var options=DesktopOptions.Read(setting);
         if(options is null)return "No complete, unambiguous embedded Optional choices for this setting.";
+        if(!Policy.IsPermittedValue(setting.Name,options.Current))return "Current value outside the documented write vocabulary.";
         if(desired is null)return "Select a new value from the embedded firmware choices.";
+        if(!Policy.IsPermittedValue(setting.Name,desired))return "Desired value outside the documented write vocabulary.";
         if(!options.Values.Contains(desired,StringComparer.Ordinal))return "Value not reported in embedded firmware choices.";
         if(desired==options.Current)return "No change necessary.";
         return null;

@@ -33,6 +33,8 @@ public static class BiosSettingHelp
         ["Pre-AllocatedMemorySize"]=new("Controls memory reserved for integrated graphics at startup on supported systems. Verify the units and permitted sizes for this model.","Memory"),
         ["FastBoot"]=new("Controls firmware startup optimizations. Some initialization steps may be shortened.","Toggle"),
         ["NumLock"]=new("Controls the initial numeric keypad lock state at startup.","Toggle"),
+        ["BootUpNumLockStatus"]=new("Controls the initial numeric keypad lock state at startup.","NumLock"),
+        ["OptionKeysDisplay"]=new("Shows or hides firmware startup key prompts. Hiding the prompts does not disable the keys.","OptionKeys"),
         ["HyperThreading"]=new("Controls simultaneous multithreading on supported Intel processors.","Toggle"),
         ["CPUHyperThreading"]=new("Controls simultaneous multithreading on supported Intel processors.","Toggle")
     };
@@ -52,6 +54,18 @@ public static class BiosSettingHelp
                 "LAST STATE" or "LASTSTATE" or "PREVIOUS STATE" or "PREVIOUSSTATE"=> "Restore the power state from before the outage.",
                 _=>UnknownValue
             };
+        if(entry.Kind=="NumLock")return token switch
+        {
+            "ON"=>"Start with the keypad in numeric mode.",
+            "OFF"=>"Start with the keypad in navigation mode.",
+            _=>UnknownValue
+        };
+        if(entry.Kind=="OptionKeys")return token switch
+        {
+            "ENABLED"=>"Display the startup option-key prompts.",
+            "DISABLED"=>"Hide the startup option-key prompts; the keys remain functional.",
+            _=>UnknownValue
+        };
         if(entry.Kind is "Toggle" or "Wake")
             return token switch
             {

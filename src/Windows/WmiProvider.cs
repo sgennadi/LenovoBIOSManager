@@ -155,7 +155,7 @@ public sealed class WmiProvider : IBiosProvider
     public string Stage(string name,string value)
     {
         if (!IsAdministrator()) throw new UnauthorizedAccessException("Administrator rights required.");
-        if (!Policy.IsPilotSetting(name) || !Policy.IsSafeToken(name) || !Policy.IsSafeToken(value)) throw new InvalidOperationException("Unsafe input.");
+        if (!Policy.IsSafeToken(name) || !Policy.IsPermittedValue(name,value)) throw new InvalidOperationException("Unsafe input.");
         return Invoke("Lenovo_SetBiosSetting","SetBiosSetting",$"{name},{value}","parameter").Status;
     }
     public string Save()

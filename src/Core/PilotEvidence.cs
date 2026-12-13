@@ -16,7 +16,7 @@ public static class PilotEvidence
         "Lenovo_SetBiosSetting","Lenovo_SaveBiosSettings","Lenovo_BiosPasswordSettings",
         "Lenovo_WmiOpcodeInterface","Lenovo_SetBiosPassword","Lenovo_DiscardBiosSettings","Lenovo_LoadDefaultSettings"];
     private static readonly string[] PilotNames = ["WakeOnLAN","WakeonLAN","WakeOnLANFromDock","WakeOnLANDock",
-        "AfterPowerLoss","After Power Loss","RestoreACPowerLoss","ACPowerRecovery"];
+        "AfterPowerLoss","After Power Loss","RestoreACPowerLoss","ACPowerRecovery","BootUpNumLockStatus","OptionKeysDisplay"];
 
     // Do not copy arbitrary firmware rows, warning/exception text, choice values or credentials.
     // Identity fields remain firmware-provided metadata, not guaranteed anonymous.
@@ -76,7 +76,7 @@ public static class PilotEvidence
             try
             {
                 var values=provider.Selections(name);
-                if(values.Length==0||values.Any(v=>!Policy.IsSafeToken(v))||
+                if(values.Length==0||values.Any(v=>!Policy.IsPermittedValue(name,v))||
                     values.Distinct(StringComparer.Ordinal).Count()!=values.Length)
                 { choices.Add(new(name,"Unavailable",null,null)); continue; }
                 choices.Add(new(name,"Observed",values.Length,values.Contains(exact[0].Value,StringComparer.Ordinal)));

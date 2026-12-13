@@ -46,7 +46,7 @@ public static class AuthenticatedSettings
         IAuthenticatedSettingSession session,string backup)
     {
         if(!SafePassword(capability,password)||!Policy.IsPilotSetting(change.Name)||
-            !Policy.IsSafeToken(change.Name)||!Policy.IsSafeToken(change.Expected)||!Policy.IsSafeToken(change.Desired)||
+            !Policy.IsSafeToken(change.Name)||!Policy.IsPermittedValue(change.Name,change.Expected)||!Policy.IsPermittedValue(change.Name,change.Desired)||
             change.Name.Contains(':')||change.Desired.Contains(':')||change.Expected==change.Desired)
             return new("Blocked","Invalid authenticated change or password format.",backup);
         ApplyResult Stop(string status,string message,bool rejected=false)=>
