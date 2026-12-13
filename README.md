@@ -2,6 +2,14 @@
 
 Independent, unofficial C# implementation for local Lenovo firmware inventory. No Lenovo source code included. Release candidate for controlled pilot testing; Windows CI and simulated tests are not production hardware acceptance. Windows 10/11 x64, .NET 10 SDK for build. The GUI uses WPF with PerMonitorV2 DPI awareness, the CLI uses native .NET and System.Management (no PowerShell runtime needed). Network access is used for explicitly requested catalog, media, application release, remote inventory and reporting workflows; read the relevant sections before use.
 
+## Current maintenance changes
+
+- Application-scoped blue-gray selection and control accents, independent of Windows accent color (native high contrast is respected).
+- Startup credential view: configure optional AD credentials and/or an existing global BIOS SVP, or Skip all. AD connection loads the directory roster; BIOS credentials are not tested or written at startup. Passwords remain session-only. Both settings are editable later.
+- Computers: selecting a single eligible AD row automatically reads BIOS by default. A 350 ms delay coalesces rapid selection changes. Turn off Auto-read BIOS for manual mode. No automatic reads from manual target typing, multi-selection, filtering, page loading or status observations. No automatic writes.
+- Separate Manufacturer column and filter using verified Windows identity and actual WMI evidence; no manufacturer guessed from AD names or no response.
+- Resizable Computers / remote BIOS result panes and Expand BIOS / Restore computers. Edit / Apply stays outside diagnostics, with the exact reason when blocked. Diagnostics and raw JSON collapse independently.
+
 ## Changes in rc.1
 
 - Local and remote batch editing: choose independent supported rows, review exact device-reported options, change only selected values and call Save once. Existing single-row workflow is retained. Remote Apply supports existing SVP via Opcode/Legacy, isolated device-specific password overrides, and protected identity/boot-bound journals. No automatic retry, reboot, rollback or unrestricted writes.

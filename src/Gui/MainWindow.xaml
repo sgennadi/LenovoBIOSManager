@@ -7,7 +7,8 @@
       <Setter Property="FontSize" Value="20"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Margin" Value="0,0,0,7"/>
     </Style>
   </Window.Resources>
-  <DockPanel Margin="12">
+  <Grid>
+  <DockPanel x:Name="Workspace" Margin="12">
     <StackPanel DockPanel.Dock="Top" Margin="0,0,0,8">
       <TextBlock Text="Lenovo BIOS Manager" FontSize="23" FontWeight="SemiBold"/>
       <TextBlock x:Name="SessionInfo" TextWrapping="Wrap" Margin="0,4,0,0" AutomationProperties.Name="Application session"/>
@@ -105,4 +106,6 @@
       </TabItem>
     </TabControl>
   </DockPanel>
+  <ContentControl x:Name="StartupCredentialsHost" Visibility="Collapsed" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+  </Grid>
 </Window>

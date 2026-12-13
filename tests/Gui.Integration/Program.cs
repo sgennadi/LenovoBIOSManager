@@ -164,7 +164,7 @@ internal static class Program
             var previousContext=System.Threading.SynchronizationContext.Current;
             System.Threading.SynchronizationContext.SetSynchronizationContext(
                 new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
-            try{ExerciseUnifiedWorkspace();ExerciseDashboardWorkspace();ExerciseSmartFirmwareUpdate();ExerciseGuidedApplicationUpdate();ExercisePublishedStartup();ExerciseDesktopSelection();ExerciseManualRemoteTarget();ExerciseAutomaticDirectoryRoster();ExercisePriorityRemoteRead();ExerciseBiosPasswordSession();ExerciseAcceptanceEditor();}
+            try{ExerciseStartupCredentials();ExerciseUnifiedWorkspace();ExerciseDashboardWorkspace();ExerciseSmartFirmwareUpdate();ExerciseGuidedApplicationUpdate();ExercisePublishedStartup();ExerciseDesktopSelection();ExerciseManualRemoteTarget();ExerciseAutomaticDirectoryRoster();ExercisePriorityRemoteRead();ExerciseBiosPasswordSession();ExerciseAcceptanceEditor();}
             finally{System.Threading.SynchronizationContext.SetSynchronizationContext(previousContext);}
             Console.WriteLine($"PASS: {factories.Length} window types, {layouts} logical layout measurements, {shown} native window/theme opens. Local acceptance editor workflow tested separately; no firmware or deployment buttons clicked.");
         }
@@ -599,6 +599,60 @@ internal static class Program
                 "failed launch preserves current window and blocks automatic retry");
         }
         finally{if(failure.IsLoaded)failure.Close();}
+    }
+
+    private static void ExerciseStartupCredentials()
+    {
+        if(!SystemParameters.HighContrast)
+        {
+            App.ApplyTheme("Light");
+            Assert(Application.Current.TryFindResource("DataGridRowSelectedBackgroundThemeBrush") is SolidColorBrush light&&
+                light.Color==AccentPalette.SelectionColor&&
+                Application.Current.TryFindResource("CheckBoxCheckBackgroundFillChecked") is SolidColorBrush check&&
+                check.Color==AccentPalette.SelectionColor,"light grid and checkbox selection use fixed blue-gray");
+            App.ApplyTheme("Dark");
+            Assert(Application.Current.TryFindResource("DataGridRowSelectedBackgroundThemeBrush") is SolidColorBrush dark&&
+                dark.Color==AccentPalette.SelectionColor,"dark selection remains fixed blue-gray");
+        }
+        int connects=0,saves=0,lists=0;
+        var directory=new DirectoryInventoryView((_,_)=>throw new Exception("Unexpected read"),
+            (_,_,_)=>{lists++;return new DirectoryInventoryReport("Complete","Fixture",Domain:"example.invalid",Computers:[]);},
+            (_,_,_)=>Task.CompletedTask,false,embedded:true);
+        var window=new MainWindow(directory,null){ShowActivated=false,ShowInTaskbar=false,Width=900,Height=700};
+        StartupCredentialsView View()=>new((d,u,p,dc)=>{
+            connects++;
+            Assert(d=="example.invalid"&&u=="fixture"&&p.Length==9&&dc=="auto","explicit separate AD credentials");
+            return Task.FromResult("dc.example.invalid");
+        },p=>{saves++;Assert(p.Length==10,"separate masked global SVP");});
+        IEnumerable<DependencyObject> Children(DependencyObject node)
+        {
+            yield return node;
+            for(int i=0;i<VisualTreeHelper.GetChildrenCount(node);i++)
+                foreach(var child in Children(VisualTreeHelper.GetChild(node,i)))yield return child;
+        }
+        T Find<T>(string id) where T:DependencyObject=>Children(window).OfType<T>()
+            .Single(x=>System.Windows.Automation.AutomationProperties.GetAutomationId(x)==id);
+        void Click(string id)=>Find<Button>(id).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        try
+        {
+            window.ShowStartupCredentials(View());window.Show();Pump();window.UpdateLayout();
+            var workspace=(FrameworkElement)window.FindName("Workspace");
+            Assert(!workspace.IsVisible&&connects==0&&saves==0&&lists==0,"startup prompts before opening workspace without contacting AD or BIOS");
+            Click("StartupSkip");Pump();
+            Assert(workspace.IsVisible&&connects==0&&saves==0&&lists==0,"skip opens workspace without credentials");
+            window.ShowStartupCredentials(View());Pump();window.UpdateLayout();
+            Find<CheckBox>("StartupUseAd").IsChecked=false;
+            Find<PasswordBox>("StartupSvp").Password="FixtureSV1";
+            Pump();Click("StartupContinue");Pump();
+            Assert(workspace.IsVisible&&saves==1&&connects==0&&lists==0,"BIOS-only startup independently skips AD");
+            window.ShowStartupCredentials(View());Pump();window.UpdateLayout();
+            Find<TextBox>("StartupDomain").Text="example.invalid";Find<TextBox>("StartupUser").Text="fixture";
+            Find<PasswordBox>("StartupDomainPassword").Password="FixtureAD";
+            Find<CheckBox>("StartupUseSvp").IsChecked=false;Pump();Click("StartupContinue");
+            WaitFor(()=>workspace.IsVisible&&lists==1&&!directory.IsActive,"AD-only startup loads authenticated roster");
+            Assert(connects==1&&saves==1,"AD-only startup skips BIOS password");
+        }
+        finally{window.Close();App.ApplyTheme("System");}
     }
 
     private static void ExercisePublishedStartup()

@@ -11,6 +11,7 @@ public partial class MainWindow : Window
     private readonly WmiProvider provider = new();
     private Inventory? inventory;
     private bool busy;
+    private StartupCredentialsView? startupCredentials;
     private bool writeAttempted,updateLaunchAttempted;
     private bool choicesFromApi,reopeningChoices;
     private readonly Dictionary<string,ChoiceReport> choiceCache=new(StringComparer.Ordinal);
@@ -44,12 +45,31 @@ public partial class MainWindow : Window
         LocalComputerName.Text=Environment.MachineName+" (local computer)";
         SetBusy(false);
         Closing+=(_,e)=>{
-            if(busy||!directoryView.CanClose||dashboard.IsActive){e.Cancel=true;Status.Text="An inventory or firmware operation is running. Finish it before closing.";return;}
+            if(busy||startupCredentials?.IsBusy==true||!directoryView.CanClose||dashboard.IsActive){e.Cancel=true;Status.Text="An inventory or firmware operation is running. Finish it before closing.";return;}
             PreferenceStore.SaveSize(RestoreBounds.Width,RestoreBounds.Height);
         };
         Closed+=(_,_)=>{directoryView.Shutdown();dashboard.Shutdown();};
         // No network/hardware request merely from opening the shell or selecting a tab.
     }
+    internal void ShowStartupCredentials(StartupCredentialsView? view=null)
+    {
+        if(startupCredentials is not null)return;
+        startupCredentials=view??new StartupCredentialsView();
+        Workspace.Visibility=Visibility.Collapsed;
+        StartupCredentialsHost.Content=startupCredentials;
+        StartupCredentialsHost.Visibility=Visibility.Visible;
+        startupCredentials.Completed+=async dc=>{
+            StartupCredentialsHost.Visibility=Visibility.Collapsed;StartupCredentialsHost.Content=null;
+            startupCredentials=null;Workspace.Visibility=Visibility.Visible;
+            RefreshSessionInfo();
+            if(dc is not null)
+            {
+                Navigation.SelectedItem=ComputersTab;
+                await directoryView.ReloadSessionAsync(dc);
+            }
+        };
+    }
+
     private void RefreshSessionInfo()=>SessionInfo.Text=RemoteDomainSession.Description+" | "+BiosPasswordSession.Description+" | Version "+UiBrand.Version;
     private async void DomainSessionClick(object sender,RoutedEventArgs e)
     {
