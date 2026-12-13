@@ -20,6 +20,12 @@ internal static class WimServicingFixture
     }
     internal static void Test(string source,string fixtureFolder)
     {
+        Assert(WinPeInjection.AllowedMountedEntry(FileAttributes.ReparsePoint|FileAttributes.Offline,0x80000008,false),
+            "native WIM projection tag accepted only in mounted-image verification");
+        Assert(!WinPeInjection.AllowedMountedEntry(FileAttributes.ReparsePoint,0xA000000C,false)&&
+            !WinPeInjection.AllowedMountedEntry(FileAttributes.ReparsePoint|FileAttributes.Directory,0xA0000003,true)&&
+            !WinPeInjection.AllowedMountedEntry(FileAttributes.Offline,0,false),
+            "symlinks, junctions and unrelated offline files rejected");
         string sourceHash=Hash(source);
         string dir=Path.Combine(fixtureFolder,"WimServicing");
         Directory.CreateDirectory(dir);

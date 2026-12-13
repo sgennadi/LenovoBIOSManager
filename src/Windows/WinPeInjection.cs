@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 using LenovoBiosManager.Core;
@@ -221,16 +223,70 @@ public static class WinPeInjection
     internal static StartupFile[] ReadStartupFiles(string mount)=>
         new[]{@"Windows\System32\startnet.cmd",@"Windows\System32\winpeshl.ini"}
         .Select(relative=>{
-            string path=Path.Combine(mount,relative);
-            FileAttributes attributes;
-            try{attributes=File.GetAttributes(path);}
-            catch(FileNotFoundException){return new StartupFile(relative,null);}
-            catch(DirectoryNotFoundException){return new StartupFile(relative,null);}
-            if((attributes&(FileAttributes.Directory|FileAttributes.ReparsePoint|FileAttributes.Offline))!=0||
-                new FileInfo(path).Length>1024*1024)
-                throw new InvalidDataException("Invalid startup file: "+relative);
-            return new StartupFile(relative,Hash(path));
+            string path=mount;
+            var parts=relative.Split('\\');
+            for(int n=0;n<parts.Length;n++)
+            {
+                path=Path.Combine(path,parts[n]);
+                var metadata=MountedEntry(path);
+                if(metadata is null)return new StartupFile(relative,null);
+                var entry=metadata.Value;
+                bool folder=n<parts.Length-1;
+                if(!AllowedMountedEntry((FileAttributes)entry.Attributes,entry.ReparseTag,folder))
+                    throw new InvalidDataException($"Invalid mounted startup entry: {relative}; component={parts[n]}; attributes=0x{entry.Attributes:X8}; tag=0x{entry.ReparseTag:X8}");
+                if(!folder&&(((ulong)entry.SizeHigh<<32)|entry.SizeLow)>1024*1024)
+                    throw new InvalidDataException("Startup file exceeds size limit: "+relative);
+            }
+            using var input=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
+            if(input.Length>1024*1024)throw new InvalidDataException("Startup file exceeds size limit: "+relative);
+            return new StartupFile(relative,Convert.ToHexString(SHA256.HashData(input)));
         }).ToArray();
+
+    // DISM exposes WIM-backed entries using IO_REPARSE_TAG_WIM. This
+    // exception is local to our private mounted image and is not used
+    // for external files, source paths, junctions or symbolic links.
+    internal static bool AllowedMountedEntry(FileAttributes attributes,uint tag,bool folder)
+    {
+        const uint WimMountTag=0x80000008;
+        bool reparse=(attributes&FileAttributes.ReparsePoint)!=0;
+        return ((attributes&FileAttributes.Directory)!=0)==folder&&
+            (attributes&FileAttributes.Encrypted)==0&&
+            (reparse?tag==WimMountTag:tag==0)&&
+            ((attributes&FileAttributes.Offline)==0||reparse&&tag==WimMountTag);
+    }
+
+    [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]
+    private struct FindData
+    {
+        public uint Attributes;
+        public System.Runtime.InteropServices.ComTypes.FILETIME Creation,Access,Write;
+        public uint SizeHigh,SizeLow,ReparseTag,Reserved;
+        [MarshalAs(UnmanagedType.ByValTStr,SizeConst=260)]public string Name;
+        [MarshalAs(UnmanagedType.ByValTStr,SizeConst=14)]public string AlternateName;
+    }
+
+    [DllImport("kernel32.dll",CharSet=CharSet.Unicode,EntryPoint="FindFirstFileW",ExactSpelling=true,SetLastError=true)]
+    private static extern IntPtr FindFirstFile(string path,out FindData data);
+    [DllImport("kernel32.dll",ExactSpelling=true)]
+    [return:MarshalAs(UnmanagedType.Bool)]
+    private static extern bool FindClose(IntPtr handle);
+
+    private static FindData? MountedEntry(string path)
+    {
+        var handle=FindFirstFile(path,out var data);
+        if(handle==new IntPtr(-1))
+        {
+            int error=Marshal.GetLastPInvokeError();
+            if(error is 2 or 3)return null;
+            throw new Win32Exception(error);
+        }
+        try
+        {
+            if((data.Attributes&(uint)FileAttributes.ReparsePoint)==0)data.ReparseTag=0;
+            return data;
+        }
+        finally{FindClose(handle);}
+    }
 
     internal static void VerifyStartupFiles(string mount,StartupFile[] expected)
     {
