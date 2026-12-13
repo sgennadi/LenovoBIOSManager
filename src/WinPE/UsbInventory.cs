@@ -230,8 +230,8 @@ namespace LenovoBiosManager.WinPE
                 try
                 {
                     WmiRows(@"root\wmi","SELECT * FROM meta_class WHERE __CLASS LIKE 'Lenovo_%'",1024,row=>{
-                        string name=WmiText(row,"__CLASS");
-                        if(name.StartsWith("Lenovo_",StringComparison.Ordinal)&&name.Length<=128&&!name.Any(char.IsControl))classes.Add(name);
+                        string className=WmiText(row,"__CLASS");
+                        if(className.StartsWith("Lenovo_",StringComparison.Ordinal)&&className.Length<=128&&!className.Any(char.IsControl))classes.Add(className);
                     });
                 }
                 catch(Exception){warnings.Add("Lenovo class list incomplete.");}
