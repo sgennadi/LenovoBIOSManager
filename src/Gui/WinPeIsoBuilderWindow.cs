@@ -64,7 +64,7 @@ internal sealed class WinPeIsoBuilderWindow:Window
             ()=>PickFile(tool,"WinPE CLI (LenovoBIOSManager.WinPE.exe)|LenovoBIOSManager.WinPE.exe"));
         AddHash(prepareFields,"Expected WinPE CLI SHA-256",toolHash);
         prepareFields.Children.Add(new TextBlock{
-            Text="Matching WinPE-WMI and WinPE-NetFX components are installed from the selected ADK when missing. Startup scripts are unchanged. With the current bundled CLI, run X:\\LenovoBIOSManager\\LenovoBIOSManager.WinPE.exe audit --silent after boot for a read-only log beside the tool.",
+            Text="Matching WinPE-WMI and WinPE-NetFX components are installed from the selected ADK when missing. Optional StorageWMI and its complete dependency chain are included when the matching CABs are available. Startup scripts are unchanged. With the current bundled CLI, run X:\\LenovoBIOSManager\\LenovoBIOSManager.WinPE.exe audit --silent after boot for a read-only log beside the tool.",
             TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,2,0,6)});
         var prepareActions=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Left};
         prepareActions.Children.Add(prepareButton);prepareActions.Children.Add(pipelineButton);

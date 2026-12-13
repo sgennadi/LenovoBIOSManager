@@ -6,7 +6,8 @@ public sealed record WinPeCab(string Component,string Language,string RelativePa
 
 public static class WinPeAdkPolicy
 {
-    private static readonly string[] Components=["WMI","NetFX"];
+    private static readonly string[] Components=["WMI","NetFX","Scripting","PowerShell","StorageWMI"];
+    private const int RequiredCount=2;
     private static string[] Values(string output,string label)=>output.Split('\n')
         .Select(l=>l.Trim()).Where(l=>l.Contains(':')&&
             l[..l.IndexOf(':')].Trim().Equals(label,StringComparison.OrdinalIgnoreCase))
@@ -65,12 +66,12 @@ public static class WinPeAdkPolicy
 
     public static bool SameBuild(Version a,Version b)=>a.Major==b.Major&&a.Minor==b.Minor&&a.Build==b.Build;
 
-    public static WinPeCab[] Missing(WinPeInternational image,WinPePackage[] installed)
+    public static WinPeCab[] Missing(WinPeInternational image,WinPePackage[] installed,bool includeStorageWmi=false)
     {
         if(installed.Any(p=>!SameBuild(p.Version,image.ImageVersion)))
             throw new InvalidDataException("Installed component does not match the WinPE build.");
         var result=new List<WinPeCab>();
-        foreach(string component in Components)
+        foreach(string component in includeStorageWmi?Components:Components.Take(RequiredCount))
         {
             var neutral=installed.SingleOrDefault(p=>p.Component==component&&p.Language=="");
             var satellites=installed.Where(p=>p.Component==component&&p.Language!="").ToArray();
@@ -83,6 +84,11 @@ public static class WinPeAdkPolicy
         }
         return result.ToArray();
     }
+
+    // Use the full Microsoft documented dependency chain or none of the
+    // extra packages; do not partially enable StorageWMI on a missing ADK.
+    public static bool CanIncludeStorageWmi(WinPeInternational image,WinPePackage[] installed,Func<WinPeCab,bool> available)=>
+        Missing(image,installed,true).Where(c=>c.Component!="WMI"&&c.Component!="NetFX").All(available);
 
     public static Version ValidateCab(string output,WinPeCab cab,Version imageVersion,Version? neutralVersion)
     {

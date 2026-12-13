@@ -987,6 +987,17 @@ var peInternational=WinPeAdkPolicy.International(peIntl);
 Check(peInternational.Languages.SequenceEqual(new[]{"en-us","he-il"}),"WinPE language inventory");
 var peMissing=WinPeAdkPolicy.Missing(peInternational,[]);
 Check(peMissing.Select(p=>p.RelativePath).SequenceEqual(new[]{"WinPE-WMI.cab","en-us/WinPE-WMI_en-us.cab","he-il/WinPE-WMI_he-il.cab","WinPE-NetFX.cab","en-us/WinPE-NetFX_en-us.cab","he-il/WinPE-NetFX_he-il.cab"}),"WMI first then NetFX including languages");
+var peStorageChain=WinPeAdkPolicy.Missing(peInternational,[],true);
+Check(peStorageChain.Where(c=>c.Language=="").Select(c=>c.Component)
+    .SequenceEqual(new[]{"WMI","NetFX","Scripting","PowerShell","StorageWMI"}),"Microsoft StorageWMI dependency order");
+Check(peStorageChain.Length==15&&peStorageChain.Any(c=>c.RelativePath=="he-il/WinPE-StorageWMI_he-il.cab"),"all installed image languages included");
+Check(WinPeAdkPolicy.CanIncludeStorageWmi(peInternational,[],_=>true),"complete optional USB detection chain selected");
+Check(!WinPeAdkPolicy.CanIncludeStorageWmi(peInternational,[],c=>c.RelativePath!="he-il/WinPE-PowerShell_he-il.cab"),"one missing dependency language disables entire optional chain");
+Check(!WinPeAdkPolicy.CanIncludeStorageWmi(peInternational,[],c=>c.Component!="StorageWMI"),"StorageWMI absence keeps WMI/NetFX-only baseline");
+var peStorageInfo="Package Identity : "+peWmi.Split('|')[0].Trim().Replace("-WMI-Package","-StorageWMI-Package")+"\nApplicable : Yes";
+Check(WinPeAdkPolicy.ValidateCab(peStorageInfo,peStorageChain.Single(c=>c.Component=="StorageWMI"&&c.Language==""),peInternational.ImageVersion,null)==new Version(10,0,26100,1),
+    "matching optional StorageWMI CAB validated");
+
 var peInstalled=WinPeAdkPolicy.Packages(peWmi+"\n"+peNetFx);
 Check(WinPeAdkPolicy.Missing(peInternational,peInstalled).Length==4,"skip installed neutral components");
 Check(FirmwareRejected(()=>WinPeAdkPolicy.International(peIntl.Replace("Installed language(s): en-US","Installed language(s): fr-FR"))),"missing default language rejected");

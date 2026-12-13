@@ -14,7 +14,7 @@ public static class WinPeInjection
     public static WinPeInjectionResult Prepare(string source,string sourceHash,string tool,string toolHash,string parent,string? adkRoot=null)
     {
         string? folder=null,mount=null,log=null;
-        bool mountAttempted=false;
+        bool mountAttempted=false,storageWmiVerified=false;
         string dism=Path.Combine(Environment.SystemDirectory,"dism.exe");
         string? ocRoot=null;
         var added=new List<string>();
@@ -85,7 +85,10 @@ public static class WinPeInjection
                 string Dism(params string[] args)=>Run(dism,log,scratch,["/Image:"+mount,..args]);
                 var intl=WinPeAdkPolicy.International(Dism("/Get-Intl"));
                 var installed=WinPeAdkPolicy.Packages(packages);
-                var missing=WinPeAdkPolicy.Missing(intl,installed);
+                storageWmiVerified=WinPeAdkPolicy.CanIncludeStorageWmi(intl,installed,
+                    cab=>File.Exists(Path.Combine(ocRoot,cab.RelativePath.Replace('/','\\'))));
+                if(!storageWmiVerified)File.AppendAllText(log,"\r\nOptional StorageWMI dependency/language CABs unavailable; Win32 USB discovery fallback.\r\n");
+                var missing=WinPeAdkPolicy.Missing(intl,installed,storageWmiVerified);
                 var neutral=installed.Where(p=>p.Language=="").ToDictionary(p=>p.Component,p=>p.Version);
                 // All required source files must exist before the first add.
                 foreach(var cab in missing)
@@ -108,7 +111,7 @@ public static class WinPeInjection
                         throw new InvalidDataException("DISM did not report the expected installed package.");
                 }
                 packages=Dism("/Get-Packages","/Format:Table");
-                if(WinPeAdkPolicy.Missing(intl,WinPeAdkPolicy.Packages(packages)).Length!=0)
+                if(WinPeAdkPolicy.Missing(intl,WinPeAdkPolicy.Packages(packages),storageWmiVerified).Length!=0)
                     throw new InvalidDataException("Component or language verification incomplete.");
             }
             if(!WinPeInjectionPolicy.HasRequiredPackages(packages))
@@ -139,7 +142,7 @@ public static class WinPeInjection
             {
                 var intl=WinPeAdkPolicy.International(Run(dism,log,scratch,["/Image:"+mount,"/Get-Intl"]));
                 var installed=WinPeAdkPolicy.Packages(Run(dism,log,scratch,["/Image:"+mount,"/Get-Packages","/Format:Table"]));
-                if(WinPeAdkPolicy.Missing(intl,installed).Length!=0)
+                if(WinPeAdkPolicy.Missing(intl,installed,storageWmiVerified).Length!=0)
                     throw new InvalidDataException("Committed image component language verification failed.");
             }
             Run(dism,log,scratch,["/Unmount-Image","/MountDir:"+mount,"/Discard"]);
@@ -152,7 +155,8 @@ public static class WinPeInjection
             {
                 JsonSerializer.Serialize(manifest,new{Schema=1,Status="InjectedForReview",CreatedUtc=DateTimeOffset.UtcNow,
                     BootIndex=before.BootIndex,SourceSha256=sourceHash.ToUpperInvariant(),WimSha256=resultHash,
-                    ToolSha256=toolHash.ToUpperInvariant(),AdkComponentsAdded=added.ToArray(),ImagePath=WinPeInjectionPolicy.ImageDirectory+"/"+WinPeInjectionPolicy.ToolName,
+                    ToolSha256=toolHash.ToUpperInvariant(),AdkComponentsAdded=added.ToArray(),StorageWmiChainVerified=storageWmiVerified,
+                    ImagePath=WinPeInjectionPolicy.ImageDirectory+"/"+WinPeInjectionPolicy.ToolName,
                     AuditCommand=@"X:\LenovoBIOSManager\LenovoBIOSManager.WinPE.exe audit --log-directory X:\LenovoBIOSManager\Logs --silent",
                     Note="Image edited offline. No startup script changed; no password included or firmware operation attempted. The audit command requires the current bundled WinPE CLI; X: logs are volatile."},Codec.Json);
                 manifest.Flush(true);
