@@ -185,7 +185,7 @@ public static class FirmwareClientSetup
         FirmwareReportingInfrastructure.VerifyAcl(new DirectoryInfo(path),FirmwareReportingInfrastructure.BaseAcl());
         BootPathTrust.RequireTrusted(path);return false;
     }
-    private static void CreateProtected(string path)
+    internal static void CreateProtected(string path)
     {
         var dir=new DirectoryInfo(path);var acl=FirmwareReportingInfrastructure.BaseAcl();
         FirmwareReportingInfrastructure.CreateNewDirectory(dir,acl);

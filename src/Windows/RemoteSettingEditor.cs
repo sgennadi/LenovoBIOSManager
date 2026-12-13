@@ -127,23 +127,40 @@ public static partial class RemoteBiosInventory
         public static string JournalParent=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
             "LenovoBIOSManager","RemoteAttempts");
 
+        internal static void PrepareJournal()
+        {
+            if(!WmiProvider.IsAdministrator())throw new UnauthorizedAccessException("Administrator required.");
+            string common=Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+            if(string.IsNullOrWhiteSpace(common))throw new InvalidDataException("ProgramData unavailable.");
+            common=Path.GetFullPath(common);
+            var drive=new DriveInfo(Path.GetPathRoot(common)??throw new InvalidDataException("Missing drive."));
+            if(drive.DriveType!=DriveType.Fixed||!drive.DriveFormat.Equals("NTFS",StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Fixed local NTFS required for remote write journal.");
+            string appRoot=Path.Combine(common,"LenovoBIOSManager");
+            BootPathTrust.RequireTrustedCreationParent(common);
+            bool missing=false;
+            try{_=File.GetAttributes(appRoot);}
+            catch(FileNotFoundException){missing=true;}
+            catch(DirectoryNotFoundException){missing=true;}
+            if(missing)FirmwareClientSetup.CreateProtected(appRoot);
+            // Never take over an existing, user-writable application folder.
+            BootPathTrust.RequireTrusted(appRoot);
+            string parent=JournalParent;
+            if(FirmwareClientSetup.NeedsDirectory(parent))FirmwareClientSetup.CreateProtected(parent);
+            BootPathTrust.RequireTrusted(parent);
+        }
+
         private static string Reserve(RemoteSettingSnapshot state,Change change)
         {
+            PrepareJournal();
             string parent=JournalParent;
-            // The application root must already have administrator-controlled
-            // ACLs. Create only the dedicated child; never repair existing ACLs.
-            if(FirmwareClientSetup.NeedsDirectory(parent))
-            {
-                var dir=new DirectoryInfo(parent);var acl=FirmwareReportingInfrastructure.BaseAcl();
-                FirmwareReportingInfrastructure.CreateNewDirectory(dir,acl);
-                FirmwareReportingInfrastructure.VerifyAcl(dir,acl);
-            }
-            BootPathTrust.RequireTrusted(parent);
             string path=Path.Combine(parent,state.DeviceHash.ToUpperInvariant()+"-"+state.BootUtc.UtcDateTime.Ticks+".json");
             using var stream=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None);
             JsonSerializer.Serialize(stream,new{Schema=1,CreatedUtc=DateTimeOffset.UtcNow,Snapshot=state,Change=change,
                 Note="Remote write intent and backup, not proof of successful application."},Codec.Json);
-            stream.Flush(true);return path;
+            stream.Flush(true);
+            // Keep the create-only intent even if later validation fails.
+            return path;
         }
 
         private sealed class AuthSession(RemoteSettingSession owner):IAuthenticatedSettingSession

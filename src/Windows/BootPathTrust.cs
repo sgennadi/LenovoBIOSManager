@@ -13,7 +13,16 @@ internal static class BootPathTrust
         "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"
     };
 
-    internal static void RequireTrusted(string directory,params string[] fileNames)
+    internal static void RequireTrusted(string directory,params string[] fileNames)=>
+        VerifyPath(directory,true,fileNames);
+
+    // Only for exclusive creation of a NEW directory with a protected ACL.
+    // ProgramData may permit ordinary users to create their own children.
+    // They must never be able to replace/delete our new protected child.
+    internal static void RequireTrustedCreationParent(string directory)=>
+        VerifyPath(directory,false,[]);
+
+    private static void VerifyPath(string directory,bool protectLeafContents,string[] fileNames)
     {
         const FileSystemRights fileMutation=FileSystemRights.WriteData|FileSystemRights.AppendData|
             FileSystemRights.WriteExtendedAttributes|FileSystemRights.WriteAttributes|
@@ -45,7 +54,7 @@ internal static class BootPathTrust
             if(!dir.Exists||(dir.Attributes&FileAttributes.ReparsePoint)!=0)
                 throw new UnauthorizedAccessException($"Missing or reparse-point directory: {dir.FullName}");
             Verify(dir.GetAccessControl(AccessControlSections.Owner|AccessControlSections.Access),
-                dir.FullName==leaf.FullName?fileMutation|ancestorMutation:ancestorMutation,dir.FullName);
+                protectLeafContents&&dir.FullName==leaf.FullName?fileMutation|ancestorMutation:ancestorMutation,dir.FullName);
         }
         foreach(string name in fileNames)
         {
