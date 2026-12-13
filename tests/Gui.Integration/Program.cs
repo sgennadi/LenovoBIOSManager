@@ -276,6 +276,8 @@ internal static class Program
             Pump();window.UpdateLayout();
             var remoteGrid=Find<DataGrid>("RemoteSettingsGrid");
             Assert(remoteGrid.IsReadOnly&&remoteGrid.Items.Count==1&&view.IsActive,"remote result is readable while remaining status query finishes");
+            var details=Find<Expander>("RemoteDetails");
+            details.IsExpanded=true;Pump();window.UpdateLayout();
             var diagnostic=Find<TextBlock>("RemoteReadDiagnostic");
             Assert(diagnostic.Text.Contains("BIOS: Readable")&&diagnostic.Text.Contains("Network reachability was not tested independently"),
                 "structured explicit remote evidence does not infer independent reachability");
@@ -288,6 +290,16 @@ internal static class Program
             held.TrySetResult();
             WaitFor(()=>!view.IsActive,"in-flight access observation finishes");
             Assert(reads==1,"no automatic repeat of the BIOS read");
+            details.IsExpanded=false;Pump();window.UpdateLayout();
+            var edit=Find<Button>("EditRemoteSetting");var expand=Find<Button>("ExpandRemoteSettings");
+            Assert(edit.IsVisible&&edit.ActualHeight>0&&Find<GridSplitter>("RemoteSettingsSplitter").IsVisible&&
+                double.IsPositiveInfinity(remoteGrid.MaxHeight),"remote edit action is outside scrolling diagnostics; BIOS grid has no fixed height cap");
+            double before=remoteGrid.ActualHeight;
+            expand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();window.UpdateLayout();
+            Assert(!grid.IsVisible&&remoteGrid.ActualHeight>before&&edit.IsVisible,"expand BIOS frees computer roster space");
+            expand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();window.UpdateLayout();
+            Assert(grid.IsVisible&&Find<GridSplitter>("RemoteSettingsSplitter").IsVisible,"restore split workspace");
+            Assert(!edit.IsEnabled&&Find<TextBlock>("RemoteEditReason").Text.Length>0,"unsupported remote edit explains why");
             Console.WriteLine("PASS: priority single-device read, cancelled access queue and isolated read-only remote settings.");
         }
         finally{held.TrySetResult();Pump();window.Close();}

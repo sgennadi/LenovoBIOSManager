@@ -73,8 +73,18 @@ internal sealed class DirectoryInventoryView:UserControl
     private readonly TextBlock resultDiagnostic=new(){TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,3,0,5)};
     private readonly TextBlock remoteSummary=new(){TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,3,0,4)};
     private readonly DataGrid remoteSettings=new(){AutoGenerateColumns=false,IsReadOnly=true,CanUserAddRows=false,
-        EnableRowVirtualization=true,EnableColumnVirtualization=true,SelectionMode=DataGridSelectionMode.Extended,MaxHeight=170};
-    private readonly StackPanel remoteResult=new(){Visibility=Visibility.Collapsed};
+        EnableRowVirtualization=true,EnableColumnVirtualization=true,SelectionMode=DataGridSelectionMode.Extended,MinHeight=64};
+    private readonly Grid remoteResult=new(){Visibility=Visibility.Collapsed};
+    private readonly TextBlock editReason=new(){TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,3,0,4)};
+    private readonly Button expandSettings=MakeButton("Expand BIOS"),editSetting=MakeButton("Edit / Apply...");
+    private readonly RowDefinition rosterHeight=new(){Height=new GridLength(1,GridUnitType.Star)},
+        splitterHeight=new(){Height=new GridLength(0)},resultHeight=new(){Height=GridLength.Auto};
+    private readonly DockPanel rosterArea=new();
+    private readonly GridSplitter resultSplitter=new(){Height=7,HorizontalAlignment=HorizontalAlignment.Stretch,
+        VerticalAlignment=VerticalAlignment.Stretch,ResizeDirection=GridResizeDirection.Rows,
+        ResizeBehavior=GridResizeBehavior.PreviousAndNext,ShowsPreview=true,Visibility=Visibility.Collapsed};
+    private bool expandedSettings;
+    private GridLength savedRosterHeight,savedResultHeight;
     private readonly TextBox report=new(){IsReadOnly=true,TextWrapping=TextWrapping.Wrap,
         VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
     private readonly Button search=MakeButton("Refresh AD"),scan=MakeButton("Read BIOS"),
@@ -83,8 +93,7 @@ internal sealed class DirectoryInventoryView:UserControl
         previous=MakeButton("Previous"),next=MakeButton("Next"),check=MakeButton("Check status");
     private readonly Button session=MakeButton("Domain Session");
     private readonly MenuItem captureProfileItem=new(){Header="Save Smart Profile..."};
-    private readonly Button editSetting=MakeButton("Edit setting...");
-    private string? lastRemoteRequested;
+     private string? lastRemoteRequested;
     private readonly TextBlock sessionInfo=new(){TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,3,0,5)};
     private readonly TextBlock targetInfo=new(){TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,3)};
     private readonly ComboBox degree=new(){Width=62,ItemsSource=new[]{1,2,4,8},SelectedItem=4};
@@ -113,9 +122,10 @@ internal sealed class DirectoryInventoryView:UserControl
         controller.Text=initialController;
         UseLayoutRounding=true;FontSize=13;
         var root=new Grid{Margin=new Thickness(embedded?0:14)};
-        foreach(var height in new[]{GridLength.Auto,GridLength.Auto,new GridLength(1,GridUnitType.Star),
-            GridLength.Auto,GridLength.Auto,GridLength.Auto})
-            root.RowDefinitions.Add(new RowDefinition{Height=height});
+        root.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
+        root.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
+        root.RowDefinitions.Add(rosterHeight);root.RowDefinitions.Add(splitterHeight);
+        root.RowDefinitions.Add(resultHeight);root.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
         var heading=new StackPanel();
         heading.Children.Add(new TextBlock{Text="Remote BIOS inventory",FontSize=22,FontWeight=FontWeights.SemiBold});
         heading.Children.Add(new TextBlock{Text="AD accounts load when connecting. Status checks verify Windows identity and namespace access; only Read BIOS reads settings.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,3,0,5)});
@@ -181,7 +191,7 @@ internal sealed class DirectoryInventoryView:UserControl
         var rowStyle=new Style(typeof(DataGridRow));
         rowStyle.Setters.Add(new Setter(FrameworkElement.ToolTipProperty,new Binding("Detail")));
         computers.RowStyle=rowStyle;
-        rosterPanel.Children.Add(computers);Grid.SetRow(rosterPanel,2);root.Children.Add(rosterPanel);
+        rosterPanel.Children.Add(computers);
         var scanArea=new StackPanel{Margin=new Thickness(0,8,0,6)};
         scanArea.Children.Add(targetInfo);
         SetId(host,"ManualComputerTarget","Computer name, FQDN or IP address");
@@ -192,35 +202,54 @@ internal sealed class DirectoryInventoryView:UserControl
         parallelOptions.Children.Add(new TextBlock{Text="Parallel BIOS reads",VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,3,8,3)});
         parallelOptions.Children.Add(degree);
         scanArea.Children.Add(scanRow);scanArea.Children.Add(parallelOptions);scanArea.Children.Add(status);scanArea.Children.Add(progress);
-        Grid.SetRow(scanArea,3);root.Children.Add(scanArea);
+        DockPanel.SetDock(scanArea,Dock.Bottom);rosterArea.Children.Add(scanArea);rosterArea.Children.Add(rosterPanel);
+        Grid.SetRow(rosterArea,2);root.Children.Add(rosterArea);
+        SetId(resultSplitter,"RemoteSettingsSplitter","Resize computers and BIOS settings");
+        resultSplitter.SetResourceReference(Control.BackgroundProperty,SystemColors.ControlDarkBrushKey);
+        Grid.SetRow(resultSplitter,3);root.Children.Add(resultSplitter);
         report.MaxHeight=160;
         remoteSettings.Columns.Add(new DataGridTextColumn{Header="BIOS setting",Binding=new Binding("Name"),Width=new DataGridLength(2,DataGridLengthUnitType.Star)});
         remoteSettings.Columns.Add(new DataGridTextColumn{Header="Current value",Binding=new Binding("DisplayValue"),Width=new DataGridLength(1,DataGridLengthUnitType.Star)});
         remoteSettings.Columns.Add(new DataGridTextColumn{Header="Description",Binding=new Binding("Description"),Width=new DataGridLength(3,DataGridLengthUnitType.Star)});
-        var remoteHelp=new TextBlock{TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,4,0,4)};
+        var remoteHelp=new TextBlock{TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,4,0,4),MaxHeight=48,TextTrimming=TextTrimming.CharacterEllipsis};
         remoteSettings.SelectionChanged+=(_,_)=>{
             remoteHelp.Text=remoteSettings.SelectedItem is Setting setting?
-                setting.Description+"\n"+setting.CurrentValueDescription:"";
+                setting.Description+" | "+setting.CurrentValueDescription:"";
             RefreshProfileExport();
         };
-        SetId(remoteSettings,"RemoteSettingsGrid","Remote BIOS settings (read only)");
-        remoteResult.Children.Add(remoteSummary);remoteResult.Children.Add(resultDiagnostic);
-        remoteResult.Children.Add(new TextBlock{Text="Select one or more eligible settings (Ctrl / Shift) to save a Smart Profile from Export.",TextWrapping=TextWrapping.Wrap});
-        remoteResult.Children.Add(remoteSettings);remoteResult.Children.Add(remoteHelp);
-        editSetting.HorizontalAlignment=HorizontalAlignment.Left;
-        editSetting.IsEnabled=false;editSetting.ToolTip="Select one or more supported settings on this computer and review one batch. Overlapping aliases are blocked.";
-        SetId(editSetting,"EditRemoteSetting","Review remote BIOS setting");
+        SetId(remoteSettings,"RemoteSettingsGrid","Remote BIOS settings");
+        remoteResult.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
+        remoteResult.RowDefinitions.Add(new RowDefinition{Height=new GridLength(1,GridUnitType.Star)});
+        remoteResult.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
+        var resultHeading=new StackPanel();
+        var headingRow=new DockPanel();
+        DockPanel.SetDock(expandSettings,Dock.Right);headingRow.Children.Add(expandSettings);
+        headingRow.Children.Add(new TextBlock{Text="Remote BIOS settings",FontWeight=FontWeights.SemiBold,
+            VerticalAlignment=VerticalAlignment.Center});
+        SetId(expandSettings,"ExpandRemoteSettings","Expand or restore remote BIOS settings");
+        expandSettings.Click+=(_,_)=>ToggleSettingsPane();
+        resultHeading.Children.Add(headingRow);resultHeading.Children.Add(remoteSummary);
+        resultHeading.Children.Add(new TextBlock{Text="Select one or more supported rows (Ctrl / Shift), then Edit / Apply. Drag the divider to resize.",
+            TextWrapping=TextWrapping.Wrap});
+        remoteResult.Children.Add(resultHeading);
+        Grid.SetRow(remoteSettings,1);remoteResult.Children.Add(remoteSettings);
+        Grid.SetRow(remoteHelp,2);remoteResult.Children.Add(remoteHelp);
+        editSetting.IsEnabled=false;
+        SetId(editSetting,"EditRemoteSetting","Edit / Apply remote BIOS settings");
+        UiBrand.IconButton(editSetting,"\uE73E");
         editSetting.Click+=async(_,_)=>await EditSettingAsync();
-        remoteResult.Children.Add(editSetting);
+        ToolTipService.SetShowOnDisabled(editSetting,true);
+        SetId(editReason,"RemoteEditReason","Remote edit availability");
         var resultBody=new StackPanel();
         SetId(selectedDiagnostic,"SelectedAccessDiagnostic","Selected AD computer access diagnostics");
         SetId(resultDiagnostic,"RemoteReadDiagnostic","Last explicit remote BIOS diagnostic");
-        resultBody.Children.Add(selectedDiagnostic);
-        resultBody.Children.Add(remoteResult);
+        resultBody.Children.Add(selectedDiagnostic);resultBody.Children.Add(resultDiagnostic);
         resultBody.Children.Add(new Expander{Header="Raw JSON",Content=report});
-        details.Content=new ScrollViewer{Content=resultBody,MaxHeight=220,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
+        details.Content=new ScrollViewer{Content=resultBody,MaxHeight=125,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
         SetId(details,"RemoteDetails","Inventory details and diagnostics");
-        Grid.SetRow(details,4);root.Children.Add(details);
+        var resultContainer=new DockPanel();
+        DockPanel.SetDock(details,Dock.Bottom);resultContainer.Children.Add(details);resultContainer.Children.Add(remoteResult);
+        Grid.SetRow(resultContainer,4);root.Children.Add(resultContainer);
         var actions=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,5,0,0)};
         var exportMenu=new Button{Content="Export...",Padding=new Thickness(9,4,9,4),Margin=new Thickness(4,0,0,0)};
         var menu=new ContextMenu();
@@ -233,8 +262,9 @@ internal sealed class DirectoryInventoryView:UserControl
         copyItem.Click+=(_,_)=>copy.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         saveItem.Click+=(_,_)=>export.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         exportMenu.SetBinding(UIElement.IsEnabledProperty,new Binding(nameof(UIElement.IsEnabled)){Source=export});
-        actions.Children.Add(exportMenu);actions.Children.Add(close);
-        Grid.SetRow(actions,5);root.Children.Add(actions);Content=root;
+        actions.Children.Add(editSetting);actions.Children.Add(exportMenu);actions.Children.Add(close);
+        var footer=new StackPanel();footer.Children.Add(editReason);footer.Children.Add(actions);
+        Grid.SetRow(footer,5);root.Children.Add(footer);Content=root;
         foreach(var input in new[]{controller,prefix,baseDn})
             input.TextChanged+=(_,_)=>{if(!updatingScope){ClearDirectory();Update();}};
         host.TextChanged+=(_,_)=>{
@@ -423,11 +453,41 @@ internal sealed class DirectoryInventoryView:UserControl
         finally{synchronizingSelection=false;}
         checkInfo.Text="";RenderPage();
     }
+    private void SetResultPane(bool visible)
+    {
+        if(expandedSettings)ToggleSettingsPane();
+        remoteResult.Visibility=visible?Visibility.Visible:Visibility.Collapsed;
+        resultSplitter.Visibility=visible?Visibility.Visible:Visibility.Collapsed;
+        rosterHeight.MinHeight=visible?105:0;resultHeight.MinHeight=visible?105:0;
+        rosterHeight.Height=new GridLength(1,GridUnitType.Star);
+        resultHeight.Height=visible?new GridLength(1.15,GridUnitType.Star):GridLength.Auto;
+        splitterHeight.Height=new GridLength(visible?7:0);
+        details.IsExpanded=false;
+    }
+    private void ToggleSettingsPane()
+    {
+        if(remoteResult.Visibility!=Visibility.Visible&&!expandedSettings)return;
+        if(!expandedSettings)
+        {
+            savedRosterHeight=rosterHeight.Height;savedResultHeight=resultHeight.Height;
+            rosterHeight.MinHeight=0;rosterArea.Visibility=Visibility.Collapsed;
+            rosterHeight.Height=new GridLength(0);splitterHeight.Height=new GridLength(0);
+            resultSplitter.Visibility=Visibility.Collapsed;resultHeight.Height=new GridLength(1,GridUnitType.Star);
+            expandedSettings=true;expandSettings.Content="Restore computers";
+        }
+        else
+        {
+            rosterArea.Visibility=Visibility.Visible;rosterHeight.MinHeight=105;
+            rosterHeight.Height=savedRosterHeight;resultHeight.Height=savedResultHeight;
+            splitterHeight.Height=new GridLength(7);resultSplitter.Visibility=Visibility.Visible;
+            expandedSettings=false;expandSettings.Content="Expand BIOS";
+        }
+    }
     private void ClearReport()
     {
         lastRemoteRequested=null;
         reportValue=null;report.Clear();remoteSettings.ItemsSource=null;remoteSummary.Text="";resultDiagnostic.Text="";
-        remoteResult.Visibility=Visibility.Collapsed;details.IsExpanded=false;
+        SetResultPane(false);
     }
     private void Begin(string message){busy=true;ClearReport();status.Text=message;Update();}
     private void ShowReport(object value)
@@ -435,18 +495,18 @@ internal sealed class DirectoryInventoryView:UserControl
         reportValue=value;
         if(value is RemoteInventoryReport remote)
         {
-            remoteResult.Visibility=Visibility.Visible;
+            SetResultPane(true);
             remoteSummary.Text=remote.Target+" | "+remote.Status+" | Remote inventory"+
                 (remote.Inventory is Inventory snapshot?
                     $"\n{snapshot.Manufacturer} | {snapshot.Model} {snapshot.ProductName} | BIOS {snapshot.BiosVersion} | {snapshot.PasswordDescription} | {snapshot.Settings.Length} settings":"");
-            resultDiagnostic.Text=remote.Diagnostic?.Detail??"No layered evidence available. Review the returned status and raw report.";
+            resultDiagnostic.Text=(remote.Diagnostic?.Detail??"No layered evidence available. Review the returned status and raw report.")
+                .Replace("Remote changes are not supported.","This read did not change settings. Use Edit / Apply for eligible settings.");
             remoteSettings.ItemsSource=remote.Inventory?.Settings;
             remoteSettings.Visibility=remote.Inventory?.Settings.Length>0?Visibility.Visible:Visibility.Collapsed;
-            details.IsExpanded=true;
         }
         else
         {
-            remoteSettings.ItemsSource=null;remoteResult.Visibility=Visibility.Collapsed;details.IsExpanded=false;
+            remoteSettings.ItemsSource=null;SetResultPane(false);
         }
         report.Text=value is DirectoryInventoryReport list?
             JsonSerializer.Serialize(new{list.Status,list.Message,list.Controller,list.Domain,list.BaseDn,ComputerCount=list.Computers?.Length??0,
@@ -602,17 +662,36 @@ internal sealed class DirectoryInventoryView:UserControl
         var eligible=SmartProfiles.CaptureCandidates(snapshot);
         return remoteSettings.SelectedItems.OfType<Setting>().Where(eligible.Contains).ToArray();
     }
-    private bool CanEditSetting()=>!busy&&!Checking&&!closed&&computers.SelectedItems.Count<=1&&
-        lastRemoteRequested is not null&&lastRemoteRequested.Equals(host.Text.Trim(),StringComparison.OrdinalIgnoreCase)&&
-        reportValue is RemoteInventoryReport {Status:"Complete",Inventory:Inventory snapshot} remote&&
-        DirectoryInventoryPolicy.ValidFqdn(remote.Target)&&WmiProvider.IsAdministrator()&&
-        remoteSettings.SelectedItems.Count>0&&
-        RemoteSettingBatch.CanReview(snapshot,remoteSettings.SelectedItems.OfType<Setting>());
+    private string? EditBlockReason()
+    {
+        if(busy||Checking||closed)return "Wait for the current operation / access check to finish.";
+        if(computers.SelectedItems.Count>1)return "Select one computer before editing BIOS.";
+        if(reportValue is not RemoteInventoryReport remote)return "Read BIOS explicitly before editing.";
+        if(lastRemoteRequested is null||!lastRemoteRequested.Equals(host.Text.Trim(),StringComparison.OrdinalIgnoreCase))
+            return "Target changed. Read BIOS for this computer again.";
+        if(remote.Status!="Complete"||remote.Inventory is not Inventory snapshot)return "Complete BIOS inventory required.";
+        if(!DirectoryInventoryPolicy.ValidFqdn(remote.Target))return "Verified remote DNS identity required.";
+        if(!WmiProvider.IsAdministrator())return "Run Lenovo BIOS Manager as administrator to enable Edit / Apply.";
+        var capability=RemoteSettingEdit.Inspect(snapshot);
+        if(!capability.Eligible)return capability.Detail;
+        var rows=remoteSettings.SelectedItems.OfType<Setting>().ToArray();
+        if(rows.Length==0)return "Select a supported BIOS setting.";
+        if(ProfileApplyPolicy.HasOverlappingSettings(rows.Select(s=>s.Name)))
+            return "Select distinct supported settings; overlapping aliases are blocked.";
+        foreach(var row in rows)
+            if(RemoteSettingEdit.ReviewBlockReason(snapshot,row) is string reason)return row.Name+": "+reason;
+        return RemoteSettingBatch.CanReview(snapshot,rows)?null:"Selected settings cannot be reviewed.";
+    }
+
+    private bool CanEditSetting()=>EditBlockReason() is null;
 
     private void RefreshProfileExport()
     {
         captureProfileItem.IsEnabled=SelectedCaptureCandidates().Length>0;
-        editSetting.IsEnabled=CanEditSetting();
+        var reason=EditBlockReason();
+        editSetting.IsEnabled=reason is null;
+        editReason.Text=reason??"Ready to review firmware choices and confirm Apply.";
+        editSetting.ToolTip=editReason.Text;
     }
 
     private async Task EditSettingAsync()

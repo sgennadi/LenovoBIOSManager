@@ -20,15 +20,27 @@ public static class RemoteSettingEdit
         return new("NoPassword",true,"Explicit firmware selections; no password reported.");
     }
 
-    public static bool CanReview(Inventory inventory,Setting setting)
+    public static bool CanReview(Inventory inventory,Setting setting)=>ReviewBlockReason(inventory,setting) is null;
+
+    public static string? ReviewBlockReason(Inventory inventory,Setting setting)
     {
-        if(!Inspect(inventory).Eligible||!Policy.IsPilotSetting(setting.Name)||!Policy.IsSafeToken(setting.Name))return false;
+        var capability=Inspect(inventory);
+        if(!capability.Eligible)return capability.Detail;
+        if(!Policy.IsPilotSetting(setting.Name)||!Policy.IsSafeToken(setting.Name))
+            return "Read-only: outside the permitted write list.";
         var rows=inventory.Settings.Where(s=>s.Name.Equals(setting.Name,StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
-        if(rows.Length!=1||rows[0]!=setting)return false;
-        return DesktopSettingPolicy.IsCandidate(inventory)?
-            DesktopOptions.Read(setting) is DesktopOptions options&&Policy.IsPermittedValue(setting.Name,options.Current)&&
-                options.Values.Any(v=>v!=options.Current&&Policy.IsPermittedValue(setting.Name,v)):
-            Policy.IsPermittedValue(setting.Name,setting.Value)&&setting.Value.Length<=256;
+        if(rows.Length!=1||rows[0]!=setting)return "Setting missing or ambiguous.";
+        if(DesktopSettingPolicy.IsCandidate(inventory))
+        {
+            var options=DesktopOptions.Read(setting);
+            if(options is null)return "Complete embedded Optional choices required; no guessed values.";
+            if(!Policy.IsPermittedValue(setting.Name,options.Current)||
+                !options.Values.Any(v=>v!=options.Current&&Policy.IsPermittedValue(setting.Name,v)))
+                return "No permitted alternative in the reported embedded choices.";
+            return null;
+        }
+        return Policy.IsPermittedValue(setting.Name,setting.Value)&&setting.Value.Length<=256?null:
+            "Current firmware value is not an eligible exact token.";
     }
 
     public static string Current(Inventory inventory,Setting setting)=>
