@@ -65,6 +65,9 @@ internal sealed class DirectoryInventoryView:UserControl
         manufacturerFilter=new(){MinWidth=100,ItemsSource=new[]{"All manufacturers","Lenovo","Not Lenovo","Unknown","Not checked"},SelectedIndex=0},
         accessFilter=new(){MinWidth=120,ItemsSource=new[]{"All statuses","Online","No access","No response","WMI unavailable","Authentication issue","Identity mismatch","Not Lenovo","Not checked","Not eligible","Disabled","Unknown"},SelectedIndex=0};
     private readonly CheckBox autoCheck=new(){Content="Auto-check page",IsChecked=true,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(8,0,4,0)};
+    private readonly CheckBox autoRead=new(){Content="Auto-read BIOS",IsChecked=true,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(8,0,4,0)};
+    private readonly System.Windows.Threading.DispatcherTimer selectionReadTimer=new(){Interval=TimeSpan.FromMilliseconds(350)};
+    private string? queuedReadTarget;
     private readonly Func<string,string?,RemoteInventoryReport> scanManual;
     private readonly Func<string,string,string?,DirectoryInventoryReport> listComputers;
     private readonly Func<IEnumerable<string>,Action<DirectoryAccessObservation>,CancellationToken,Task> checkPage;
@@ -141,7 +144,7 @@ internal sealed class DirectoryInventoryView:UserControl
         root.RowDefinitions.Add(resultHeight);root.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
         var heading=new StackPanel();
         heading.Children.Add(new TextBlock{Text="Remote BIOS inventory",FontSize=22,FontWeight=FontWeights.SemiBold});
-        heading.Children.Add(new TextBlock{Text="AD accounts load when connecting. Status checks verify Windows identity and namespace access; only Read BIOS reads settings.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,3,0,5)});
+        heading.Children.Add(new TextBlock{Text="AD accounts load when connecting. Status checks verify identity and namespace access. Selecting one computer reads its BIOS when Auto-read BIOS is enabled.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,3,0,5)});
         sessionInfo.Text=RemoteDomainSession.Description;
         heading.Children.Add(sessionInfo);
         if(embedded)heading.Visibility=Visibility.Collapsed;
@@ -189,7 +192,19 @@ internal sealed class DirectoryInventoryView:UserControl
         SetId(rosterInfo,"RosterInfo","Directory list summary");
         SetId(checkInfo,"CheckInfo","Access check summary");
         foreach(var b in new[]{previous,next,check})paging.Children.Add(b);
-        paging.Children.Add(autoCheck);filters.Children.Add(paging);
+        paging.Children.Add(autoCheck);
+        SetId(autoRead,"AutoReadBios","Read BIOS automatically when selecting one computer");
+        paging.Children.Add(autoRead);filters.Children.Add(paging);
+        selectionReadTimer.Tick+=async(_,_)=>{
+            string? target=queuedReadTarget;
+            CancelSelectionRead();
+            if(target is not null&&autoRead.IsChecked==true&&!closed&&!busy&&IsVisible&&IsEnabled&&
+                computers.SelectedItems.Count==1&&host.Text.Trim().Equals(target,StringComparison.OrdinalIgnoreCase)&&
+                scan.IsEnabled)await ScanAsync();
+        };
+        autoRead.Unchecked+=(_,_)=>CancelSelectionRead();
+        autoRead.Checked+=(_,_)=>QueueSelectionRead();
+        IsVisibleChanged+=(_,_)=>{if(!IsVisible)CancelSelectionRead();};
         filters.Children.Add(rosterInfo);filters.Children.Add(checkInfo);
         var filterScroll=new ScrollViewer{Content=filters,MaxHeight=160,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
@@ -283,6 +298,7 @@ internal sealed class DirectoryInventoryView:UserControl
         foreach(var input in new[]{controller,prefix,baseDn})
             input.TextChanged+=(_,_)=>{if(!updatingScope){ClearDirectory();Update();}};
         host.TextChanged+=(_,_)=>{
+            if(!synchronizingSelection)CancelSelectionRead();
             if(!synchronizingSelection&&computers.SelectedItems.Count>0)
             {
                 synchronizingSelection=true;
@@ -302,6 +318,7 @@ internal sealed class DirectoryInventoryView:UserControl
             }
             finally{synchronizingSelection=false;}
             Update();
+            QueueSelectionRead();
         };
         filter.TextChanged+=(_,_)=>FilterChanged();
         foreach(var picker in new[]{osFilter,accountFilter,accessFilter,manufacturerFilter})picker.SelectionChanged+=(_,_)=>FilterChanged();
@@ -336,7 +353,7 @@ internal sealed class DirectoryInventoryView:UserControl
         compliance.Click+=(_,_)=>{if(!busy&&!Checking)new FleetComplianceWindow(){Owner=DialogOwner}.ShowDialog();};
         close.Visibility=embedded?Visibility.Collapsed:Visibility.Visible;
         close.Click+=(_,_)=>DialogOwner.Close();
-        status.Text="Enter a computer name or IP, or connect to AD. No BIOS reads while typing or selecting.";
+        status.Text="Select a computer to read BIOS automatically, or enter a name/IP and click Read BIOS.";
         if(autoLoad)
         {
             bool started=false;
@@ -356,8 +373,17 @@ internal sealed class DirectoryInventoryView:UserControl
         SessionChanged?.Invoke();
         await SearchAsync();
     }
-    internal void Shutdown(){closed=true;checkCancellation?.Cancel();}
-    internal void CancelQueuedChecks(){if(Checking)checkCancellation?.Cancel();}
+    private void CancelSelectionRead(){selectionReadTimer.Stop();queuedReadTarget=null;}
+    private void QueueSelectionRead()
+    {
+        CancelSelectionRead();
+        if(closed||busy||!IsVisible||!IsEnabled||autoRead.IsChecked!=true||computers.SelectedItems.Count!=1)return;
+        var selected=SelectedTargets();
+        if(selected.Length!=1||!host.Text.Trim().Equals(selected[0],StringComparison.OrdinalIgnoreCase))return;
+        queuedReadTarget=selected[0];selectionReadTimer.Start();
+    }
+    internal void Shutdown(){closed=true;CancelSelectionRead();checkCancellation?.Cancel();}
+    internal void CancelQueuedChecks(){CancelSelectionRead();if(Checking)checkCancellation?.Cancel();}
     private static Button MakeButton(string text)=>new(){Content=text,Padding=new Thickness(10,4,10,4),
         Margin=new Thickness(5,0,0,4),MinHeight=28};
     private static void SetId(DependencyObject item,string id,string label)
@@ -381,7 +407,7 @@ internal sealed class DirectoryInventoryView:UserControl
         computers.IsEnabled=!busy;
         host.IsEnabled=!busy;
         foreach(var control in new Control[]{filter,osFilter,accountFilter,accessFilter,manufacturerFilter})control.IsEnabled=!busy;
-        autoCheck.IsEnabled=idle;
+        autoCheck.IsEnabled=idle;autoRead.IsEnabled=!busy;
         bool validController=controller.Text.Trim().Equals("auto",StringComparison.OrdinalIgnoreCase)||
             DirectoryInventoryPolicy.ValidFqdn(controller.Text.Trim());
         discover.IsEnabled=browse.IsEnabled=idle&&validController;
@@ -395,7 +421,8 @@ internal sealed class DirectoryInventoryView:UserControl
         string[] selected=SelectedTargets();
         bool multiple=computers.SelectedItems.Count>1;
         var readTargets=ReadTargets(selected,multiple);
-        targetInfo.Text=multiple?$"{selected.Length} eligible selected computers. No BIOS read until you click Read BIOS.":
+        targetInfo.Text=multiple?$"{selected.Length} eligible selected computers. Click Read BIOS for batch inventory.":
+            autoRead.IsChecked==true?"Select one computer to read BIOS; enter a name/IP for manual Read BIOS.":
             "Computer name / FQDN / IP address (manual entry or AD selection)";
         string label=multiple?$"Read BIOS ({selected.Length})":"Read BIOS";
         if(!Equals(System.Windows.Automation.AutomationProperties.GetName(scan),label)||scan.Content is string)
@@ -430,6 +457,7 @@ internal sealed class DirectoryInventoryView:UserControl
     private void FilterChanged(){page=0;RenderPage();}
     private void RenderPage()
     {
+        CancelSelectionRead();
         string query=filter.Text,os=osFilter.SelectedItem as string??"All OS",
             account=accountFilter.SelectedItem as string??"All accounts",access=accessFilter.SelectedItem as string??"All statuses";
         string manufacturer=manufacturerFilter.SelectedItem as string??"All manufacturers";
@@ -441,9 +469,14 @@ internal sealed class DirectoryInventoryView:UserControl
         synchronizingSelection=true;
         try
         {
-            bool wasSelected=computers.SelectedItems.Count>0;
+            var oldSelection=computers.SelectedItems.OfType<DirectoryComputerView>().ToArray();
             computers.ItemsSource=pageRows;
-            if(wasSelected)host.Clear();
+            foreach(var selected in oldSelection.Where(pageRows.Contains))
+                if(!computers.SelectedItems.Contains(selected))computers.SelectedItems.Add(selected);
+            if(oldSelection.Length>0&&computers.SelectedItems.Count==0)host.Clear();
+            else if(computers.SelectedItems.Count==1&&computers.SelectedItem is DirectoryComputerView current&&
+                directory?.Domain is string domain&&DirectoryAccess.Eligible(current.Computer,domain))host.Text=current.DnsHostName;
+            else if(computers.SelectedItems.Count>1)host.Clear();
         }
         finally{synchronizingSelection=false;}
         Update();
@@ -506,7 +539,7 @@ internal sealed class DirectoryInventoryView:UserControl
         reportValue=null;report.Clear();remoteSettings.ItemsSource=null;remoteSummary.Text="";resultDiagnostic.Text="";
         SetResultPane(false);
     }
-    private void Begin(string message){busy=true;ClearReport();status.Text=message;Update();}
+    private void Begin(string message){CancelSelectionRead();busy=true;ClearReport();status.Text=message;Update();}
     private void ShowReport(object value)
     {
         reportValue=value;
@@ -636,6 +669,7 @@ internal sealed class DirectoryInventoryView:UserControl
     }
     private async Task ScanAsync()
     {
+        CancelSelectionRead();
         if(!scan.IsEnabled||busy||closed)return;
         var targets=ReadTargets(SelectedTargets(),computers.SelectedItems.Count>1);
         if(targets.Length==0)return;

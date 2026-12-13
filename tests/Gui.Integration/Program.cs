@@ -709,8 +709,11 @@ internal static class Program
             var rows=new[]{new DirectoryComputer("PC01","pc01.example.invalid","CN=PC01,DC=example,DC=invalid","Windows",true),
                 new DirectoryComputer("PC02","pc02.example.invalid","CN=PC02,DC=example,DC=invalid","Windows",true)};
             window.PresentDirectory(new DirectoryInventoryReport("Complete","Synthetic directory",Domain:"example.invalid",Computers:rows));
+            var autoRead=Find<CheckBox>("AutoReadBios");
+            Assert(autoRead.IsChecked==true,"automatic single-computer read enabled by default");
+            autoRead.IsChecked=false;
             grid.SelectedItem=grid.Items.Cast<DirectoryComputerView>().Single(r=>r.Computer==rows[0]);Pump();
-            Assert(host.Text=="pc01.example.invalid"&&reads==0&&read.IsEnabled,"AD selection fills target without reading");
+            Assert(host.Text=="pc01.example.invalid"&&reads==0&&read.IsEnabled,"AD selection fills target in manual mode");
             grid.SelectedItems.Add(grid.Items.Cast<DirectoryComputerView>().Single(r=>r.Computer==rows[1]));Pump();
             Assert(grid.SelectedItems.Count==2&&host.IsEnabled&&reads==0,"multi-selection leaves manual entry available");
             host.Text="192.0.2.10";Pump();
@@ -719,6 +722,16 @@ internal static class Program
             read.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             WaitFor(()=>reads==1&&read.IsEnabled,"explicit manual read completed");
             Assert(actual=="192.0.2.10"&&reads==1,"manual Read BIOS sends exactly one explicit target");
+            autoRead.IsChecked=true;Pump();
+            grid.SelectedItem=grid.Items.Cast<DirectoryComputerView>().Single(r=>r.Computer==rows[0]);
+            grid.SelectedItem=grid.Items.Cast<DirectoryComputerView>().Single(r=>r.Computer==rows[1]);Pump();
+            WaitFor(()=>reads==2&&read.IsEnabled,"automatic read after rapid selection");
+            Assert(actual=="pc02.example.invalid","only the final selected computer read automatically");
+            grid.UnselectAll();Pump();
+            grid.SelectedItem=grid.Items.Cast<DirectoryComputerView>().Single(r=>r.Computer==rows[0]);
+            grid.SelectedItems.Add(grid.Items.Cast<DirectoryComputerView>().Single(r=>r.Computer==rows[1]));
+            autoRead.IsChecked=false;Pump();
+            Assert(reads==2&&grid.SelectedItems.Count==2,"multi-selection cancels queued automatic single read");
             Console.WriteLine("PASS: native manual remote input and AD selection workflow with no real network operations.");
         }
         finally{window.Close();}
@@ -766,8 +779,9 @@ internal static class Program
             access.SelectedItem="No access";Pump();
             Assert(grid.Items.Count==1&&((DirectoryComputerView)grid.Items[0]).Name=="PC02"&&probes.Count==49,
                 "status filter only changes visible rows");
+            Find<CheckBox>("AutoReadBios").IsChecked=false;
             grid.SelectedIndex=0;Pump();
-            Assert(read.IsEnabled&&reads==0&&probes.Count==49,"row selection does not read BIOS or trigger access check");
+            Assert(read.IsEnabled&&reads==0&&probes.Count==49,"manual-mode row selection does not read BIOS or trigger access check");
             access.SelectedItem="All statuses";account.SelectedItem="Disabled";Pump();
             Assert(grid.Items.Count==1&&((DirectoryComputerView)grid.Items[0]).Name=="PC04","disabled account filter");
             account.SelectedItem="All accounts";os.SelectedItem="Windows 11";search.Text="OU=Lab";Pump();
