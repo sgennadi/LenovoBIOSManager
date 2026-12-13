@@ -128,6 +128,30 @@ public static partial class RemoteBiosInventory
 
     // A persistent fleet run uses one credential snapshot for both LDAP
     // revalidation and every WMI read, never a later session's password.
+    public static EnterpriseInventoryStore OpenEnterpriseStore()
+    {
+        string directory=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "LenovoBIOSManager","Enterprise");
+        Directory.CreateDirectory(directory);
+        return new EnterpriseInventoryStore(Path.Combine(directory,"Inventory.sqlite"));
+    }
+    public static EnterpriseInventoryJob RequireEnterpriseJob(EnterpriseInventoryStore store,Guid id)
+    {
+        var job=store.Get(id);
+        if(!job.OwnerKey.Equals(EnterpriseOwnerKey(),StringComparison.OrdinalIgnoreCase))
+            throw new UnauthorizedAccessException("Reconnect using the original Windows operator and domain session.");
+        return job;
+    }
+    public static async Task<EnterpriseInventoryJob> PlanEnterpriseAsync(EnterpriseInventoryStore store,string controller,
+        string baseDn,string prefix,CancellationToken cancellation)
+    {
+        using var credential=RemoteDomainSession.Acquire();
+        string owner=EnterpriseOwnerKey(credential);
+        var roster=await Task.Run(()=>ActiveDirectoryInventory.ListComputersCore(controller,prefix,baseDn,credential,cancellation))
+            .ConfigureAwait(false);
+        cancellation.ThrowIfCancellationRequested();
+        return store.Create(roster,prefix,owner,EnterpriseInventoryStore.AuthorizedTargets(roster));
+    }
     public static string EnterpriseOwnerKey()
     {
         using var credential=RemoteDomainSession.Acquire();

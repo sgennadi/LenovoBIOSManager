@@ -1,8 +1,10 @@
-# Lenovo BIOS Manager 0.1.0-rc.2
+# Lenovo BIOS Manager 0.1.1-preview.1 (development)
 
 Independent, unofficial C# implementation for local Lenovo firmware inventory. No Lenovo source code included. Release candidate for controlled pilot testing; Windows CI and simulated tests are not production hardware acceptance. Windows 10/11 x64, .NET 10 SDK for build. The GUI uses WPF with PerMonitorV2 DPI awareness, the CLI uses native .NET and System.Management (no PowerShell runtime needed). Network access is used for explicitly requested catalog, media, application release, remote inventory and reporting workflows; read the relevant sections before use.
 
 ## Enterprise inventory development
+
+- Headless CLI supports enterprise-inventory-plan, enterprise-inventory-list, enterprise-inventory-run, enterprise-inventory-status and enterprise-inventory-results (see --help). Plan only reads the explicitly selected AD scope and creates a persistent job; run resumes only after fresh authenticated scope validation. CLI uses the current Windows identity, so jobs created with alternate GUI credentials cannot be resumed silently under a different account. Ctrl+C saves completed checkpoints; an authentication failure pauses the queue. CI checks SQLite loading from the published single-file CLI. Development builds use a distinct version; the reviewed RC2 source and archive are unchanged.
 
 - Computers > Fleet actions > Inventory jobs opens the persistent queue for every eligible computer matching the current filters across all roster pages. New job saves the selection; Start / Resume re-reads the exact AD scope using one fixed credential snapshot for LDAP and subsequent WMI. Saved jobs are listed only for the same operator/domain/base DN/prefix. Results are paginated from SQLite; pause stops queued requests and persists returned observations. The initial implementation has four default workers, maximum eight, to avoid changing existing remote WMI concurrency guarantees. No service or unattended credential storage yet.
 

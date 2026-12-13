@@ -32,10 +32,15 @@ public sealed class EnterpriseInventoryStore
             if(File.Exists(file)&&(File.GetAttributes(file)&FileAttributes.ReparsePoint)!=0)
                 throw new IOException("Redirected queue file.");
         connectionString=new SqliteConnectionStringBuilder{DataSource=path,Mode=SqliteOpenMode.ReadWriteCreate,Pooling=false,DefaultTimeout=15}.ToString();
-        using var gate=Writer();
         using var db=Open();
-        using var version=Command(db,"PRAGMA user_version");
-        long schema=Convert.ToInt64(version.ExecuteScalar(),System.Globalization.CultureInfo.InvariantCulture);
+        long Schema()
+        {
+            using var version=Command(db,"PRAGMA user_version");
+            return Convert.ToInt64(version.ExecuteScalar(),System.Globalization.CultureInfo.InvariantCulture);
+        }
+        if(Schema()==1)return;
+        using var gate=Writer();
+        long schema=Schema();
         if(schema==1)return;
         if(schema!=0)throw new InvalidDataException("Unknown enterprise queue schema.");
         using var wal=Command(db,"PRAGMA journal_mode=WAL");
@@ -237,7 +242,8 @@ public sealed class EnterpriseInventoryStore
                     update.Parameters.AddWithValue(key,DBNull.Value);
                 foreach(var row in completed)
                 {
-                    update.Parameters["$state"].Value=row.Status;
+                    update.Parameters["$state"].Value=row.Status=="NotLenovo"&&row.Diagnostic?.Manufacturer==RemoteMaker.Unknown?
+                        "UnknownManufacturer":row.Status;
                     update.Parameters["$maker"].Value=Text(row.Inventory?.Manufacturer);
                     update.Parameters["$model"].Value=Text(row.Inventory?.Model);
                     update.Parameters["$bios"].Value=Text(row.Inventory?.BiosVersion);

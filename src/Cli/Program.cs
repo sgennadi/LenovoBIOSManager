@@ -12,6 +12,11 @@ static int Help()
     ad-search <auto|DC-FQDN> <computer-prefix> [base-DN] --silent
     remote-scan <computer-name|FQDN|IP> --silent
     remote-scan-batch <targets.json> [--parallel <1-8>] --silent
+    enterprise-inventory-plan <auto|DC-FQDN> <base-DN> <prefix|-> --silent
+    enterprise-inventory-list <domain> <base-DN> <prefix|-> --silent
+    enterprise-inventory-run <job-guid> <auto|DC-FQDN> <1-8> --silent
+    enterprise-inventory-status <job-guid> --silent
+    enterprise-inventory-results <job-guid> <offset> <1-500> --silent
     fleet-profile-plan <targets.json> <profile.json> <new-manifest.json> [--existing-svp | --auto-auth] --silent
     fleet-profile-apply <manifest.json> <approved-sha256> <local-journal-parent> [--stdin] --silent
     fleet-profile-dispatch <manifest.json> <approved-sha256> <local-journal-parent> <check|apply> --silent
@@ -146,6 +151,8 @@ try
         Console.WriteLine(JsonSerializer.Serialize(result,Codec.Json));
         return result.Status=="Complete"?0:result.Status=="Partial"?3:2;
     }
+    if(args.Length>0&&args[0].StartsWith("enterprise-inventory-",StringComparison.Ordinal))
+        return await EnterpriseInventoryCli.RunAsync(args);
     if(args.Length is 3 or 5&&args[0]=="remote-scan-batch"&&args[^1]=="--silent")
     {
         int degree=RemoteBatchInventory.DefaultParallelism;

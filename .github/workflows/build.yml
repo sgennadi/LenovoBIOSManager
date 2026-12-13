@@ -23,6 +23,14 @@ jobs:
         run: |
           & .\out\CLI\LenovoBIOSManager.Cli.exe --help
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Published CLI SQLite fleet queue smoke test (no network)
+        shell: pwsh
+        run: |
+          $raw = & .\out\CLI\LenovoBIOSManager.Cli.exe enterprise-inventory-list example.invalid DC=example,DC=invalid - --silent
+          if ($LASTEXITCODE -ne 0) { throw 'Bundled SQLite runtime failed' }
+          $report = ($raw -join "`n") | ConvertFrom-Json
+          if ($report.Status -ne 'Complete' -or $report.Jobs.Count -ne 0) { throw 'Unexpected empty enterprise inventory queue' }
+          Write-Host 'Published single-file CLI initializes and reads SQLite without LDAP or WMI.'
       - name: Manual remote target invalid input (no network)
         shell: pwsh
         run: |

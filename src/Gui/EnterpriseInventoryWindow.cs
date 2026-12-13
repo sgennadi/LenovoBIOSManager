@@ -33,10 +33,7 @@ internal sealed class EnterpriseInventoryWindow:Window
         this.roster=roster;this.prefix=prefix;this.targets=targets.ToArray();
         EnterpriseInventoryStore.AuthorizedTargets(roster);
         ownerKey=RemoteBiosInventory.EnterpriseOwnerKey();
-        string directory=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "LenovoBIOSManager","Enterprise");
-        Directory.CreateDirectory(directory);
-        store=new EnterpriseInventoryStore(Path.Combine(directory,"Inventory.sqlite"));
+        store=RemoteBiosInventory.OpenEnterpriseStore();
         Title="Fleet inventory jobs | "+UiBrand.Version;Icon=UiBrand.Icon;Width=1040;Height=700;MinWidth=600;MinHeight=420;
         WindowStartupLocation=WindowStartupLocation.CenterOwner;UseLayoutRounding=true;FontSize=13;
         var root=new Grid{Margin=new Thickness(14)};

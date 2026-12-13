@@ -27,8 +27,10 @@ public static class DirectoryAccess
         if(account!="All accounts"&&account!=item.State)return false;
         if(access!="All statuses"&&access!=state)return false;
         if(os!="All OS"&&!item.OperatingSystem.Contains(os,StringComparison.OrdinalIgnoreCase))return false;
-        return string.IsNullOrWhiteSpace(query)||new[]{item.Name,item.DnsHostName,item.OperatingSystem,item.DistinguishedName}
-            .Any(value=>value.Contains(query.Trim(),StringComparison.OrdinalIgnoreCase));
+        if(string.IsNullOrWhiteSpace(query))return true;
+        string term=query.Trim();
+        return item.Name.Contains(term,StringComparison.OrdinalIgnoreCase)||item.DnsHostName.Contains(term,StringComparison.OrdinalIgnoreCase)||
+            item.OperatingSystem.Contains(term,StringComparison.OrdinalIgnoreCase)||item.DistinguishedName.Contains(term,StringComparison.OrdinalIgnoreCase);
     }
 
     // At most one visible page, and seven workers. A cancellation stops
