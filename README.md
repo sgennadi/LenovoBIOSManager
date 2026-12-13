@@ -1,8 +1,8 @@
-# Lenovo BIOS Manager 0.1.0-rc.1
+# Lenovo BIOS Manager 0.1.0-rc.2
 
 Independent, unofficial C# implementation for local Lenovo firmware inventory. No Lenovo source code included. Release candidate for controlled pilot testing; Windows CI and simulated tests are not production hardware acceptance. Windows 10/11 x64, .NET 10 SDK for build. The GUI uses WPF with PerMonitorV2 DPI awareness, the CLI uses native .NET and System.Management (no PowerShell runtime needed). Network access is used for explicitly requested catalog, media, application release, remote inventory and reporting workflows; read the relevant sections before use.
 
-## Current maintenance changes
+## Changes in rc.2
 
 - WIM remount startup verification now distinguishes Microsoft's WIM-mount reparse tag (0x80000008) from symlinks, junctions and unrelated offline files. Inspect each Windows/System32 path component in the private mount and hash the projected file contents. The exception is not applied to external source or destination paths. This addresses the native read-only remount fixture failure; no startup automation or credential embedding is added.
 
@@ -739,8 +739,8 @@ The command reconstructs the fixed reporting-only task XML, rejects arbitrary co
 
 ### Manual pilot acceptance checklist
 
-    LenovoBIOSManager.Cli.exe pilot-acceptance-template 0.1.0-rc.1 REVIEWED_ZIP_SHA256 Acceptance.json --silent
-    LenovoBIOSManager.Cli.exe pilot-acceptance-check Acceptance.json 0.1.0-rc.1 REVIEWED_ZIP_SHA256 C:\PilotEvidence --silent
+    LenovoBIOSManager.Cli.exe pilot-acceptance-template 0.1.0-rc.2 REVIEWED_ZIP_SHA256 Acceptance.json --silent
+    LenovoBIOSManager.Cli.exe pilot-acceptance-check Acceptance.json 0.1.0-rc.2 REVIEWED_ZIP_SHA256 C:\PilotEvidence --silent
 
 Open **Dashboard → Pilot results / acceptance → Pilot acceptance...** for the graphical editor. Enter independent package pins, create or open a checklist, select each case, and record actual results. Add already redacted local evidence to the chosen existing folder, save a new JSON file, then check its evidence. Editing invalidates the saved check; externally changed manifests are detected. The template contains 15 required cases, all NotTested. Record only actual test results, dates, tested environment and concise redacted notes. Store evidence in a separate trusted local folder as uppercase SHA-256 plus .evidence, with each digest listed in the corresponding item. Hashes bind exact evidence bytes, not authenticity. The tested version and independent ZIP digest must match; the checker does not validate the ZIP itself or transfer approval between builds. Pass/Fail requires evidence; missing, changed or oversized evidence prevents completion. ReadyForManualReview (exit 0) is not Stable approval, and all other valid states return 3. No firmware, domain, task or release action occurs.
 

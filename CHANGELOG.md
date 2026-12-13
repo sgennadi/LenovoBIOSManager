@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.0-rc.2
+
+- Use a fixed blue-gray application palette in normal themes; preserve system high contrast.
+- Prompt for independent session-only AD credentials and an existing global BIOS supervisor password at GUI startup, with independent opt-out and Skip all. A successful AD connection loads the roster.
+- Show manufacturer separately from access, using confirmed WMI identity evidence, with Lenovo / Not Lenovo / Unknown / Not checked filters.
+- Automatically read a single selected eligible AD computer after a short delay; optional manual mode. No automatic reads for typed targets or batch selection, and no automatic writes.
+- Resize the remote BIOS workspace with a divider and Expand BIOS / Restore computers; keep Edit / Apply visible outside diagnostics, with an explicit eligibility reason.
+- Add native WinPE audit and read-only USB inventory export (including Ventoy data-volume selection and explicit fallback), model and SDBM observations, unique unapproved inventory bundles and optional verified StorageWMI dependencies.
+- Preserve ADK wrapper working-directory handling and verify startup files before committing and after remounting a private WIM. Distinguish WIM projections from unrelated reparse points.
+- Extend Windows CI with actual DISM mount/commit/read-only remount of a disposable data WIM and new native WPF workflow checks. The previous main build passed these tests; the actual ADK WinPE image injection was explicitly NOT TESTED because the required installed add-on was unavailable. Physical Lenovo, actual WinPE/PXE/ISO boot, domain and display acceptance remain outstanding.
+
 ## 0.1.0-rc.1
 
 - Add explicit local and remote multi-setting review and single-save execution, using fresh firmware-reported choices, overlap checks, pre-write backups and existing application write guards.
