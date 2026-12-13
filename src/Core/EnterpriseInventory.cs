@@ -10,7 +10,7 @@ public sealed record EnterpriseInventoryJob(Guid Id,string Domain,string BaseDn,
 }
 
 public sealed record EnterpriseInventoryRow(string Target,string Status,string Manufacturer,string Model,string Bios,
-    int Settings,int? HResult,string? CheckedUtc);
+    int Settings,int? HResult,string? CheckedUtc,Guid? ObjectGuid);
 
 public sealed record EnterpriseInventoryProgress(EnterpriseInventoryJob Job,string Reason);
 
@@ -38,10 +38,18 @@ public sealed class EnterpriseInventoryStore
             using var version=Command(db,"PRAGMA user_version");
             return Convert.ToInt64(version.ExecuteScalar(),System.Globalization.CultureInfo.InvariantCulture);
         }
-        if(Schema()==1)return;
+        if(Schema()==2)return;
         using var gate=Writer();
         long schema=Schema();
-        if(schema==1)return;
+        if(schema==2)return;
+        if(schema==1)
+        {
+            // Preserve old observations. Old pending targets have no stable AD
+            // identity and will require a new job, not a blind read on resume.
+            using var migration=db.BeginTransaction();
+            using var alter=Command(db,"ALTER TABLE targets ADD COLUMN object_guid TEXT; PRAGMA user_version=2;",migration);
+            alter.ExecuteNonQuery();migration.Commit();return;
+        }
         if(schema!=0)throw new InvalidDataException("Unknown enterprise queue schema.");
         using var wal=Command(db,"PRAGMA journal_mode=WAL");
         if(!string.Equals(Convert.ToString(wal.ExecuteScalar()),"wal",StringComparison.OrdinalIgnoreCase))
@@ -53,10 +61,10 @@ public sealed class EnterpriseInventoryStore
             CREATE TABLE targets(job_id TEXT NOT NULL REFERENCES jobs(id), target TEXT NOT NULL,
                 status TEXT NOT NULL DEFAULT 'Pending', manufacturer TEXT NOT NULL DEFAULT '',
                 model TEXT NOT NULL DEFAULT '', bios TEXT NOT NULL DEFAULT '',
-                settings INTEGER NOT NULL DEFAULT 0, hresult INTEGER, checked_utc TEXT,
+                settings INTEGER NOT NULL DEFAULT 0, hresult INTEGER, checked_utc TEXT,object_guid TEXT NOT NULL,
                 PRIMARY KEY(job_id,target));
             CREATE INDEX pending_targets ON targets(job_id,status,target);
-            PRAGMA user_version=1;
+            PRAGMA user_version=2;
             """,tx);
         create.ExecuteNonQuery();tx.Commit();
     }
@@ -93,35 +101,45 @@ public sealed class EnterpriseInventoryStore
         return s;
     }
 
-    public static HashSet<string> AuthorizedTargets(DirectoryInventoryReport roster)
+    public static HashSet<string> AuthorizedTargets(DirectoryInventoryReport roster)=>
+        AuthorizedIdentities(roster).Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    private static Dictionary<string,Guid> AuthorizedIdentities(DirectoryInventoryReport roster)
     {
         if(roster.Status!="Complete"||!DirectoryInventoryPolicy.ValidFqdn(roster.Domain)||
             roster.BaseDn is not {Length:>0 and <=2048}||roster.BaseDn.Any(char.IsControl)||
             roster.Computers is not {Length:<=MaxTargets})
             throw new InvalidDataException("Complete authenticated AD roster required; partial lists cannot create or resume fleet jobs.");
         var rows=roster.Computers;
-        var eligible=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var eligible=new Dictionary<string,Guid>(StringComparer.OrdinalIgnoreCase);
         var ambiguous=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seenIds=new HashSet<Guid>();
+        var ambiguousIds=new HashSet<Guid>();
         foreach(var row in rows)
         {
             if(DirectoryInventoryPolicy.ValidFqdn(row.DnsHostName)&&!seen.Add(row.DnsHostName))
                 ambiguous.Add(row.DnsHostName);
-            if(DirectoryAccess.Eligible(row,roster.Domain!)&&
-                DirectoryInventoryPolicy.ValidSearchBase(row.DistinguishedName,roster.BaseDn!))
-                eligible.Add(row.DnsHostName.ToLowerInvariant());
+            if(row.ObjectGuid is Guid id&&id!=Guid.Empty)
+            {
+                if(!seenIds.Add(id))ambiguousIds.Add(id);
+                if(DirectoryAccess.Eligible(row,roster.Domain!)&&
+                    DirectoryInventoryPolicy.ValidSearchBase(row.DistinguishedName,roster.BaseDn!))
+                    eligible.TryAdd(row.DnsHostName.ToLowerInvariant(),id);
+            }
         }
-        eligible.ExceptWith(ambiguous);
+        foreach(var key in eligible.Where(kv=>ambiguous.Contains(kv.Key)||ambiguousIds.Contains(kv.Value)).Select(kv=>kv.Key).ToArray())
+            eligible.Remove(key);
         return eligible;
     }
 
     public EnterpriseInventoryJob Create(DirectoryInventoryReport roster,string prefix,string ownerKey,IEnumerable<string> requested)
     {
-        var allowed=AuthorizedTargets(roster);
+        var allowed=AuthorizedIdentities(roster);
         if(!WimReadiness.IsSha256(ownerKey)||prefix.Length!=0&&!DirectoryInventoryPolicy.ValidPrefix(prefix))
             throw new ArgumentException("Exact account identity and directory scope required.");
         var input=requested.Take(MaxTargets+1).ToArray();
-        if(input.Length is <1 or >MaxTargets||input.Any(t=>!allowed.Contains(t))||
+        if(input.Length is <1 or >MaxTargets||input.Any(t=>!allowed.ContainsKey(t))||
             input.Distinct(StringComparer.OrdinalIgnoreCase).Count()!=input.Length)
             throw new ArgumentException("Select unique eligible computer FQDNs from the complete AD roster.");
         var id=Guid.NewGuid();var now=DateTimeOffset.UtcNow;
@@ -136,11 +154,11 @@ public sealed class EnterpriseInventoryStore
             insert.Parameters.AddWithValue("$owner",ownerKey.ToUpperInvariant());insert.Parameters.AddWithValue("$utc",Stamp(now));
             insert.ExecuteNonQuery();
         }
-        using(var insert=Command(db,"INSERT INTO targets(job_id,target) VALUES($id,$target)",tx))
+        using(var insert=Command(db,"INSERT INTO targets(job_id,target,object_guid) VALUES($id,$target,$guid)",tx))
         {
             insert.Parameters.AddWithValue("$id",Key(id));var target=insert.Parameters.Add("$target",SqliteType.Text);
-            insert.Prepare();
-            foreach(var name in input){target.Value=name.ToLowerInvariant();insert.ExecuteNonQuery();}
+            var objectGuid=insert.Parameters.Add("$guid",SqliteType.Text);insert.Prepare();
+            foreach(var name in input){target.Value=name.ToLowerInvariant();objectGuid.Value=Key(allowed[name]);insert.ExecuteNonQuery();}
         }
         tx.Commit();
         return Get(db,id);
@@ -179,18 +197,20 @@ public sealed class EnterpriseInventoryStore
     {
         if(offset<0||offset>=MaxTargets||limit is <1 or >MaxResultPage)throw new ArgumentOutOfRangeException(nameof(offset));
         using var db=Open();
-        using var cmd=Command(db,"SELECT target,status,manufacturer,model,bios,settings,hresult,checked_utc FROM targets WHERE job_id=$id ORDER BY target LIMIT $limit OFFSET $offset");
+        using var cmd=Command(db,"SELECT target,status,manufacturer,model,bios,settings,hresult,checked_utc,object_guid FROM targets WHERE job_id=$id ORDER BY target LIMIT $limit OFFSET $offset");
         cmd.Parameters.AddWithValue("$id",Key(id));cmd.Parameters.AddWithValue("$limit",limit);cmd.Parameters.AddWithValue("$offset",offset);
         using var r=cmd.ExecuteReader();var rows=new List<EnterpriseInventoryRow>();
         while(r.Read())rows.Add(new(r.GetString(0),r.GetString(1),r.GetString(2),r.GetString(3),r.GetString(4),r.GetInt32(5),
-            r.IsDBNull(6)?null:r.GetInt32(6),r.IsDBNull(7)?null:r.GetString(7)));
+            r.IsDBNull(6)?null:r.GetInt32(6),r.IsDBNull(7)?null:r.GetString(7),
+            r.IsDBNull(8)?null:Guid.ParseExact(r.GetString(8),"N")));
         return rows.ToArray();
     }
-    private static string[] Pending(SqliteConnection db,Guid id)
+    private static (string Target,Guid? ObjectGuid)[] Pending(SqliteConnection db,Guid id)
     {
-        using var cmd=Command(db,"SELECT target FROM targets WHERE job_id=$id AND status='Pending' ORDER BY target LIMIT 200");
-        cmd.Parameters.AddWithValue("$id",Key(id));using var reader=cmd.ExecuteReader();var result=new List<string>();
-        while(reader.Read())result.Add(reader.GetString(0));return result.ToArray();
+        using var cmd=Command(db,"SELECT target,object_guid FROM targets WHERE job_id=$id AND status='Pending' ORDER BY target LIMIT 200");
+        cmd.Parameters.AddWithValue("$id",Key(id));using var reader=cmd.ExecuteReader();var result=new List<(string,Guid?)>();
+        while(reader.Read())result.Add((reader.GetString(0),reader.IsDBNull(1)?null:Guid.ParseExact(reader.GetString(1),"N")));
+        return result.ToArray();
     }
     private static bool AuthenticationFailure(int? hr)=>hr is int value&&unchecked((uint)value) is
         0x8007052E or 0x8009030C or 0x8009030E or 0x80090322;
@@ -200,7 +220,7 @@ public sealed class EnterpriseInventoryStore
         CancellationToken cancellation=default)
     {
         if(parallelism is <1 or >RemoteBatchInventory.MaxParallelism)throw new ArgumentOutOfRangeException(nameof(parallelism));
-        var allowed=AuthorizedTargets(current);
+        var allowed=AuthorizedIdentities(current);
         using var gate=Writer();using var db=Open();var job=Get(db,id);
         if(!job.OwnerKey.Equals(ownerKey,StringComparison.OrdinalIgnoreCase)||
             !job.Domain.Equals(current.Domain,StringComparison.OrdinalIgnoreCase)||
@@ -221,13 +241,21 @@ public sealed class EnterpriseInventoryStore
         }
         while(!stop.IsCancellationRequested)
         {
-            string[] pending=Pending(db,id);
+            var pending=Pending(db,id);
             if(pending.Length==0)break;
-            var permitted=pending.Where(allowed.Contains).ToArray();
+            var permitted=new List<string>();
             var completed=new List<RemoteInventoryReport>();
-            foreach(var removed in pending.Where(t=>!allowed.Contains(t)))
-                completed.Add(new("Skipped","Account absent, disabled or no longer eligible.",removed));
-            if(permitted.Length>0)
+            foreach(var target in pending)
+            {
+                if(target.ObjectGuid is not Guid previous)
+                    completed.Add(new("Unbound","Old job without AD object GUID. Create a new job.",target.Target));
+                else if(!allowed.TryGetValue(target.Target,out var currentId))
+                    completed.Add(new("Skipped","Account absent, disabled or no longer eligible.",target.Target));
+                else if(previous!=currentId)
+                    completed.Add(new("IdentityChanged","AD account GUID changed; create a new job.",target.Target));
+                else permitted.Add(target.Target);
+            }
+            if(permitted.Count>0)
             {
                 var batch=await RemoteBatchInventory.RunAsync(permitted,parallelism,GuardedScan,null,stop.Token).ConfigureAwait(false);
                 completed.AddRange(batch.Results.Where(r=>r.Status!="NotStarted"));

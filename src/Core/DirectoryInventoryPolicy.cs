@@ -4,6 +4,12 @@ public sealed record DirectoryComputer(string Name,string DnsHostName,string Dis
     string OperatingSystem,bool? Enabled)
 {
     public string State=>Enabled==true?"Enabled":Enabled==false?"Disabled":"Unknown";
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? ObjectGuid{get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public long? UsnChanged{get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public DateTimeOffset? LastLogonUtc{get;init;}
 }
 public sealed record DirectoryInventoryReport(string Status,string Message,string? Controller=null,
     string? Domain=null,string? BaseDn=null,DirectoryComputer[]? Computers=null);
@@ -24,6 +30,15 @@ public static class DirectoryInventoryPolicy
     public const int MaxRosterPages=512;
     public static readonly TimeSpan RosterDeadline=TimeSpan.FromMinutes(5);
     public const int RosterViewPageSize=50;
+    public static string[] ActivityFilters()=>["All activity","Recent (<90 days)","90+ days","120+ days","180+ days","365+ days","Unknown / never"];
+    public static bool MatchesActivity(DirectoryComputer computer,string filter,DateTimeOffset now)
+    {
+        if(filter=="All activity")return true;
+        if(computer.LastLogonUtc is not DateTimeOffset last||last>now)return filter=="Unknown / never";
+        double days=(now-last).TotalDays;
+        return filter switch{"Recent (<90 days)"=>days<90,"90+ days"=>days>=90,"120+ days"=>days>=120,
+            "180+ days"=>days>=180,"365+ days"=>days>=365,_=>false};
+    }
     public static string RosterFilter(string prefix)=>prefix.Length==0?"(objectCategory=computer)":ComputerFilter(prefix);
     public static bool ValidLabel(string? value)=>value is {Length:>=1 and <=63}&&
         char.IsAsciiLetterOrDigit(value[0])&&char.IsAsciiLetterOrDigit(value[^1])&&

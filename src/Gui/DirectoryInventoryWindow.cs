@@ -21,6 +21,8 @@ internal sealed class DirectoryComputerView:INotifyPropertyChanged
     public string DnsHostName=>Computer.DnsHostName;
     public string OperatingSystem=>Computer.OperatingSystem;
     public string Account=>Computer.State;
+    public string LastActivity=>Computer.LastLogonUtc is DateTimeOffset last&&last<=DateTimeOffset.UtcNow?
+        last.ToLocalTime().ToString("yyyy-MM-dd"):"Unknown";
     public string Access=>Observation?.State??initial;
     // Use the newest real observation, not an AD name or an assumed vendor.
     // An unsuccessful newer observation must not label a device as verified.
@@ -62,6 +64,7 @@ internal sealed class DirectoryInventoryView:UserControl
         filter=new(){MinWidth=150,MaxLength=256};
     private readonly ComboBox osFilter=new(){MinWidth=110,ItemsSource=new[]{"All OS","Windows 11","Windows 10","Windows Server","Windows","Linux"},SelectedIndex=0},
         accountFilter=new(){MinWidth=100,ItemsSource=new[]{"All accounts","Enabled","Disabled","Unknown"},SelectedIndex=0},
+        activityFilter=new(){MinWidth=120,ItemsSource=DirectoryInventoryPolicy.ActivityFilters(),SelectedIndex=0},
         manufacturerFilter=new(){MinWidth=100,ItemsSource=new[]{"All manufacturers","Lenovo","Not Lenovo","Unknown","Not checked"},SelectedIndex=0},
         accessFilter=new(){MinWidth=120,ItemsSource=new[]{"All statuses","Online","No access","No response","WMI unavailable","Authentication issue","Identity mismatch","Not Lenovo","Not checked","Not eligible","Disabled","Unknown"},SelectedIndex=0};
     private readonly CheckBox autoCheck=new(){Content="Auto-check page",IsChecked=true,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(8,0,4,0)};
@@ -185,10 +188,11 @@ internal sealed class DirectoryInventoryView:UserControl
         SetId(filter,"RosterFilter","Filter computer, DNS, OS or OU");
         SetId(osFilter,"OsFilter","Operating system filter");
         SetId(accountFilter,"AccountFilter","AD account filter");
+        SetId(activityFilter,"ActivityFilter","Replicated AD last-logon activity filter, approximate");
         SetId(accessFilter,"AccessFilter","Access status filter");
         SetId(manufacturerFilter,"ManufacturerFilter","Manufacturer filter");
         SetId(autoCheck,"AutoCheckPage","Automatically check first or explicitly selected page");
-        foreach(var (label,element) in new (string,FrameworkElement)[]{("Search",filter),("OS",osFilter),("Account",accountFilter),("Status",accessFilter),("Manufacturer",manufacturerFilter)})
+        foreach(var (label,element) in new (string,FrameworkElement)[]{("Search",filter),("OS",osFilter),("Account",accountFilter),("Status",accessFilter),("Manufacturer",manufacturerFilter),("AD activity",activityFilter)})
         {
             var item=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(0,0,8,4)};
             item.Children.Add(new TextBlock{Text=label,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,5,0)});
@@ -225,6 +229,7 @@ internal sealed class DirectoryInventoryView:UserControl
         Column("DNS hostname","DnsHostName",1.7);
         Column("OS","OperatingSystem",1.3);
         Column("Account","Account",0.8);
+        Column("Last AD logon","LastActivity",1.1);
         Column("Access","Access",1);
         Column("Manufacturer","Manufacturer",1.05);
         Column("BIOS read","Bios",0.9);
@@ -347,7 +352,7 @@ internal sealed class DirectoryInventoryView:UserControl
             QueueSelectionRead();
         };
         filter.TextChanged+=(_,_)=>FilterChanged();
-        foreach(var picker in new[]{osFilter,accountFilter,accessFilter,manufacturerFilter})picker.SelectionChanged+=(_,_)=>FilterChanged();
+        foreach(var picker in new[]{osFilter,accountFilter,accessFilter,manufacturerFilter,activityFilter})picker.SelectionChanged+=(_,_)=>FilterChanged();
         previous.Click+=async(_,_)=>{if(previous.IsEnabled){page--;RenderPage();await AutoCheckAsync();}};
         next.Click+=async(_,_)=>{if(next.IsEnabled){page++;RenderPage();await AutoCheckAsync();}};
         check.Click+=async(_,_)=>{
@@ -443,7 +448,7 @@ internal sealed class DirectoryInventoryView:UserControl
         fields.IsEnabled=idle;
         computers.IsEnabled=!busy;
         host.IsEnabled=!busy;
-        foreach(var control in new Control[]{filter,osFilter,accountFilter,accessFilter,manufacturerFilter})control.IsEnabled=!busy;
+        foreach(var control in new Control[]{filter,osFilter,accountFilter,accessFilter,manufacturerFilter,activityFilter})control.IsEnabled=!busy;
         autoCheck.IsEnabled=idle;autoRead.IsEnabled=!busy;
         bool validController=controller.Text.Trim().Equals("auto",StringComparison.OrdinalIgnoreCase)||
             DirectoryInventoryPolicy.ValidFqdn(controller.Text.Trim());
@@ -497,8 +502,11 @@ internal sealed class DirectoryInventoryView:UserControl
     {
         string query=filter.Text,os=osFilter.SelectedItem as string??"All OS",
             account=accountFilter.SelectedItem as string??"All accounts",access=accessFilter.SelectedItem as string??"All statuses";
-        string manufacturer=manufacturerFilter.SelectedItem as string??"All manufacturers";
+        string manufacturer=manufacturerFilter.SelectedItem as string??"All manufacturers",
+            activity=activityFilter.SelectedItem as string??"All activity";
+        var now=DateTimeOffset.UtcNow;
         return roster.Where(row=>DirectoryAccess.Matches(row.Computer,row.Access,query,os,account,access)&&
+            DirectoryInventoryPolicy.MatchesActivity(row.Computer,activity,now)&&
             (manufacturer=="All manufacturers"||manufacturer==row.Manufacturer)).ToArray();
     }
     private void RenderPage()
@@ -533,8 +541,9 @@ internal sealed class DirectoryInventoryView:UserControl
     {
         int count=roster.Length,first=filteredCount==0?0:page*DirectoryInventoryPolicy.RosterViewPageSize+1;
         int last=first==0?0:first+pageRows.Length-1;
-        int online=roster.Count(r=>r.Access=="Online"),denied=roster.Count(r=>r.Access=="No access"),
-            noResponse=roster.Count(r=>r.Access=="No response"),notChecked=roster.Count(r=>r.Access=="Not checked");
+        int online=0,denied=0,noResponse=0,notChecked=0;
+        foreach(var row in roster)switch(row.Access)
+        {case "Online":online++;break;case "No access":denied++;break;case "No response":noResponse++;break;case "Not checked":notChecked++;break;}
         rosterInfo.Text=$"{count:N0} AD accounts{(directory?.Status=="Partial"?" (partial list)":"")} | {filteredCount:N0} matched | {first:N0}–{last:N0} shown | Online {online:N0} | No access {denied:N0} | No response {noResponse:N0} | Not checked {notChecked:N0}";
     }
     private void ClearDirectory()

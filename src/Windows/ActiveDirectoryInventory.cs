@@ -84,7 +84,7 @@ public static partial class ActiveDirectoryInventory
             if(!DirectoryInventoryPolicy.ValidSearchBase(scope,nc))
                 return new("Blocked","Search base must be in the authenticated domain.",controller,domain,scope,[]);
             var request=new SearchRequest(scope,filter,SearchScope.Subtree,
-                "name","dNSHostName","operatingSystem","userAccountControl"){TimeLimit=TimeSpan.FromSeconds(20)};
+                "name","dNSHostName","operatingSystem","userAccountControl","objectGUID","uSNChanged","lastLogonTimestamp"){TimeLimit=TimeSpan.FromSeconds(20)};
             var paging=new PageResultRequestControl(DirectoryInventoryPolicy.RosterLdapPageSize){IsCritical=true};
             request.Controls.Add(paging);
             var deadline=System.Diagnostics.Stopwatch.StartNew();
@@ -122,7 +122,14 @@ public static partial class ActiveDirectoryInventory
                     {partial=true;duplicates.Add(dns);}
                     bool? enabled=uint.TryParse(Value(entry,"userAccountControl"),NumberStyles.None,CultureInfo.InvariantCulture,out uint flags)
                         ?(flags&2)==0:null;
-                    rows.Add(new(name,dns,dn,os,enabled));
+                    Guid? id=ObjectGuid(entry);
+                    if(id is null)partial=true;
+                    long? usn=long.TryParse(Value(entry,"uSNChanged"),NumberStyles.None,CultureInfo.InvariantCulture,out long changed)&&changed>0?changed:null;
+                    DateTimeOffset? last=null;
+                    if(long.TryParse(Value(entry,"lastLogonTimestamp"),NumberStyles.None,CultureInfo.InvariantCulture,out long stamp)&&
+                        stamp>0&&stamp<=DateTime.UtcNow.AddDays(1).ToFileTimeUtc())
+                        last=DateTimeOffset.FromFileTime(stamp).ToUniversalTime();
+                    rows.Add(new(name,dns,dn,os,enabled){ObjectGuid=id,UsnChanged=usn,LastLogonUtc=last});
                 }
                 if(terminalError)break;
                 var controls=response.Controls.OfType<PageResultResponseControl>().ToArray();
@@ -134,7 +141,10 @@ public static partial class ActiveDirectoryInventory
                 {partial=true;break;}
                 paging.Cookie=cookie;
             }
-            rows.RemoveAll(r=>duplicates.Contains(r.DnsHostName));
+            var duplicateIds=rows.Where(r=>r.ObjectGuid is not null).GroupBy(r=>r.ObjectGuid)
+                .Where(g=>g.Count()>1).Select(g=>g.Key).ToHashSet();
+            if(duplicateIds.Count>0)partial=true;
+            rows.RemoveAll(r=>duplicates.Contains(r.DnsHostName)||duplicateIds.Contains(r.ObjectGuid));
             return new(partial?"Partial":"Complete",partial?
                 "Paged AD list incomplete or limited. Narrow OU or optional prefix; displayed accounts are not the entire domain.":
                 "Paged AD list loaded. Directory accounts alone do not prove online status or firmware access.",
@@ -146,6 +156,14 @@ public static partial class ActiveDirectoryInventory
             // Do not use partially validated accounts from a failed authentication.
             return new("Unavailable",DirectoryFailure(ex,credential)+" No directory changes attempted.",controller,domain,scope,[]);
         }
+    }
+
+    private static Guid? ObjectGuid(SearchResultEntry entry)
+    {
+        if(!entry.Attributes.Contains("objectGUID"))return null;
+        var values=entry.Attributes["objectGUID"]?.GetValues(typeof(byte[]));
+        if(values is not {Length:1}||values[0] is not byte[] {Length:16} bytes)return null;
+        Guid id=new(bytes);return id==Guid.Empty?null:id;
     }
 
     private static string Value(SearchResultEntry entry,string name)

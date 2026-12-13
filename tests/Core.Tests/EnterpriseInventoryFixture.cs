@@ -7,10 +7,20 @@ internal static class EnterpriseInventoryFixture
         const string domain="example.invalid",scope="DC=example,DC=invalid";
         string owner=new('A',64),other=new('B',64);
         var rows=Enumerable.Range(0,2401).Select(i=>new DirectoryComputer($"pc{i:D5}",$"pc{i:D5}.{domain}",
-            $"CN=pc{i:D5},{scope}","Windows 11",true)).ToArray();
+            $"CN=pc{i:D5},{scope}","Windows 11",true){ObjectGuid=Guid.NewGuid(),LastLogonUtc=DateTimeOffset.UtcNow.AddDays(-i%400)}).ToArray();
         var roster=new DirectoryInventoryReport("Complete","Fixture","dc.example.invalid",domain,scope,rows);
         var duplicate=roster with{Computers=[..rows,rows[0] with{Enabled=false}]};
         check(!EnterpriseInventoryStore.AuthorizedTargets(duplicate).Contains(rows[0].DnsHostName),"enterprise duplicate identity excluded even when one account disabled");
+        var ambiguousId=roster with{Computers=[..rows,rows[0] with{Name="other",DnsHostName="other.example.invalid"}]};
+        check(!EnterpriseInventoryStore.AuthorizedTargets(ambiguousId).Contains(rows[0].DnsHostName)&&
+            !EnterpriseInventoryStore.AuthorizedTargets(ambiguousId).Contains("other.example.invalid"),"duplicate AD object GUID blocks both targets");
+        check(!EnterpriseInventoryStore.AuthorizedTargets(roster with{Computers=[rows[0] with{ObjectGuid=null}]}).Any(),
+            "missing stable AD identity cannot enter enterprise queue");
+        var clock=DateTimeOffset.UtcNow;
+        check(DirectoryInventoryPolicy.MatchesActivity(rows[0] with{LastLogonUtc=clock.AddDays(-180)},"180+ days",clock)&&
+            !DirectoryInventoryPolicy.MatchesActivity(rows[0] with{LastLogonUtc=clock.AddDays(-180)},"Recent (<90 days)",clock)&&
+            DirectoryInventoryPolicy.MatchesActivity(rows[0] with{LastLogonUtc=null},"Unknown / never",clock),
+            "replicated last-logon activity is filtered without inferring online state");
         string dir=Path.Combine(Path.GetTempPath(),"LBM-enterprise-"+Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
         try
@@ -37,17 +47,20 @@ internal static class EnterpriseInventoryFixture
             var reopened=new EnterpriseInventoryStore(path);
             var before=reopened.Get(job.Id);
             check(before==paused.Job,"reopened SQLite database retains job state");
-            var removed=rows.Last();
-            var fresh=roster with{Computers=rows.Select(r=>r==removed?r with{Enabled=false}:r).ToArray()};
+            var removed=rows.Last();var recreated=rows[^2];
+            var fresh=roster with{Computers=rows.Select(r=>r==removed?r with{Enabled=false}:
+                r==recreated?r with{ObjectGuid=Guid.NewGuid()}:r).ToArray()};
             int resumedReads=0;
             var final=await reopened.RunAsync(job.Id,fresh,"",owner,t=>{
                 Interlocked.Increment(ref resumedReads);
-                if(t==removed.DnsHostName)throw new Exception("Disabled target queried.");
+                if(t==removed.DnsHostName||t==recreated.DnsHostName)throw new Exception("Disabled or recreated target queried.");
                 return new("Complete","Fixture",t);
             });
-            check(final.Job.Pending==0&&final.Job.Other==1&&final.Job.Complete==2400&&
-                resumedReads==before.Pending-1,"resume never rereads committed targets; disabled account skipped");
-            check(reopened.Rows(job.Id,2400,1).Single().Status=="Skipped","paged durable result readback");
+            check(final.Job.Pending==0&&final.Job.Other==2&&final.Job.Complete==2399&&
+                resumedReads==before.Pending-2,"resume never rereads committed targets; disabled and recreated accounts skipped");
+            var tail=reopened.Rows(job.Id,2399,2);
+            check(tail[0].Status=="IdentityChanged"&&tail[0].ObjectGuid==recreated.ObjectGuid&&tail[1].Status=="Skipped",
+                "paged durable result readback preserves original AD object GUID");
             var auth=reopened.Create(roster,"",owner,rows.Take(20).Select(r=>r.DnsHostName));
             int authReads=0;
             var stop=await reopened.RunAsync(auth.Id,roster,"",owner,t=>{
