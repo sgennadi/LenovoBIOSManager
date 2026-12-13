@@ -282,6 +282,8 @@ internal static class Program
             Assert(diagnostic.Text.Contains("BIOS: Readable")&&diagnostic.Text.Contains("Network reachability was not tested independently"),
                 "structured explicit remote evidence does not infer independent reachability");
             var grid=Find<DataGrid>("DirectoryComputers");
+            Assert(grid.Columns.Any(c=>Equals(c.Header,"Manufacturer"))&&grid.Items.Cast<DirectoryComputerView>().Single().Manufacturer=="Lenovo",
+                "manufacturer column uses verified remote read evidence");
             Assert(grid.Items.Cast<DirectoryComputerView>().Single().Bios=="Readable"&&
                 grid.Items.Cast<DirectoryComputerView>().Single().Observation is null,
                 "explicit BIOS read and access observation retained separately");
@@ -290,6 +292,19 @@ internal static class Program
             held.TrySetResult();
             WaitFor(()=>!view.IsActive,"in-flight access observation finishes");
             Assert(reads==1,"no automatic repeat of the BIOS read");
+            var makerFilter=Find<ComboBox>("ManufacturerFilter");
+            makerFilter.SelectedItem="Not Lenovo";Pump();
+            Assert(grid.Items.Count==0,"manufacturer filter excludes verified Lenovo");
+            makerFilter.SelectedItem="Lenovo";Pump();
+            Assert(grid.Items.Count==1,"manufacturer filter includes verified Lenovo");
+            makerFilter.SelectedItem="All manufacturers";Pump();
+            var makerFixture=new DirectoryComputerView(row,"example.invalid");
+            Assert(makerFixture.Manufacturer=="Not checked","unobserved manufacturer not guessed");
+            makerFixture.Observe(new(row.DnsHostName,"Not Lenovo","Fixture",DateTimeOffset.UtcNow){
+                Diagnostic=new RemoteDiagnostic(DateTimeOffset.UtcNow){Identity=RemoteCheck.Confirmed,Manufacturer=RemoteMaker.Other}});
+            Assert(makerFixture.Manufacturer=="Not Lenovo","confirmed other manufacturer shown independently");
+            makerFixture.Observe(new(row.DnsHostName,"No response","Fixture",DateTimeOffset.UtcNow.AddSeconds(1)));
+            Assert(makerFixture.Manufacturer=="Unknown","failed fresh observation is not evidence of non-Lenovo");
             details.IsExpanded=false;Pump();window.UpdateLayout();
             var edit=Find<Button>("EditRemoteSetting");var expand=Find<Button>("ExpandRemoteSettings");
             Assert(edit.IsVisible&&edit.ActualHeight>0&&Find<GridSplitter>("RemoteSettingsSplitter").IsVisible&&

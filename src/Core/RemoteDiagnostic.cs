@@ -74,7 +74,7 @@ public sealed record RemoteDiagnostic(DateTimeOffset CheckedUtc)
             if(BiosSettings==RemoteCheck.Empty||BiosSettings==RemoteCheck.Partial)
                 return "Review the provider's returned rows and supported Lenovo WMI interfaces. Incomplete inventory is not write approval.";
             if(BiosSettings==RemoteCheck.Confirmed)
-                return "Settings were returned by the remote provider. Review inventory warnings and timestamp. Remote changes are not supported.";
+                return "Settings were returned by the remote provider. This read did not change settings. Review inventory warnings and timestamp; explicit Edit / Apply is available only for eligible settings.";
             if(LenovoNamespace==RemoteCheck.Confirmed)
                 return "Namespace opened; select Read BIOS to test actual settings access.";
             return "Review the observed stages. A missing response is not proof that the computer is offline.";

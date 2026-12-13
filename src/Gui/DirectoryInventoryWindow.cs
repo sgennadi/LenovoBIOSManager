@@ -22,6 +22,17 @@ internal sealed class DirectoryComputerView:INotifyPropertyChanged
     public string OperatingSystem=>Computer.OperatingSystem;
     public string Account=>Computer.State;
     public string Access=>Observation?.State??initial;
+    // Use the newest real observation, not an AD name or an assumed vendor.
+    // An unsuccessful newer observation must not label a device as verified.
+    private RemoteDiagnostic? LatestDiagnostic=>LastRead is { } read&&
+        (Observation is null||read.CheckedUtc>=Observation.CheckedUtc)?read:Observation?.Diagnostic;
+    public string Manufacturer=>LatestDiagnostic is {Identity:RemoteCheck.Confirmed} evidence?
+        evidence.Manufacturer switch
+        {
+            RemoteMaker.Lenovo=>"Lenovo",
+            RemoteMaker.Other=>"Not Lenovo",
+            _=>"Unknown"
+        }:Observation is null&&LastRead is null?"Not checked":"Unknown";
     public string Checked=>Observation?.CheckedUtc.ToLocalTime().ToString("HH:mm:ss")??"";
     public string Detail=>
         (Observation is null?"No access observation yet.":Observation.State+" | "+Observation.CheckedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")+
@@ -32,13 +43,14 @@ internal sealed class DirectoryComputerView:INotifyPropertyChanged
     internal void Observe(DirectoryAccessObservation observation)
     {
         Observation=observation;
-        foreach(var name in new[]{nameof(Access),nameof(Checked),nameof(Detail)})
+        foreach(var name in new[]{nameof(Access),nameof(Manufacturer),nameof(Checked),nameof(Detail)})
             PropertyChanged?.Invoke(this,new PropertyChangedEventArgs(name));
     }
     internal void RecordRead(RemoteDiagnostic evidence)
     {
         LastRead=evidence;
         PropertyChanged?.Invoke(this,new PropertyChangedEventArgs(nameof(Bios)));
+        PropertyChanged?.Invoke(this,new PropertyChangedEventArgs(nameof(Manufacturer)));
         PropertyChanged?.Invoke(this,new PropertyChangedEventArgs(nameof(Detail)));
     }
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -50,6 +62,7 @@ internal sealed class DirectoryInventoryView:UserControl
         filter=new(){MinWidth=150,MaxLength=256};
     private readonly ComboBox osFilter=new(){MinWidth=110,ItemsSource=new[]{"All OS","Windows 11","Windows 10","Windows Server","Windows","Linux"},SelectedIndex=0},
         accountFilter=new(){MinWidth=100,ItemsSource=new[]{"All accounts","Enabled","Disabled","Unknown"},SelectedIndex=0},
+        manufacturerFilter=new(){MinWidth=100,ItemsSource=new[]{"All manufacturers","Lenovo","Not Lenovo","Unknown","Not checked"},SelectedIndex=0},
         accessFilter=new(){MinWidth=120,ItemsSource=new[]{"All statuses","Online","No access","No response","WMI unavailable","Authentication issue","Identity mismatch","Not Lenovo","Not checked","Not eligible","Disabled","Unknown"},SelectedIndex=0};
     private readonly CheckBox autoCheck=new(){Content="Auto-check page",IsChecked=true,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(8,0,4,0)};
     private readonly Func<string,string?,RemoteInventoryReport> scanManual;
@@ -159,8 +172,9 @@ internal sealed class DirectoryInventoryView:UserControl
         SetId(osFilter,"OsFilter","Operating system filter");
         SetId(accountFilter,"AccountFilter","AD account filter");
         SetId(accessFilter,"AccessFilter","Access status filter");
+        SetId(manufacturerFilter,"ManufacturerFilter","Manufacturer filter");
         SetId(autoCheck,"AutoCheckPage","Automatically check first or explicitly selected page");
-        foreach(var (label,element) in new (string,FrameworkElement)[]{("Search",filter),("OS",osFilter),("Account",accountFilter),("Status",accessFilter)})
+        foreach(var (label,element) in new (string,FrameworkElement)[]{("Search",filter),("OS",osFilter),("Account",accountFilter),("Status",accessFilter),("Manufacturer",manufacturerFilter)})
         {
             var item=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(0,0,8,4)};
             item.Children.Add(new TextBlock{Text=label,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,5,0)});
@@ -186,6 +200,7 @@ internal sealed class DirectoryInventoryView:UserControl
         Column("OS","OperatingSystem",1.3);
         Column("Account","Account",0.8);
         Column("Access","Access",1);
+        Column("Manufacturer","Manufacturer",1.05);
         Column("BIOS read","Bios",0.9);
         Column("Checked","Checked",0.65);
         var rowStyle=new Style(typeof(DataGridRow));
@@ -289,7 +304,7 @@ internal sealed class DirectoryInventoryView:UserControl
             Update();
         };
         filter.TextChanged+=(_,_)=>FilterChanged();
-        foreach(var picker in new[]{osFilter,accountFilter,accessFilter})picker.SelectionChanged+=(_,_)=>FilterChanged();
+        foreach(var picker in new[]{osFilter,accountFilter,accessFilter,manufacturerFilter})picker.SelectionChanged+=(_,_)=>FilterChanged();
         previous.Click+=async(_,_)=>{if(previous.IsEnabled){page--;RenderPage();await AutoCheckAsync();}};
         next.Click+=async(_,_)=>{if(next.IsEnabled){page++;RenderPage();await AutoCheckAsync();}};
         check.Click+=async(_,_)=>{
@@ -365,7 +380,7 @@ internal sealed class DirectoryInventoryView:UserControl
         fields.IsEnabled=idle;
         computers.IsEnabled=!busy;
         host.IsEnabled=!busy;
-        foreach(var control in new Control[]{filter,osFilter,accountFilter,accessFilter})control.IsEnabled=!busy;
+        foreach(var control in new Control[]{filter,osFilter,accountFilter,accessFilter,manufacturerFilter})control.IsEnabled=!busy;
         autoCheck.IsEnabled=idle;
         bool validController=controller.Text.Trim().Equals("auto",StringComparison.OrdinalIgnoreCase)||
             DirectoryInventoryPolicy.ValidFqdn(controller.Text.Trim());
@@ -417,7 +432,9 @@ internal sealed class DirectoryInventoryView:UserControl
     {
         string query=filter.Text,os=osFilter.SelectedItem as string??"All OS",
             account=accountFilter.SelectedItem as string??"All accounts",access=accessFilter.SelectedItem as string??"All statuses";
-        var filtered=roster.Where(row=>DirectoryAccess.Matches(row.Computer,row.Access,query,os,account,access)).ToArray();
+        string manufacturer=manufacturerFilter.SelectedItem as string??"All manufacturers";
+        var filtered=roster.Where(row=>DirectoryAccess.Matches(row.Computer,row.Access,query,os,account,access)&&
+            (manufacturer=="All manufacturers"||manufacturer==row.Manufacturer)).ToArray();
         filteredCount=filtered.Length;
         page=Math.Clamp(page,0,Math.Max(0,(filteredCount-1)/DirectoryInventoryPolicy.RosterViewPageSize));
         pageRows=filtered.Skip(page*DirectoryInventoryPolicy.RosterViewPageSize).Take(DirectoryInventoryPolicy.RosterViewPageSize).ToArray();
@@ -612,7 +629,7 @@ internal sealed class DirectoryInventoryView:UserControl
             checkCancellation=null;
             if(!closed)
             {
-                if(!busy&&(accessFilter.SelectedItem as string)!="All statuses")RenderPage();
+                if(!busy&&((accessFilter.SelectedItem as string)!="All statuses"||(manufacturerFilter.SelectedItem as string)!="All manufacturers"))RenderPage();
                 Update();
             }
         }
@@ -652,7 +669,7 @@ internal sealed class DirectoryInventoryView:UserControl
         finally
         {
             busy=false;
-            if(!closed&&!Checking&&(accessFilter.SelectedItem as string)!="All statuses")RenderPage();
+            if(!closed&&!Checking&&((accessFilter.SelectedItem as string)!="All statuses"||(manufacturerFilter.SelectedItem as string)!="All manufacturers"))RenderPage();
             Update();
         }
     }
@@ -676,10 +693,10 @@ internal sealed class DirectoryInventoryView:UserControl
         if(!capability.Eligible)return capability.Detail;
         var rows=remoteSettings.SelectedItems.OfType<Setting>().ToArray();
         if(rows.Length==0)return "Select a supported BIOS setting.";
-        if(ProfileApplyPolicy.HasOverlappingSettings(rows.Select(s=>s.Name)))
-            return "Select distinct supported settings; overlapping aliases are blocked.";
         foreach(var row in rows)
             if(RemoteSettingEdit.ReviewBlockReason(snapshot,row) is string reason)return row.Name+": "+reason;
+        if(ProfileApplyPolicy.HasOverlappingSettings(rows.Select(s=>s.Name)))
+            return "Select distinct supported settings; overlapping aliases are blocked.";
         return RemoteSettingBatch.CanReview(snapshot,rows)?null:"Selected settings cannot be reviewed.";
     }
 
