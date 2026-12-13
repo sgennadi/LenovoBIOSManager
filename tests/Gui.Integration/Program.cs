@@ -164,7 +164,7 @@ internal static class Program
             var previousContext=System.Threading.SynchronizationContext.Current;
             System.Threading.SynchronizationContext.SetSynchronizationContext(
                 new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
-            try{ExerciseStartupCredentials();ExerciseUnifiedWorkspace();ExerciseDashboardWorkspace();ExerciseSmartFirmwareUpdate();ExerciseGuidedApplicationUpdate();ExercisePublishedStartup();ExerciseDesktopSelection();ExerciseManualRemoteTarget();ExerciseAutomaticDirectoryRoster();ExercisePriorityRemoteRead();ExerciseBiosPasswordSession();ExerciseAcceptanceEditor();}
+            try{ExerciseStartupCredentials();ExerciseUnifiedWorkspace();ExerciseDashboardWorkspace();ExerciseSmartFirmwareUpdate();ExerciseGuidedApplicationUpdate();ExercisePublishedStartup();ExerciseDesktopSelection();ExerciseManualRemoteTarget();ExerciseAutomaticDirectoryRoster();ExercisePriorityRemoteRead();ExerciseBiosPasswordSession();ExerciseEnterpriseInventory();ExerciseAcceptanceEditor();}
             finally{System.Threading.SynchronizationContext.SetSynchronizationContext(previousContext);}
             Console.WriteLine($"PASS: {factories.Length} window types, {layouts} logical layout measurements, {shown} native window/theme opens. Local acceptance editor workflow tested separately; no firmware or deployment buttons clicked.");
         }
@@ -172,6 +172,70 @@ internal static class Program
     }
 
 
+
+    private static void ExerciseEnterpriseInventory()
+    {
+        string folder=Path.Combine(Path.GetTempPath(),"LBM-Enterprise-GUI-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        var store=new EnterpriseInventoryStore(Path.Combine(folder,"Inventory.sqlite"));
+        string owner=new('A',64),domain="example.invalid",scope="DC=example,DC=invalid";
+        var accounts=Enumerable.Range(0,301).Select(i=>new DirectoryComputer($"pc{i:D4}",$"pc{i:D4}.{domain}",
+            $"CN=pc{i:D4},{scope}","Windows 11",true){ObjectGuid=Guid.NewGuid()}).ToArray();
+        var roster=new DirectoryInventoryReport("Complete","Fixture","dc.example.invalid",domain,scope,accounts);
+        using var gate=new ManualResetEventSlim(false);
+        int calls=0,round=0;
+        var window=new EnterpriseInventoryWindow(roster,"",accounts.Select(c=>c.DnsHostName).ToArray(),store,owner,
+            (id,parallel,updates,token)=>{
+                int attempt=Interlocked.Increment(ref round);
+                return store.RunAsync(id,roster,"",owner,target=>{
+                    Interlocked.Increment(ref calls);
+                    if(attempt==1&&!gate.Wait(TimeSpan.FromSeconds(10)))throw new TimeoutException("Fixture gate");
+                    return new("Complete","Fixture",target);
+                },parallel,updates,token);
+            }){ShowActivated=false,ShowInTaskbar=false};
+        IEnumerable<T> Descendants<T>(DependencyObject root) where T:DependencyObject
+        {
+            for(int i=0;i<VisualTreeHelper.GetChildrenCount(root);i++)
+            {
+                var child=VisualTreeHelper.GetChild(root,i);
+                if(child is T match)yield return match;
+                foreach(var descendant in Descendants<T>(child))yield return descendant;
+            }
+        }
+        T Find<T>(string id) where T:DependencyObject=>
+            Descendants<T>(window).Single(e=>System.Windows.Automation.AutomationProperties.GetAutomationId(e)==id);
+        try
+        {
+            window.Show();Pump();window.UpdateLayout();
+            var create=Find<Button>("EnterpriseCreate");var start=Find<Button>("EnterpriseStart");
+            var pause=Find<Button>("EnterprisePause");var progress=Find<ProgressBar>("EnterpriseProgress");
+            var grid=Find<DataGrid>("EnterpriseResults");
+            Assert(create.IsEnabled&&!start.IsEnabled&&calls==0,"enterprise window starts with no LDAP or WMI call");
+            create.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            WaitFor(()=>start.IsEnabled,"new persistent GUI inventory job");
+            Assert(progress.Maximum==301&&grid.Items.Count==100&&calls==0,
+                "enterprise GUI saves all filtered targets, renders one result page and does not scan automatically");
+            start.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            WaitFor(()=>Volatile.Read(ref calls)>0&&pause.IsEnabled,"enterprise GUI starts read-only workers");
+            pause.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));gate.Set();
+            WaitFor(()=>start.IsEnabled,"enterprise GUI returns to paused state");
+            var saved=store.List(owner,domain,scope,"").Single();
+            Assert(saved.Processed>=1&&saved.Processed<=8&&saved.Pending>0&&progress.Value==saved.Processed,
+                "enterprise GUI pauses active batch and displays committed checkpoint");
+            start.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            WaitFor(()=>progress.Value==301&&!pause.IsEnabled,"enterprise GUI resumes remaining targets");
+            Assert(store.Get(saved.Id).Pending==0&&calls==301&&round==2,
+                "enterprise GUI resume reads each committed target exactly once");
+            var next=Find<Button>("EnterpriseNext");next.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
+            Assert(grid.Items.Count==100&&((EnterpriseInventoryRow)grid.Items[0]).Target==accounts[100].DnsHostName,
+                "enterprise result paging queries SQLite rather than binding entire fleet");
+        }
+        finally
+        {
+            gate.Set();Pump();window.Close();
+            Directory.Delete(folder,true);
+        }
+    }
 
     private static void ExerciseUnifiedWorkspace()
     {

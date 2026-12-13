@@ -13,6 +13,7 @@ internal sealed class EnterpriseInventoryWindow:Window
     private readonly string prefix,ownerKey;
     private readonly string[] targets;
     private readonly EnterpriseInventoryStore store;
+    private readonly Func<Guid,int,IProgress<EnterpriseInventoryProgress>?,CancellationToken,Task<EnterpriseInventoryProgress>> runJob;
     private readonly ComboBox jobs=new(){MinWidth=240,DisplayMemberPath="CreatedUtc"};
     private readonly ComboBox degree=new(){Width=60,ItemsSource=new[]{1,2,4,8},SelectedItem=4};
     private readonly DataGrid results=new(){AutoGenerateColumns=false,IsReadOnly=true,CanUserAddRows=false,
@@ -28,12 +29,15 @@ internal sealed class EnterpriseInventoryWindow:Window
     private int offset;
     private EnterpriseInventoryJob? selected;
 
-    internal EnterpriseInventoryWindow(DirectoryInventoryReport roster,string prefix,string[] targets)
+    internal EnterpriseInventoryWindow(DirectoryInventoryReport roster,string prefix,string[] targets,
+        EnterpriseInventoryStore? fixtureStore=null,string? fixtureOwner=null,
+        Func<Guid,int,IProgress<EnterpriseInventoryProgress>?,CancellationToken,Task<EnterpriseInventoryProgress>>? fixtureRun=null)
     {
         this.roster=roster;this.prefix=prefix;this.targets=targets.ToArray();
         EnterpriseInventoryStore.AuthorizedTargets(roster);
-        ownerKey=RemoteBiosInventory.EnterpriseOwnerKey();
-        store=RemoteBiosInventory.OpenEnterpriseStore();
+        ownerKey=fixtureOwner??RemoteBiosInventory.EnterpriseOwnerKey();
+        store=fixtureStore??RemoteBiosInventory.OpenEnterpriseStore();
+        runJob=fixtureRun??((id,parallel,updates,token)=>RemoteBiosInventory.RunEnterpriseAsync(store,id,roster.Controller??"auto",parallel,updates,token));
         Title="Fleet inventory jobs | "+UiBrand.Version;Icon=UiBrand.Icon;Width=1040;Height=700;MinWidth=600;MinHeight=420;
         WindowStartupLocation=WindowStartupLocation.CenterOwner;UseLayoutRounding=true;FontSize=13;
         var root=new Grid{Margin=new Thickness(14)};
@@ -60,6 +64,11 @@ internal sealed class EnterpriseInventoryWindow:Window
         var buttons=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,5,0,0)};
         buttons.Children.Add(previous);buttons.Children.Add(next);buttons.Children.Add(close);footer.Children.Add(buttons);
         Grid.SetRow(footer,2);root.Children.Add(footer);Content=root;
+        foreach(var (element,id) in new (DependencyObject,string)[]{
+            (jobs,"EnterpriseJobs"),(create,"EnterpriseCreate"),(start,"EnterpriseStart"),(pause,"EnterprisePause"),
+            (results,"EnterpriseResults"),(progress,"EnterpriseProgress"),(status,"EnterpriseStatus"),
+            (previous,"EnterprisePrevious"),(next,"EnterpriseNext")})
+            System.Windows.Automation.AutomationProperties.SetAutomationId(element,id);
         jobs.SelectionChanged+=(_,_)=>{if(loading)return;offset=0;selected=jobs.SelectedItem as EnterpriseInventoryJob;RefreshRows();};
         create.Click+=async(_,_)=>await CreateAsync();
         start.Click+=async(_,_)=>await RunAsync();
@@ -138,7 +147,7 @@ internal sealed class EnterpriseInventoryWindow:Window
         });
         try
         {
-            var outcome=await Task.Run(()=>RemoteBiosInventory.RunEnterpriseAsync(store,id,roster.Controller??"auto",parallel,updates,token.Token));
+            var outcome=await Task.Run(()=>runJob(id,parallel,updates,token.Token));
             selected=outcome.Job;RefreshRows();status.Text=outcome.Reason;
         }
         catch(OperationCanceledException){status.Text="Paused before new reads; saved results retained.";}

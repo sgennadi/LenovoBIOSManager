@@ -72,6 +72,30 @@ internal static class EnterpriseInventoryFixture
                 "authentication rejection pauses queue without retries");
             check(RemoteBatchInventory.MaxTargets==200&&RemoteBatchInventory.MaxParallelism==8,
                 "enterprise queue does not enlarge existing write or per-batch limits");
+            var timer=System.Diagnostics.Stopwatch.StartNew();
+            var largeRows=Enumerable.Range(0,EnterpriseInventoryStore.MaxTargets).Select(i=>new DirectoryComputer(
+                $"large{i:D6}",$"large{i:D6}.{domain}",$"CN=large{i:D6},{scope}","Windows 11",true){ObjectGuid=Guid.NewGuid()}).ToArray();
+            var largeRoster=roster with{Computers=largeRows};
+            var large=reopened.Create(largeRoster,"large",owner,largeRows.Select(r=>r.DnsHostName));
+            check(large.Total==100000&&large.Pending==100000&&reopened.Rows(large.Id,99999,1).Single().Target==largeRows[^1].DnsHostName,
+                "SQLite stores and pages 100,000 distinct authorized AD objects");
+            Console.WriteLine("Enterprise 100,000-target persistence and page fixture: "+timer.Elapsed);
+            using var largePause=new CancellationTokenSource();
+            int active=0,peak=0,observed=0;
+            var first=await reopened.RunAsync(large.Id,largeRoster,"large",owner,t=>{
+                int current=Interlocked.Increment(ref active);
+                int previous;
+                do{previous=Volatile.Read(ref peak);}while(current>previous&&Interlocked.CompareExchange(ref peak,current,previous)!=previous);
+                try
+                {
+                    Thread.Sleep(1);
+                    if(Interlocked.Increment(ref observed)==260)largePause.Cancel();
+                    return new("Complete","Fixture",t);
+                }
+                finally{Interlocked.Decrement(ref active);}
+            },8,null,largePause.Token);
+            check(peak<=8&&observed==first.Job.Processed&&first.Job.Pending>99000,
+                "100,000-target job starts only bounded workers and persists pause checkpoint");
         }
         finally{Directory.Delete(dir,true);}
     }
