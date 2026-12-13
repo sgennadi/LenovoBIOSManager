@@ -1779,7 +1779,6 @@ Check(RemoteSettingEdit.CanReview(desktopInventory,desktopRow)&&RemoteSettingEdi
     RemoteSettingEdit.Reason(remoteDesktopSnapshot,desktopChange,remoteDesktopTime)==null,"remote desktop embedded choices are explicit");
 Check(RemoteSettingEdit.Reason(remoteDesktopSnapshot with{Choices=["Disabled","Automatic"]},desktopChange,remoteDesktopTime)!=null,
     "remote desktop blocks incomplete embedded list");
-Check(!RemoteSettingEdit.CanReview(desktopInventory with{Settings=[desktopSecurityRow]},desktopSecurityRow),"remote desktop security changes remain blocked");
 Check(RemoteSettingEdit.Reason(remoteDesktopSnapshot with{Inventory=remoteDesktopSnapshot.Inventory with{PasswordState=130}},desktopChange,remoteDesktopTime)!=null,
     "remote desktop certificate protection blocked");
 using(var remoteDesktopAuth=new RemoteEditAuthFixture())
@@ -1805,6 +1804,7 @@ Check(DesktopSettingPolicy.Validate(desktopInventory,desktopChange with{Expected
 Check(DesktopSettingPolicy.Validate(desktopInventory,desktopChange with{Desired="Disabled"})!=null,"desktop no-op blocked");
 Check(DesktopSettingPolicy.Validate(desktopInventory,desktopChange with{Desired="Enable"})!=null,"unreported value blocked");
 var desktopSecurityRow=Codec.ParseSetting("SecureBoot,Enabled;[Optional:Enabled,Disabled]")!;
+Check(!RemoteSettingEdit.CanReview(desktopInventory with{Settings=[desktopSecurityRow]},desktopSecurityRow),"remote desktop security changes remain blocked");
 Check(DesktopSettingPolicy.Validate(desktopInventory with{Settings=[desktopSecurityRow]},new("SecureBoot","Enabled","Disabled"))!=null,"desktop security write blocked");
 Check(ApplyAvailability.Reason(desktopInventory,desktopRow,"Automatic",desktopOptions!.Values,false,true,false,false)==null,
     "desktop Apply enabled without Read choices");
