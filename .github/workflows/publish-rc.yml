@@ -8,7 +8,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: publish-rc-0.1.0-rc.1
+  group: publish-rc-0.1.0-rc.2
   cancel-in-progress: false
 jobs:
   publish:
@@ -16,7 +16,7 @@ jobs:
       github.ref == 'refs/heads/main' &&
       github.repository == 'sgennadi/LenovoBIOSManager' &&
       (github.event_name == 'workflow_dispatch' ||
-       (github.event.workflow_run.head_sha == '621bc2574bea56fb45e1788fbb4d46bc96fad682' &&
+       (github.event.workflow_run.head_sha == '28987fc4e87317ed89c23ec0127a0549f1c4bbbb' &&
         github.event.workflow_run.head_repository.full_name == github.repository &&
         github.event.workflow_run.event == 'push' &&
         github.event.workflow_run.conclusion == 'success'))
@@ -28,7 +28,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: 621bc2574bea56fb45e1788fbb4d46bc96fad682
+          ref: 28987fc4e87317ed89c23ec0127a0549f1c4bbbb
           persist-credentials: false
       - name: Validate exact reviewed RC build
         shell: bash
@@ -37,8 +37,8 @@ jobs:
           TRIGGER_RUN: ${{ github.event.workflow_run.id }}
         run: |
           set -euo pipefail
-          version='0.1.0-rc.1'
-          commit='621bc2574bea56fb45e1788fbb4d46bc96fad682'
+          version='0.1.0-rc.2'
+          commit='28987fc4e87317ed89c23ec0127a0549f1c4bbbb'
           test "$(git rev-parse HEAD)" = "$commit"
           grep -Fx "    <Version>$version</Version>" Directory.Build.props
           run="$TRIGGER_RUN"
@@ -82,9 +82,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag=v0.1.0-rc.1
-          package=LenovoBIOSManager-0.1.0-rc.1-win-x64.zip
-          commit=621bc2574bea56fb45e1788fbb4d46bc96fad682
+          tag=v0.1.0-rc.2
+          package=LenovoBIOSManager-0.1.0-rc.2-win-x64.zip
+          commit=28987fc4e87317ed89c23ec0127a0549f1c4bbbb
           existing=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" --jq 'length')
           test "$existing" = 0
           gh api "repos/$GITHUB_REPOSITORY/releases" --paginate --jq '.[].tag_name' > "$RUNNER_TEMP/existing-tags"
@@ -93,8 +93,8 @@ jobs:
             "$RUNNER_TEMP/release-package/$package" \
             "$RUNNER_TEMP/release-package/$package.sha256" \
             --repo "$GITHUB_REPOSITORY" --target "$commit" \
-            --title 'Lenovo BIOS Manager 0.1.0-rc.1' \
-            --notes-file .github/release-requests/0.1.0-rc.1.md \
+            --title 'Lenovo BIOS Manager 0.1.0-rc.2' \
+            --notes-file .github/release-requests/0.1.0-rc.2.md \
             --draft --prerelease --latest=false
           gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,assets > "$RUNNER_TEMP/release.json"
           jq -e --arg zip "$package" '
