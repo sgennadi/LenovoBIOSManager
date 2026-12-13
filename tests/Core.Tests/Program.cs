@@ -64,6 +64,57 @@ using(var remoteAuthSession=new RemoteEditAuthFixture{Reject=true})
     Check(outcome.AuthenticationRejected&&remoteAuthSession.Calls.SequenceEqual(new[]{"stage","auth"})&&!outcome.Message.Contains("TestOnly1"),"remote rejected SVP stops before Save and redacts password");
 }
 Check(RemoteSettingEdit.Reason(remoteFixture,change,remoteNow.AddMinutes(11))!=null,"remote pilot blocks stale review");
+var remoteBatchTime=DateTimeOffset.UtcNow;
+var remoteBatchInventory=valid with{CapturedAt=remoteBatchTime,Settings=[valid.Settings[0],
+    new("BootUpNumLockStatus","On","BootUpNumLockStatus,On"),new("OptionKeysDisplay","Enabled","OptionKeysDisplay,Enabled")]};
+var remoteBatchState=new RemoteSettingBatchSnapshot("batch.example.invalid",new string('C',64),remoteBatchTime.AddHours(-1),
+    remoteBatchInventory,[new("WakeOnLAN",choices),new("BootUpNumLockStatus",["On","Off"]),new("OptionKeysDisplay",["Enabled","Disabled"])]);
+Change[] remoteBatchChanges=[change,numLockChange,new("OptionKeysDisplay","Enabled","Disabled")];
+Check(RemoteSettingBatch.CanReview(remoteBatchInventory,remoteBatchInventory.Settings)&&
+    RemoteSettingBatch.Reason(remoteBatchState,remoteBatchChanges,remoteBatchTime) is null,"remote batch independent reviewed settings");
+int remoteBatchReserves=0;
+string RemoteBatchReserve(RemoteSettingBatchSnapshot state,Change[] requested){remoteBatchReserves++;return "fixture";}
+using(var remoteBatchSession=new RemoteEditAuthFixture())
+{
+    var outcome=RemoteSettingBatch.Apply(remoteBatchState,remoteBatchChanges,null,()=>remoteBatchState,
+        RemoteBatchReserve,remoteBatchSession,()=>remoteBatchTime);
+    Check(outcome.StagedCount==3&&outcome.SaveAcknowledged&&remoteBatchReserves==1&&
+        remoteBatchSession.Calls.SequenceEqual(new[]{"stage","stage","stage","save"}),"remote batch one intent and one Save");
+}
+using(var remoteBatchSession=new RemoteEditAuthFixture{FailStage=2})
+{
+    var outcome=RemoteSettingBatch.Apply(remoteBatchState,remoteBatchChanges,null,()=>remoteBatchState,
+        RemoteBatchReserve,remoteBatchSession,()=>remoteBatchTime);
+    Check(outcome.Status=="StageFailed"&&outcome.StagedCount==1&&!outcome.SaveAcknowledged&&
+        remoteBatchSession.Calls.SequenceEqual(new[]{"stage","stage"}),"remote batch stops after rejected second stage");
+}
+var remoteBatchProtected=remoteBatchState with{Inventory=remoteBatchInventory with{PasswordState=2,
+    ProductName="ThinkCentre Test",Classes=[..remoteBatchInventory.Classes,"Lenovo_WmiOpcodeInterface"]}};
+using(var remoteBatchSession=new RemoteEditAuthFixture())
+{
+    var outcome=RemoteSettingBatch.Apply(remoteBatchProtected,remoteBatchChanges,"TestOnly1",()=>remoteBatchProtected,
+        RemoteBatchReserve,remoteBatchSession,()=>remoteBatchTime);
+    Check(outcome.SaveAcknowledged&&remoteBatchSession.Calls.SequenceEqual(new[]{"stage","stage","stage","auth","save"}),"remote batch authenticates once");
+}
+using(var remoteBatchSession=new RemoteEditAuthFixture{Reject=true})
+{
+    var outcome=RemoteSettingBatch.Apply(remoteBatchProtected,remoteBatchChanges,"TestOnly1",()=>remoteBatchProtected,
+        RemoteBatchReserve,remoteBatchSession,()=>remoteBatchTime);
+    Check(outcome.AuthenticationRejected&&!outcome.SaveAcknowledged&&!outcome.Message.Contains("TestOnly1")&&
+        remoteBatchSession.Calls.SequenceEqual(new[]{"stage","stage","stage","auth"}),"remote batch auth refusal skips Save");
+}
+using(var remoteBatchSession=new RemoteEditAuthFixture())
+{
+    int before=remoteBatchReserves;
+    var outcome=RemoteSettingBatch.Apply(remoteBatchState,remoteBatchChanges,null,()=>remoteBatchState with{DeviceHash=new string('D',64)},
+        RemoteBatchReserve,remoteBatchSession,()=>remoteBatchTime);
+    Check(outcome.Status=="Blocked"&&remoteBatchReserves==before&&remoteBatchSession.Calls.Count==0,"remote batch blocks changed fingerprint");
+}
+Check(RemoteSettingBatch.Reason(remoteBatchState,[change,change],remoteBatchTime)!=null,"remote batch rejects duplicate change");
+Check(RemoteSettingBatch.Reason(remoteBatchState,[change with{Desired="Unknown"}],remoteBatchTime)!=null,"remote batch rejects unreported value");
+Check(ProfileApplyPolicy.HasOverlappingSettings(["WakeOnLAN","WakeonLAN"])&&
+    !ProfileApplyPolicy.HasOverlappingSettings(["BootUpNumLockStatus","OptionKeysDisplay"]),"batch alias groups recognize new independent names");
+
 
 
 var pilotInventory=valid with {Classes=[..valid.Classes,"Lenovo_BiosSetting","Lenovo_BiosPasswordSettings",

@@ -18,8 +18,13 @@ public static class ProfileApplyPolicy
         "WakeOnLAN" or "WakeonLAN"=>"LAN",
         "WakeOnLANFromDock" or "WakeOnLANDock"=>"Dock",
         "AfterPowerLoss" or "After Power Loss" or "RestoreACPowerLoss" or "ACPowerRecovery"=>"AC",
+        "BootUpNumLockStatus"=>"NumLock",
+        "OptionKeysDisplay"=>"OptionKeys",
         _=>"Unknown"
     };
+    public static bool HasOverlappingSettings(IEnumerable<string> names)=>
+        names.GroupBy(Group,StringComparer.Ordinal).Any(g=>g.Key=="Unknown"||g.Count()>1);
+
     public static string? BlockReason(SmartProfile profile,SmartProfilePlan plan)
     {
         SmartProfiles.Validate(profile);
@@ -36,12 +41,12 @@ public static class ProfileApplyPolicy
         {
             var setting=profile.Settings.SingleOrDefault(s=>s.Name==row.Name);
             if(setting is null||setting.Desired!=row.Desired||row.Current is null||
-                !Policy.IsSafeToken(row.Current)||
+                !Policy.IsPermittedValue(row.Name,row.Current)||
                 (row.Status!="Matched"&&row.Status!="PilotCandidate")||
                 (row.Status=="Matched")!=(row.Current==row.Desired))
                 return "At least one row is blocked, unsupported, inconsistent or missing.";
         }
-        if(plan.Rows.GroupBy(r=>Group(r.Name)).Any(g=>g.Count()>1))
+        if(HasOverlappingSettings(plan.Rows.Select(r=>r.Name)))
             return "Potentially overlapping parameter aliases in profile.";
         return null;
     }
