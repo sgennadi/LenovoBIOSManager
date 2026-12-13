@@ -208,7 +208,7 @@ internal sealed class DirectoryInventoryView:UserControl
         remoteResult.Children.Add(new TextBlock{Text="Select one or more eligible settings (Ctrl / Shift) to save a Smart Profile from Export.",TextWrapping=TextWrapping.Wrap});
         remoteResult.Children.Add(remoteSettings);remoteResult.Children.Add(remoteHelp);
         editSetting.HorizontalAlignment=HorizontalAlignment.Left;
-        editSetting.IsEnabled=false;editSetting.ToolTip="Explicitly review and edit one supported BIOS setting with password-free or existing SVP authorization.";
+        editSetting.IsEnabled=false;editSetting.ToolTip="Select one or more supported settings on this computer and review one batch. Overlapping aliases are blocked.";
         SetId(editSetting,"EditRemoteSetting","Review remote BIOS setting");
         editSetting.Click+=async(_,_)=>await EditSettingAsync();
         remoteResult.Children.Add(editSetting);
@@ -606,8 +606,8 @@ internal sealed class DirectoryInventoryView:UserControl
         lastRemoteRequested is not null&&lastRemoteRequested.Equals(host.Text.Trim(),StringComparison.OrdinalIgnoreCase)&&
         reportValue is RemoteInventoryReport {Status:"Complete",Inventory:Inventory snapshot} remote&&
         DirectoryInventoryPolicy.ValidFqdn(remote.Target)&&WmiProvider.IsAdministrator()&&
-        remoteSettings.SelectedItems.Count==1&&remoteSettings.SelectedItem is Setting row&&
-        RemoteSettingEdit.CanReview(snapshot,row);
+        remoteSettings.SelectedItems.Count>0&&
+        RemoteSettingBatch.CanReview(snapshot,remoteSettings.SelectedItems.OfType<Setting>());
 
     private void RefreshProfileExport()
     {
@@ -617,13 +617,13 @@ internal sealed class DirectoryInventoryView:UserControl
 
     private async Task EditSettingAsync()
     {
-        if(!CanEditSetting()||reportValue is not RemoteInventoryReport {Inventory:Inventory snapshot} remote||
-            remoteSettings.SelectedItem is not Setting row)return;
+        if(!CanEditSetting()||reportValue is not RemoteInventoryReport {Inventory:Inventory snapshot} remote)return;
+        var names=remoteSettings.SelectedItems.OfType<Setting>().Select(s=>s.Name).ToArray();
         busy=true;Update();status.Text="Reading explicit firmware choices and validating the remote device...";
         try
         {
-            using var editor=await Task.Run(()=>RemoteBiosInventory.OpenSetting(remote.Target,snapshot,row.Name));
-            var window=new RemoteSettingWindow(editor,row.Name){Owner=DialogOwner};
+            using var editor=await Task.Run(()=>RemoteBiosInventory.OpenSettings(remote.Target,snapshot,names));
+            var window=new RemoteSettingWindow(editor){Owner=DialogOwner};
             window.ShowDialog();
             if(editor.Attempted)
             {

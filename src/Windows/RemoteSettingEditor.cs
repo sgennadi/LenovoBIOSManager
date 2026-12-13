@@ -8,42 +8,44 @@ public static partial class RemoteBiosInventory
 {
     // Created only by an explicit edit action. Keep one credential snapshot
     // and one authenticated FQDN throughout the review and write operation.
-    public static RemoteSettingSession OpenSetting(string target,Inventory reviewed,string name)
+    public static RemoteSettingSession OpenSetting(string target,Inventory reviewed,string name)=>OpenSettings(target,reviewed,[name]);
+
+    public static RemoteSettingSession OpenSettings(string target,Inventory reviewed,IEnumerable<string> names)
     {
         var credential=RemoteDomainSession.Acquire();
-        try{return new RemoteSettingSession(target,reviewed,name,credential);}
+        try{return new RemoteSettingSession(target,reviewed,names,credential);}
         catch{credential?.Dispose();throw;}
     }
 
     public sealed class RemoteSettingSession:IDisposable
     {
         private readonly RemoteDomainCredential? credential;
-        private readonly string target,name;
+        private readonly string target;
+        private readonly string[] names;
         private readonly ManagementScope cim,wmi;
         private bool disposed;
         private int attempted;
         public bool Attempted=>Volatile.Read(ref attempted)!=0;
-        public RemoteSettingSnapshot Snapshot{get;}
-        public string AuthenticationMode=>RemoteSettingEdit.Inspect(Snapshot.Inventory).Mode;
-        public string ChoiceSource=>DesktopSettingPolicy.IsCandidate(Snapshot.Inventory)?"Embedded desktop Optional":"Firmware selection API";
+        public RemoteSettingBatchSnapshot BatchSnapshot{get;}
+        public RemoteSettingSnapshot Snapshot=>BatchSnapshot.For(names[0]);
+        public string AuthenticationMode=>RemoteSettingEdit.Inspect(BatchSnapshot.Inventory).Mode;
+        public string ChoiceSource=>DesktopSettingPolicy.IsCandidate(BatchSnapshot.Inventory)?"Embedded desktop Optional":"Firmware selection API";
 
-        internal RemoteSettingSession(string target,Inventory reviewed,string name,RemoteDomainCredential? credential)
+        internal RemoteSettingSession(string target,Inventory reviewed,IEnumerable<string> selectedNames,RemoteDomainCredential? credential)
         {
             if(!WmiProvider.IsAdministrator())throw new UnauthorizedAccessException("Run as administrator.");
-            if(!DirectoryInventoryPolicy.ValidFqdn(target)||!RemoteSettingEdit.Inspect(reviewed).Eligible||
-                !reviewed.Settings.Any(s=>s.Name==name&&RemoteSettingEdit.CanReview(reviewed,s)))
-                throw new InvalidDataException("Supported remote setting and known password-free or existing SVP capability required.");
-            this.target=target.ToLowerInvariant();this.name=name;this.credential=credential;
+            names=selectedNames.Take(Policy.PilotSettingCount+1).ToArray();
+            if(!DirectoryInventoryPolicy.ValidFqdn(target)||names.Length==0||names.Length>Policy.PilotSettingCount||
+                ProfileApplyPolicy.HasOverlappingSettings(names)||
+                names.Any(name=>!reviewed.Settings.Any(s=>s.Name==name&&RemoteSettingEdit.CanReview(reviewed,s))))
+                throw new InvalidDataException("Distinct supported remote settings and known password-free or existing SVP capability required.");
+            this.target=target.ToLowerInvariant();this.credential=credential;
             cim=Scope(this.target,@"root\cimv2",credential);
             _=DeploymentIdentity(cim,this.target);
             wmi=Scope(this.target,@"root\wmi",credential);
-            Snapshot=ReadCurrent();
-            if(!FleetProfileDeployment.SameInventory(reviewed,Snapshot.Inventory))
+            BatchSnapshot=ReadCurrent();
+            if(!FleetProfileDeployment.SameInventory(reviewed,BatchSnapshot.Inventory))
                 throw new InvalidDataException("Remote inventory changed; Read BIOS again.");
-            // Probe all exact singleton method schemas without invoking them.
-            _=Method("Lenovo_SetBiosSetting","SetBiosSetting","parameter","",false);
-            if(AuthenticationMode=="Opcode")_=Method("Lenovo_WmiOpcodeInterface","WmiOpcodeInterface","parameter","",false);
-            _=Method("Lenovo_SaveBiosSettings","SaveBiosSettings","parameter",AuthenticationMode=="Legacy"?"":null,false);
         }
 
         private DateTimeOffset Boot()
@@ -53,28 +55,38 @@ public static partial class RemoteBiosInventory
             return new DateTimeOffset(ManagementDateTimeConverter.ToDateTime(raw)).ToUniversalTime();
         }
 
-        private RemoteSettingSnapshot ReadCurrent()
+        private RemoteSettingBatchSnapshot ReadCurrent()
         {
             var identity=DeploymentIdentity(cim,target);var boot=Boot();
             var scan=ScanCore(target,credential);
             if(scan.Status!="Complete"||scan.Inventory is null||!RemoteSettingEdit.Inspect(scan.Inventory).Eligible)
                 throw new InvalidDataException("Complete remote inventory with supported authentication required.");
-            var row=scan.Inventory.Settings.Where(s=>s.Name.Equals(name,StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
-            if(row.Length!=1||row[0].Name!=name||!RemoteSettingEdit.CanReview(scan.Inventory,row[0]))
-                throw new InvalidDataException("Missing, unsafe or ambiguous remote setting.");
-            string[] choices;
-            if(DesktopSettingPolicy.IsCandidate(scan.Inventory))
-                choices=DesktopOptions.Read(row[0])!.Values;
-            else
+            var reviewed=new List<RemoteReviewedChoice>();
+            foreach(string name in names)
             {
-                var result=Method("Lenovo_GetBiosSelections","GetBiosSelections","Item",name,true);
-                if(!Policy.Success(result.Status)||result.Choices.Length==0)
-                    throw new InvalidDataException("Firmware selection API unavailable.");
-                choices=result.Choices;
+                var row=scan.Inventory.Settings.Where(s=>s.Name.Equals(name,StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+                if(row.Length!=1||row[0].Name!=name||!RemoteSettingEdit.CanReview(scan.Inventory,row[0]))
+                    throw new InvalidDataException("Missing, unsafe or ambiguous remote setting: "+name);
+                string[] choices;
+                if(DesktopSettingPolicy.IsCandidate(scan.Inventory))
+                    choices=DesktopOptions.Read(row[0])!.Values;
+                else
+                {
+                    var result=Method("Lenovo_GetBiosSelections","GetBiosSelections","Item",name,true);
+                    if(!Policy.Success(result.Status)||result.Choices.Length==0)
+                        throw new InvalidDataException("Firmware selection API unavailable: "+name);
+                    choices=result.Choices;
+                }
+                reviewed.Add(new(name,choices));
             }
+            // Recheck every exact singleton method schema on each fresh read.
+            var mode=RemoteSettingEdit.Inspect(scan.Inventory).Mode;
+            _=Method("Lenovo_SetBiosSetting","SetBiosSetting","parameter","",false);
+            if(mode=="Opcode")_=Method("Lenovo_WmiOpcodeInterface","WmiOpcodeInterface","parameter","",false);
+            _=Method("Lenovo_SaveBiosSettings","SaveBiosSettings","parameter",mode=="Legacy"?"":null,false);
             if(identity!=DeploymentIdentity(cim,target)||boot!=Boot())
                 throw new InvalidDataException("Remote identity or boot changed during read.");
-            return new(target,identity.DeviceHash,boot,scan.Inventory,choices);
+            return new(target,identity.DeviceHash,boot,scan.Inventory,reviewed.ToArray());
         }
 
         private (string Status,string[] Choices) Method(string cls,string method,string parameter,string? value,bool invoke)
@@ -150,43 +162,51 @@ public static partial class RemoteBiosInventory
             BootPathTrust.RequireTrusted(parent);
         }
 
-        private static string Reserve(RemoteSettingSnapshot state,Change change)
+        private static string Reserve(RemoteSettingBatchSnapshot state,Change[] changes)
         {
             PrepareJournal();
             string parent=JournalParent;
             string path=Path.Combine(parent,state.DeviceHash.ToUpperInvariant()+"-"+state.BootUtc.UtcDateTime.Ticks+".json");
             using var stream=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None);
-            JsonSerializer.Serialize(stream,new{Schema=1,CreatedUtc=DateTimeOffset.UtcNow,Snapshot=state,Change=change,
+            JsonSerializer.Serialize(stream,new{Schema=2,CreatedUtc=DateTimeOffset.UtcNow,Snapshot=state,Changes=changes,
                 Note="Remote write intent and backup, not proof of successful application."},Codec.Json);
             stream.Flush(true);
             // Keep the create-only intent even if later validation fails.
             return path;
         }
 
+        private void RequireEndpoint()
+        {
+            var identity=DeploymentIdentity(cim,target);
+            if(!identity.DeviceHash.Equals(BatchSnapshot.DeviceHash,StringComparison.OrdinalIgnoreCase)||Boot()!=BatchSnapshot.BootUtc)
+                throw new InvalidDataException("Remote identity or boot changed during write.");
+        }
+
         private sealed class AuthSession(RemoteSettingSession owner):IAuthenticatedSettingSession
         {
-            public string Stage(string parameter)=>owner.Method("Lenovo_SetBiosSetting","SetBiosSetting","parameter",parameter,true).Status;
-            public string Authenticate(string parameter)=>owner.Method("Lenovo_WmiOpcodeInterface","WmiOpcodeInterface","parameter",parameter,true).Status;
-            public string Save(string? parameter)=>owner.Method("Lenovo_SaveBiosSettings","SaveBiosSettings","parameter",parameter,true).Status;
+            public string Stage(string parameter){owner.RequireEndpoint();return owner.Method("Lenovo_SetBiosSetting","SetBiosSetting","parameter",parameter,true).Status;}
+            public string Authenticate(string parameter){owner.RequireEndpoint();return owner.Method("Lenovo_WmiOpcodeInterface","WmiOpcodeInterface","parameter",parameter,true).Status;}
+            public string Save(string? parameter){owner.RequireEndpoint();return owner.Method("Lenovo_SaveBiosSettings","SaveBiosSettings","parameter",parameter,true).Status;}
             public void Dispose(){}
         }
 
         public ApplyResult Apply(string value,string? password=null)
         {
+            if(names.Length!=1)return new("Blocked","Use the reviewed batch operation.");
+            var current=BatchSnapshot.Inventory.Settings.Single(s=>s.Name==names[0]);
+            var result=ApplyBatch([new(names[0],RemoteSettingEdit.Current(BatchSnapshot.Inventory,current),value)],password);
+            return new ApplyResult(result.Status,result.Message,result.BackupPath){AuthenticationRejected=result.AuthenticationRejected};
+        }
+
+        public ProfileApplyResult ApplyBatch(IReadOnlyList<Change> changes,string? password=null)
+        {
             if(AuthenticationMode=="NoPassword"?password is not null:
-                password is null||!AuthenticatedSettings.SafePassword(RemoteSettingEdit.Inspect(Snapshot.Inventory),password))
-                return new("Blocked","Expected supported authentication input for the selected device.");
+                password is null||!AuthenticatedSettings.SafePassword(RemoteSettingEdit.Inspect(BatchSnapshot.Inventory),password))
+                return new("Blocked","Expected supported authentication input for the selected device.",0,false);
             if(disposed||!WmiProvider.IsAdministrator()||Interlocked.Exchange(ref attempted,1)!=0)
-                return new("Blocked","Remote edit session unavailable or already used.");
-            var current=Snapshot.Inventory.Settings.Single(s=>s.Name==name);
-            var change=new Change(name,RemoteSettingEdit.Current(Snapshot.Inventory,current),value);
+                return new("Blocked","Remote edit session unavailable or already used.",0,false);
             using var authenticated=new AuthSession(this);
-            var result=password is not null?
-                RemoteSettingEdit.ApplyAuthenticated(Snapshot,change,password,ReadCurrent,Reserve,authenticated,()=>DateTimeOffset.UtcNow):
-                RemoteSettingEdit.Apply(Snapshot,change,ReadCurrent,Reserve,
-                c=>Method("Lenovo_SetBiosSetting","SetBiosSetting","parameter",c.Name+","+c.Desired,true).Status,
-                ()=>Method("Lenovo_SaveBiosSettings","SaveBiosSettings","parameter",null,true).Status,
-                ()=>DateTimeOffset.UtcNow);
+            var result=RemoteSettingBatch.Apply(BatchSnapshot,changes,password,ReadCurrent,Reserve,authenticated,()=>DateTimeOffset.UtcNow);
             if(result.BackupPath is string backup)
             {
                 try
