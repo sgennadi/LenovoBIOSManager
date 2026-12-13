@@ -137,6 +137,16 @@ internal sealed class DirectoryInventoryView:UserControl
         this.autoProbe=autoProbe??autoLoad;
         controller.Text=initialController;
         UseLayoutRounding=true;FontSize=13;
+        HorizontalAlignment=HorizontalAlignment.Stretch;
+        VerticalAlignment=VerticalAlignment.Stretch;
+        HorizontalContentAlignment=HorizontalAlignment.Stretch;VerticalContentAlignment=VerticalAlignment.Stretch;
+        // Fluent's content presenter can otherwise measure content at its
+        // desired height instead of passing the available viewport to star rows.
+        var presenter=new FrameworkElementFactory(typeof(ContentPresenter));
+        presenter.SetValue(FrameworkElement.HorizontalAlignmentProperty,HorizontalAlignment.Stretch);
+        presenter.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Stretch);
+        presenter.SetBinding(ContentPresenter.ContentProperty,new Binding("Content"){RelativeSource=new RelativeSource(RelativeSourceMode.TemplatedParent)});
+        Template=new ControlTemplate(typeof(UserControl)){VisualTree=presenter};
         var root=new Grid{Margin=new Thickness(embedded?0:14)};
         root.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
         root.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
@@ -248,8 +258,10 @@ internal sealed class DirectoryInventoryView:UserControl
             RefreshProfileExport();
         };
         SetId(remoteSettings,"RemoteSettingsGrid","Remote BIOS settings");
+        remoteResult.HorizontalAlignment=HorizontalAlignment.Stretch;remoteResult.VerticalAlignment=VerticalAlignment.Stretch;
+        remoteSettings.HorizontalAlignment=HorizontalAlignment.Stretch;remoteSettings.VerticalAlignment=VerticalAlignment.Stretch;
         remoteResult.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
-        remoteResult.RowDefinitions.Add(new RowDefinition{Height=new GridLength(1,GridUnitType.Star)});
+        remoteResult.RowDefinitions.Add(new RowDefinition{Height=new GridLength(1,GridUnitType.Star),MinHeight=64});
         remoteResult.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
         var resultHeading=new StackPanel();
         var headingRow=new DockPanel();
@@ -278,8 +290,10 @@ internal sealed class DirectoryInventoryView:UserControl
         resultBody.Children.Add(new Expander{Header="Raw JSON",Content=report});
         details.Content=new ScrollViewer{Content=resultBody,MaxHeight=125,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
         SetId(details,"RemoteDetails","Inventory details and diagnostics");
-        var resultContainer=new DockPanel();
-        DockPanel.SetDock(details,Dock.Bottom);resultContainer.Children.Add(details);resultContainer.Children.Add(remoteResult);
+        var resultContainer=new Grid{HorizontalAlignment=HorizontalAlignment.Stretch,VerticalAlignment=VerticalAlignment.Stretch};
+        resultContainer.RowDefinitions.Add(new RowDefinition{Height=new GridLength(1,GridUnitType.Star)});
+        resultContainer.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
+        Grid.SetRow(details,1);resultContainer.Children.Add(details);resultContainer.Children.Add(remoteResult);
         Grid.SetRow(resultContainer,4);root.Children.Add(resultContainer);
         var actions=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,5,0,0)};
         var exportMenu=new Button{Content="Export...",Padding=new Thickness(9,4,9,4),Margin=new Thickness(4,0,0,0)};

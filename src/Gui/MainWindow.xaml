@@ -13,8 +13,8 @@
       <TextBlock Text="Lenovo BIOS Manager" FontSize="23" FontWeight="SemiBold"/>
       <TextBlock x:Name="SessionInfo" TextWrapping="Wrap" Margin="0,4,0,0" AutomationProperties.Name="Application session"/>
     </StackPanel>
-    <TabControl x:Name="Navigation" SelectionChanged="NavigationChanged" Padding="5" TabStripPlacement="Top">
-      <TabItem x:Name="ComputersTab" Header="Computers">
+    <TabControl x:Name="Navigation" SelectionChanged="NavigationChanged" Padding="5" TabStripPlacement="Top" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
+      <TabItem x:Name="ComputersTab" Header="Computers" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
         <DockPanel Margin="8">
           <StackPanel DockPanel.Dock="Top" Margin="0,0,0,8">
             <TextBlock Text="Computers" Style="{StaticResource SectionTitle}"/>
@@ -25,7 +25,9 @@
               </DockPanel>
             </Border>
           </StackPanel>
-          <ContentControl x:Name="DirectoryHost" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+          <ContentControl x:Name="DirectoryHost" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
+            <ContentControl.Template><ControlTemplate TargetType="ContentControl"><ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/></ControlTemplate></ContentControl.Template>
+          </ContentControl>
         </DockPanel>
       </TabItem>
       <TabItem x:Name="BiosTab" Header="BIOS Settings">
