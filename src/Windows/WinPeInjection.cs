@@ -79,6 +79,7 @@ public static class WinPeInjection
             string[] mountArgs=["/Mount-Image","/ImageFile:"+working,"/Index:"+index,"/MountDir:"+mount,"/CheckIntegrity"];
             mountAttempted=true;
             Run(dism,log,scratch,mountArgs);
+            var startup=ReadStartupFiles(mount);
             string packages=Run(dism,log,scratch,["/Image:"+mount,"/Get-Packages","/Format:Table"]);
             if(ocRoot is not null)
             {
@@ -125,6 +126,7 @@ public static class WinPeInjection
             {toolInput.CopyTo(output);output.Flush(true);}
             if(!Hash(destination).Equals(toolHash,StringComparison.OrdinalIgnoreCase))
                 throw new IOException("Injected tool hash mismatch.");
+            VerifyStartupFiles(mount,startup);
             Run(dism,log,scratch,["/Unmount-Image","/MountDir:"+mount,"/Commit","/CheckIntegrity"]);
             mountAttempted=false;
             var after=WimReader.Inspect(working);
@@ -135,6 +137,7 @@ public static class WinPeInjection
                 throw new IOException("Mount directory not empty after commit.");
             mountAttempted=true;
             Run(dism,log,scratch,[..mountArgs,"/ReadOnly"]);
+            VerifyStartupFiles(mount,startup);
             if(!Hash(destination).Equals(toolHash,StringComparison.OrdinalIgnoreCase)||
                 !WinPeInjectionPolicy.HasRequiredPackages(Run(dism,log,scratch,["/Image:"+mount,"/Get-Packages","/Format:Table"])))
                 throw new InvalidDataException("Committed payload or component verification failed.");
@@ -156,6 +159,7 @@ public static class WinPeInjection
                 JsonSerializer.Serialize(manifest,new{Schema=1,Status="InjectedForReview",CreatedUtc=DateTimeOffset.UtcNow,
                     BootIndex=before.BootIndex,SourceSha256=sourceHash.ToUpperInvariant(),WimSha256=resultHash,
                     ToolSha256=toolHash.ToUpperInvariant(),AdkComponentsAdded=added.ToArray(),StorageWmiChainVerified=storageWmiVerified,
+                    StartupFilesUnchanged=true,StartupFiles=startup,
                     ImagePath=WinPeInjectionPolicy.ImageDirectory+"/"+WinPeInjectionPolicy.ToolName,
                     AuditCommand=@"X:\LenovoBIOSManager\LenovoBIOSManager.WinPE.exe audit --log-directory X:\LenovoBIOSManager\Logs --silent",
                     Note="Image edited offline. No startup script changed; no password included or firmware operation attempted. The audit command requires the current bundled WinPE CLI; X: logs are volatile."},Codec.Json);
@@ -210,7 +214,31 @@ public static class WinPeInjection
         return actual.Equals(expected,StringComparison.OrdinalIgnoreCase);
     }
 
-    private static string Run(string dism,string log,string scratch,string[] arguments)
+    internal sealed record StartupFile(string RelativePath,string? Sha256);
+    // No new automatic provisioning or boot-shell replacement is authorized.
+    // Verify the existing startup scripts before commit and after a native
+    // read-only remount. Missing files must remain missing.
+    internal static StartupFile[] ReadStartupFiles(string mount)=>
+        new[]{@"Windows\System32\startnet.cmd",@"Windows\System32\winpeshl.ini"}
+        .Select(relative=>{
+            string path=Path.Combine(mount,relative);
+            FileAttributes attributes;
+            try{attributes=File.GetAttributes(path);}
+            catch(FileNotFoundException){return new StartupFile(relative,null);}
+            catch(DirectoryNotFoundException){return new StartupFile(relative,null);}
+            if((attributes&(FileAttributes.Directory|FileAttributes.ReparsePoint|FileAttributes.Offline))!=0||
+                new FileInfo(path).Length>1024*1024)
+                throw new InvalidDataException("Invalid startup file: "+relative);
+            return new StartupFile(relative,Hash(path));
+        }).ToArray();
+
+    internal static void VerifyStartupFiles(string mount,StartupFile[] expected)
+    {
+        if(!ReadStartupFiles(mount).SequenceEqual(expected))
+            throw new InvalidDataException("WinPE startup files changed; no automatic startup changes authorized.");
+    }
+
+    internal static string Run(string dism,string log,string scratch,string[] arguments)
     {
         var start=new ProcessStartInfo(dism){UseShellExecute=false,CreateNoWindow=true,
             RedirectStandardOutput=true,RedirectStandardError=true,WorkingDirectory=Path.GetDirectoryName(dism)!};

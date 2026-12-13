@@ -31,5 +31,14 @@ try {
         Write-Host 'Offline BCD command log:'
         Get-Content -LiteralPath $log
     }
+    $servicingLog = Join-Path $root 'WimServicing\Servicing.log'
+    if (Test-Path -LiteralPath $servicingLog) {
+        Write-Host 'Native WIM servicing command log:'
+        Get-Content -LiteralPath $servicingLog
+    }
+    if (Test-Path -LiteralPath (Join-Path $root 'MountStateUncertain.txt')) {
+        Write-Warning "Mount state uncertain. Retaining integration workspace: $root"
+        throw 'Private WIM mount cleanup was not confirmed.'
+    }
     Remove-Item -LiteralPath $root -Recurse -Force
 }

@@ -49,6 +49,7 @@ Assert(Hash(wim)==hash,"native private BCD cleanup preserves image and permanent
 // The public preparation path must reject a data-only WIM before any staging.
 var result=await WimPreparation.PrepareAsync(wim,sdi,folder,false);
 Assert(result.Status=="Blocked"&&result.Directory is null,"nonbootable WIM cannot enter preparation");
+WimServicingFixture.Test(wim,folder);
 await IsoFixture.TestAsync(wim,folder);
 string unsigned=Path.Combine(folder,"unsigned-package.exe");
 File.WriteAllText(unsigned,"Intentionally unsigned, nonexecutable fixture.");
