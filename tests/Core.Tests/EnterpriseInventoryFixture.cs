@@ -1,9 +1,12 @@
 using LenovoBiosManager.Core;
+using Microsoft.Data.Sqlite;
 
 internal static class EnterpriseInventoryFixture
 {
     internal static async Task Test(Action<bool,string> check)
     {
+        TestMigration(check,1);
+        TestMigration(check,2);
         const string domain="example.invalid",scope="DC=example,DC=invalid";
         string owner=new('A',64),other=new('B',64);
         var rows=Enumerable.Range(0,2401).Select(i=>new DirectoryComputer($"pc{i:D5}",$"pc{i:D5}.{domain}",
@@ -61,6 +64,18 @@ internal static class EnterpriseInventoryFixture
             var tail=reopened.Rows(job.Id,2399,2);
             check(tail[0].Status=="IdentityChanged"&&tail[0].ObjectGuid==recreated.ObjectGuid&&tail[1].Status=="Skipped",
                 "paged durable result readback preserves original AD object GUID");
+            check(final.Job.Count(EnterpriseInventoryFilter.Review)==2&&
+                reopened.Rows(job.Id,0,100,EnterpriseInventoryFilter.Review).SequenceEqual(tail)&&
+                reopened.Rows(job.Id,0,100,EnterpriseInventoryFilter.Pending).Length==0&&
+                reopened.Rows(job.Id,2398,100,EnterpriseInventoryFilter.Complete).Single().Target==rows[2398].DnsHostName,
+                "status filters return all matching rows across pages and respect empty results");
+            var mixed=reopened.Create(roster,"",owner,rows.Take(4).Select(r=>r.DnsHostName));
+            var mixedResult=await reopened.RunAsync(mixed.Id,roster,"",owner,t=>new(
+                t==rows[0].DnsHostName?"NotLenovo":t==rows[1].DnsHostName?"Unavailable":"Complete","Fixture",t));
+            check(mixedResult.Job.Total==4&&mixedResult.Job.Pending==0&&mixedResult.Job.Complete==2&&
+                mixedResult.Job.NotLenovo==1&&mixedResult.Job.Other==1&&
+                reopened.Rows(mixed.Id,0,10,EnterpriseInventoryFilter.NotLenovo).Single().Target==rows[0].DnsHostName,
+                "atomic counters distinguish all terminal categories");
             var auth=reopened.Create(roster,"",owner,rows.Take(20).Select(r=>r.DnsHostName));
             int authReads=0;
             var stop=await reopened.RunAsync(auth.Id,roster,"",owner,t=>{
@@ -94,9 +109,69 @@ internal static class EnterpriseInventoryFixture
                 }
                 finally{Interlocked.Decrement(ref active);}
             },8,null,largePause.Token);
-            check(peak<=8&&observed==first.Job.Processed&&first.Job.Pending>99000,
+            check(peak<=8&&observed==first.Job.Processed&&first.Job.Pending>99000&&
+                first.Job.Total==first.Job.Pending+first.Job.Complete+first.Job.NotLenovo+first.Job.Other,
                 "100,000-target job starts only bounded workers and persists pause checkpoint");
         }
         finally{Directory.Delete(dir,true);}
+    }
+
+    private static void TestMigration(Action<bool,string> check,int version)
+    {
+        string folder=Path.Combine(Path.GetTempPath(),"LBM-migration-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            string file=Path.Combine(folder,"inventory.sqlite");
+            string id=Guid.NewGuid().ToString("N");
+            string owner=new('A',64);
+            Guid objectId=Guid.NewGuid();
+            using(var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=file,Pooling=false}.ToString()))
+            {
+                db.Open();
+                using var cmd=db.CreateCommand();
+                cmd.CommandText="""
+                    PRAGMA journal_mode=WAL;
+                    CREATE TABLE jobs(id TEXT PRIMARY KEY,domain TEXT NOT NULL,base_dn TEXT NOT NULL,
+                        prefix TEXT NOT NULL,owner_key TEXT NOT NULL,created_utc TEXT NOT NULL);
+                    CREATE TABLE targets(job_id TEXT NOT NULL REFERENCES jobs(id),target TEXT NOT NULL,
+                        status TEXT NOT NULL DEFAULT 'Pending',manufacturer TEXT NOT NULL DEFAULT '',
+                        model TEXT NOT NULL DEFAULT '',bios TEXT NOT NULL DEFAULT '',
+                        settings INTEGER NOT NULL DEFAULT 0,hresult INTEGER,checked_utc TEXT,
+                        PRIMARY KEY(job_id,target));
+                    CREATE INDEX pending_targets ON targets(job_id,status,target);
+                    INSERT INTO jobs VALUES($id,'example.invalid','DC=example,DC=invalid','',$owner,'2026-01-01T00:00:00Z');
+                    INSERT INTO targets(job_id,target,status,model,bios,settings) VALUES
+                        ($id,'pc1.example.invalid','Complete','Fixture','1.0',5),
+                        ($id,'pc2.example.invalid','Pending','','',0),
+                        ($id,'pc3.example.invalid','NotLenovo','','',0),
+                        ($id,'pc4.example.invalid','Unavailable','','',0);
+                    """;
+                cmd.Parameters.AddWithValue("$id",id);
+                cmd.Parameters.AddWithValue("$owner",owner);
+                cmd.ExecuteNonQuery();
+                cmd.CommandText=version==2?
+                    "ALTER TABLE targets ADD COLUMN object_guid TEXT; UPDATE targets SET object_guid=$guid WHERE target='pc2.example.invalid'; PRAGMA user_version=2;":
+                    "PRAGMA user_version=1;";
+                cmd.Parameters.AddWithValue("$guid",objectId.ToString("N"));
+                cmd.ExecuteNonQuery();
+            }
+            var store=new EnterpriseInventoryStore(file);
+            var job=store.Get(Guid.ParseExact(id,"N"));
+            var complete=store.Rows(job.Id,0,1,EnterpriseInventoryFilter.Complete).Single();
+            var pending=store.Rows(job.Id,0,1,EnterpriseInventoryFilter.Pending).Single();
+            check(job.Total==4&&job.Pending==1&&job.Complete==1&&job.NotLenovo==1&&job.Other==1&&
+                complete.Model=="Fixture"&&complete.Bios=="1.0"&&complete.Settings==5&&
+                pending.ObjectGuid==(version==2?objectId:(Guid?)null),
+                $"migration v{version} preserves observations, object binding and counters");
+            check(new EnterpriseInventoryStore(file).Get(job.Id)==job,"reopening migrated database is idempotent");
+            var roster=new DirectoryInventoryReport("Complete","Fixture","dc.example.invalid","example.invalid","DC=example,DC=invalid",
+                [new DirectoryComputer("pc2","pc2.example.invalid","CN=pc2,DC=example,DC=invalid","Windows 11",true){ObjectGuid=objectId}]);
+            int calls=0;
+            var result=store.RunAsync(job.Id,roster,"",owner,t=>{Interlocked.Increment(ref calls);return new("Complete","Fixture",t);},1).GetAwaiter().GetResult();
+            check(result.Job.Pending==0&&result.Job.Complete==(version==2?2:1)&&result.Job.Other==(version==2?1:2)&&
+                calls==(version==2?1:0),"migrated counters update without reading unbound legacy targets");
+        }
+        finally{Directory.Delete(folder,true);}
     }
 }
