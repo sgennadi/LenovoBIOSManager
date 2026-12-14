@@ -4,6 +4,8 @@ Independent, unofficial C# implementation for local Lenovo firmware inventory. N
 
 ## Enterprise inventory development
 
+- SQLite schema v3 migrates v1/v2 inventories while retaining stored observations and original AD GUIDs. Transactional counters and indexed status pages avoid re-aggregating an entire job at each checkpoint. The fleet results window and CLI support All, Pending, Complete, NotLenovo and Review; CLI accepts `--filter review` before `--silent`, while the old unfiltered invocation retains its output shape. Review groups all other terminal statuses, not just network failures. Existing scan concurrency and authorization limits are unchanged. Back up the inventory database before upgrade; older builds cannot open schema v3.
+
 - Scale fixtures create and page a 100,000-target SQLite job, verify bounded workers and checkpointed cancellation, fully process a 2,401-target simulated job with resume, and exercise the WPF New job / Pause / Resume workflow using inert providers. These are synthetic scale tests, not live AD latency or firmware acceptance.
 
 - LDAP roster requests objectGUID, uSNChanged and replicated lastLogonTimestamp. The Computers view shows approximate AD last-logon date and supports recent/90/120/180/365-day/unknown filters; this is not a live network signal. Each enterprise queue target is bound to its original AD object GUID, not merely a hostname. A disabled/removed/recreated account or an old unbound job is not scanned on resume. A schema migration preserves prior observations. uSNChanged is collected for a future incremental synchronizer; this stage still performs complete authenticated LDAP refreshes.

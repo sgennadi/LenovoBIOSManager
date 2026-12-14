@@ -229,6 +229,16 @@ internal static class Program
             var next=Find<Button>("EnterpriseNext");next.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
             Assert(grid.Items.Count==100&&((EnterpriseInventoryRow)grid.Items[0]).Target==accounts[100].DnsHostName,
                 "enterprise result paging queries SQLite rather than binding entire fleet");
+            var filter=Find<ComboBox>("EnterpriseFilter");
+            filter.SelectedItem=EnterpriseInventoryFilter.Pending;Pump();
+            Assert(grid.Items.Count==0&&!next.IsEnabled,"finished job pending filter has no rows or next page");
+            filter.SelectedItem=EnterpriseInventoryFilter.Complete;Pump();
+            Assert(grid.Items.Count==100&&((EnterpriseInventoryRow)grid.Items[0]).Target==accounts[0].DnsHostName&&next.IsEnabled,
+                "result filter resets page and returns only matching persisted rows");
+            filter.SelectedItem=EnterpriseInventoryFilter.Review;Pump();
+            Assert(grid.Items.Count==0&&!next.IsEnabled,"review filter excludes successfully completed computers");
+            filter.SelectedItem=EnterpriseInventoryFilter.All;Pump();
+            Assert(grid.Items.Count==100&&next.IsEnabled,"all filter restores paged inventory");
         }
         finally
         {
