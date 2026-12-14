@@ -7,12 +7,23 @@ public sealed record EnterpriseInventoryJob(Guid Id,string Domain,string BaseDn,
 {
     public int Processed=>Total-Pending;
     public string State=>Pending==0?"Finished":"Pending";
+    public int Count(EnterpriseInventoryFilter filter)=>filter switch
+    {
+        EnterpriseInventoryFilter.All=>Total,
+        EnterpriseInventoryFilter.Pending=>Pending,
+        EnterpriseInventoryFilter.Complete=>Complete,
+        EnterpriseInventoryFilter.NotLenovo=>NotLenovo,
+        EnterpriseInventoryFilter.Review=>Other,
+        _=>throw new ArgumentOutOfRangeException(nameof(filter))
+    };
 }
 
 public sealed record EnterpriseInventoryRow(string Target,string Status,string Manufacturer,string Model,string Bios,
     int Settings,int? HResult,string? CheckedUtc,Guid? ObjectGuid);
 
 public sealed record EnterpriseInventoryProgress(EnterpriseInventoryJob Job,string Reason);
+
+public enum EnterpriseInventoryFilter { All, Pending, Complete, NotLenovo, Review }
 
 // Read-only inventory queue. The unit of durable completion is one transaction
 // of at most 200 observations, not a fleet-wide firmware operation.
@@ -38,19 +49,20 @@ public sealed class EnterpriseInventoryStore
             using var version=Command(db,"PRAGMA user_version");
             return Convert.ToInt64(version.ExecuteScalar(),System.Globalization.CultureInfo.InvariantCulture);
         }
-        if(Schema()==2)return;
+        if(Schema()==3)return;
         using var gate=Writer();
         long schema=Schema();
-        if(schema==2)return;
+        if(schema==3)return;
         if(schema==1)
         {
             // Preserve old observations. Old pending targets have no stable AD
             // identity and will require a new job, not a blind read on resume.
             using var migration=db.BeginTransaction();
             using var alter=Command(db,"ALTER TABLE targets ADD COLUMN object_guid TEXT; PRAGMA user_version=2;",migration);
-            alter.ExecuteNonQuery();migration.Commit();return;
+            alter.ExecuteNonQuery();migration.Commit();schema=2;
         }
-        if(schema!=0)throw new InvalidDataException("Unknown enterprise queue schema.");
+        if(schema==0)
+        {
         using var wal=Command(db,"PRAGMA journal_mode=WAL");
         if(!string.Equals(Convert.ToString(wal.ExecuteScalar()),"wal",StringComparison.OrdinalIgnoreCase))
             throw new IOException("SQLite WAL unavailable.");
@@ -66,7 +78,61 @@ public sealed class EnterpriseInventoryStore
             CREATE INDEX pending_targets ON targets(job_id,status,target);
             PRAGMA user_version=2;
             """,tx);
-        create.ExecuteNonQuery();tx.Commit();
+        create.ExecuteNonQuery();tx.Commit();schema=2;
+        }
+        if(schema!=2)throw new InvalidDataException("Unknown enterprise queue schema.");
+        // Backfill once; keep counts in the same transaction as target changes.
+        using var counters=db.BeginTransaction();
+        using var upgrade=Command(db,"""
+            CREATE TABLE job_counts(job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+                total INTEGER NOT NULL DEFAULT 0 CHECK(total>=0),
+                pending INTEGER NOT NULL DEFAULT 0 CHECK(pending>=0),
+                complete INTEGER NOT NULL DEFAULT 0 CHECK(complete>=0),
+                not_lenovo INTEGER NOT NULL DEFAULT 0 CHECK(not_lenovo>=0),
+                other INTEGER NOT NULL DEFAULT 0 CHECK(other>=0),
+                CHECK(total=pending+complete+not_lenovo+other));
+            INSERT INTO job_counts
+                SELECT j.id,count(t.target),
+                    sum(CASE WHEN t.status='Pending' THEN 1 ELSE 0 END),
+                    sum(CASE WHEN t.status='Complete' THEN 1 ELSE 0 END),
+                    sum(CASE WHEN t.status='NotLenovo' THEN 1 ELSE 0 END),
+                    sum(CASE WHEN t.status NOT IN ('Pending','Complete','NotLenovo') THEN 1 ELSE 0 END)
+                FROM jobs j LEFT JOIN targets t ON j.id=t.job_id GROUP BY j.id;
+            CREATE TRIGGER job_counts_insert AFTER INSERT ON jobs BEGIN
+                INSERT INTO job_counts(job_id) VALUES(NEW.id);
+            END;
+            CREATE TRIGGER target_counts_insert AFTER INSERT ON targets BEGIN
+                UPDATE job_counts SET total=total+1,
+                    pending=pending+(NEW.status='Pending'),
+                    complete=complete+(NEW.status='Complete'),
+                    not_lenovo=not_lenovo+(NEW.status='NotLenovo'),
+                    other=other+(NEW.status NOT IN ('Pending','Complete','NotLenovo'))
+                WHERE job_id=NEW.job_id;
+            END;
+            CREATE TRIGGER target_counts_update AFTER UPDATE OF status ON targets
+                WHEN OLD.status<>NEW.status BEGIN
+                UPDATE job_counts SET
+                    pending=pending+(NEW.status='Pending')-(OLD.status='Pending'),
+                    complete=complete+(NEW.status='Complete')-(OLD.status='Complete'),
+                    not_lenovo=not_lenovo+(NEW.status='NotLenovo')-(OLD.status='NotLenovo'),
+                    other=other+(NEW.status NOT IN ('Pending','Complete','NotLenovo'))-
+                        (OLD.status NOT IN ('Pending','Complete','NotLenovo'))
+                WHERE job_id=NEW.job_id;
+            END;
+            CREATE TRIGGER target_counts_delete AFTER DELETE ON targets BEGIN
+                UPDATE job_counts SET total=total-1,
+                    pending=pending-(OLD.status='Pending'),
+                    complete=complete-(OLD.status='Complete'),
+                    not_lenovo=not_lenovo-(OLD.status='NotLenovo'),
+                    other=other-(OLD.status NOT IN ('Pending','Complete','NotLenovo'))
+                WHERE job_id=OLD.job_id;
+            END;
+            CREATE INDEX jobs_scope ON jobs(owner_key,domain COLLATE NOCASE,base_dn COLLATE NOCASE,prefix COLLATE NOCASE,created_utc DESC);
+            CREATE INDEX review_targets ON targets(job_id,target)
+                WHERE status NOT IN ('Pending','Complete','NotLenovo');
+            PRAGMA user_version=3;
+            """,counters);
+        upgrade.ExecuteNonQuery();counters.Commit();
     }
 
     private static void RequirePlain(string directory)
@@ -169,16 +235,13 @@ public sealed class EnterpriseInventoryStore
         DateTimeOffset.Parse(r.GetString(5),System.Globalization.CultureInfo.InvariantCulture),
         r.GetInt32(6),r.GetInt32(7),r.GetInt32(8),r.GetInt32(9),r.GetInt32(10));
     private const string JobQuery="""
-        SELECT j.id,j.domain,j.base_dn,j.prefix,j.owner_key,j.created_utc,count(t.target),
-            sum(CASE WHEN t.status='Pending' THEN 1 ELSE 0 END),
-            sum(CASE WHEN t.status='Complete' THEN 1 ELSE 0 END),
-            sum(CASE WHEN t.status='NotLenovo' THEN 1 ELSE 0 END),
-            sum(CASE WHEN t.status NOT IN ('Pending','Complete','NotLenovo') THEN 1 ELSE 0 END)
-        FROM jobs j JOIN targets t ON j.id=t.job_id
+        SELECT j.id,j.domain,j.base_dn,j.prefix,j.owner_key,j.created_utc,c.total,
+            c.pending,c.complete,c.not_lenovo,c.other
+        FROM jobs j JOIN job_counts c ON j.id=c.job_id
         """;
     private static EnterpriseInventoryJob Get(SqliteConnection db,Guid id)
     {
-        using var cmd=Command(db,JobQuery+" WHERE j.id=$id GROUP BY j.id");
+        using var cmd=Command(db,JobQuery+" WHERE j.id=$id");
         cmd.Parameters.AddWithValue("$id",Key(id));using var r=cmd.ExecuteReader();
         if(!r.Read())throw new InvalidDataException("Inventory job missing.");
         return ReadJob(r);
@@ -187,17 +250,26 @@ public sealed class EnterpriseInventoryStore
     public EnterpriseInventoryJob[] List(string ownerKey,string domain,string baseDn,string prefix)
     {
         using var db=Open();
-        using var cmd=Command(db,JobQuery+" WHERE j.owner_key=$owner AND j.domain=$domain COLLATE NOCASE AND j.base_dn=$scope COLLATE NOCASE AND j.prefix=$prefix COLLATE NOCASE GROUP BY j.id ORDER BY j.created_utc DESC LIMIT 1000");
+        using var cmd=Command(db,JobQuery+" WHERE j.owner_key=$owner AND j.domain=$domain COLLATE NOCASE AND j.base_dn=$scope COLLATE NOCASE AND j.prefix=$prefix COLLATE NOCASE ORDER BY j.created_utc DESC LIMIT 1000");
         cmd.Parameters.AddWithValue("$owner",ownerKey.ToUpperInvariant());cmd.Parameters.AddWithValue("$domain",domain);
         cmd.Parameters.AddWithValue("$scope",baseDn);cmd.Parameters.AddWithValue("$prefix",prefix);
         using var r=cmd.ExecuteReader();var rows=new List<EnterpriseInventoryJob>();
         while(r.Read())rows.Add(ReadJob(r));return rows.ToArray();
     }
-    public EnterpriseInventoryRow[] Rows(Guid id,int offset=0,int limit=100)
+    public EnterpriseInventoryRow[] Rows(Guid id,int offset=0,int limit=100,EnterpriseInventoryFilter filter=EnterpriseInventoryFilter.All)
     {
         if(offset<0||offset>=MaxTargets||limit is <1 or >MaxResultPage)throw new ArgumentOutOfRangeException(nameof(offset));
         using var db=Open();
-        using var cmd=Command(db,"SELECT target,status,manufacturer,model,bios,settings,hresult,checked_utc,object_guid FROM targets WHERE job_id=$id ORDER BY target LIMIT $limit OFFSET $offset");
+        string predicate=filter switch
+        {
+            EnterpriseInventoryFilter.All=>"",
+            EnterpriseInventoryFilter.Pending=>" AND status='Pending'",
+            EnterpriseInventoryFilter.Complete=>" AND status='Complete'",
+            EnterpriseInventoryFilter.NotLenovo=>" AND status='NotLenovo'",
+            EnterpriseInventoryFilter.Review=>" AND status NOT IN ('Pending','Complete','NotLenovo')",
+            _=>throw new ArgumentOutOfRangeException(nameof(filter))
+        };
+        using var cmd=Command(db,"SELECT target,status,manufacturer,model,bios,settings,hresult,checked_utc,object_guid FROM targets WHERE job_id=$id"+predicate+" ORDER BY target LIMIT $limit OFFSET $offset");
         cmd.Parameters.AddWithValue("$id",Key(id));cmd.Parameters.AddWithValue("$limit",limit);cmd.Parameters.AddWithValue("$offset",offset);
         using var r=cmd.ExecuteReader();var rows=new List<EnterpriseInventoryRow>();
         while(r.Read())rows.Add(new(r.GetString(0),r.GetString(1),r.GetString(2),r.GetString(3),r.GetString(4),r.GetInt32(5),
