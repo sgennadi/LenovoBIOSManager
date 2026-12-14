@@ -14,6 +14,7 @@ internal sealed class EnterpriseInventoryWindow:Window
     private readonly string[] targets;
     private readonly EnterpriseInventoryStore store;
     private readonly Func<Guid,int,IProgress<EnterpriseInventoryProgress>?,CancellationToken,Task<EnterpriseInventoryProgress>> runJob;
+    private readonly Func<Guid,CancellationToken,Task<EnterpriseInventoryJob>> retryJob;
     private readonly ComboBox jobs=new(){MinWidth=240,DisplayMemberPath="CreatedUtc"};
     private readonly ComboBox degree=new(){Width=60,ItemsSource=new[]{1,2,4,8},SelectedItem=4};
     private readonly ComboBox filter=new(){MinWidth=125,ItemsSource=Enum.GetValues<EnterpriseInventoryFilter>(),SelectedItem=EnterpriseInventoryFilter.All};
@@ -24,7 +25,7 @@ internal sealed class EnterpriseInventoryWindow:Window
     private readonly TextBlock status=new(){TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,6,0,0)};
     private readonly ProgressBar progress=new(){Height=8,Minimum=0,Maximum=1,Margin=new Thickness(0,6,0,0)};
     private readonly Button create=ButtonFor("New job"),start=ButtonFor("Start / Resume"),
-        pause=ButtonFor("Pause"),previous=ButtonFor("Previous"),next=ButtonFor("Next"),close=ButtonFor("Close");
+        pause=ButtonFor("Pause"),retry=ButtonFor("Retry unavailable"),previous=ButtonFor("Previous"),next=ButtonFor("Next"),close=ButtonFor("Close");
     private CancellationTokenSource? operation;
     private bool loading;
     private const int PageSize=100;
@@ -33,13 +34,15 @@ internal sealed class EnterpriseInventoryWindow:Window
 
     internal EnterpriseInventoryWindow(DirectoryInventoryReport roster,string prefix,string[] targets,
         EnterpriseInventoryStore? fixtureStore=null,string? fixtureOwner=null,
-        Func<Guid,int,IProgress<EnterpriseInventoryProgress>?,CancellationToken,Task<EnterpriseInventoryProgress>>? fixtureRun=null)
+        Func<Guid,int,IProgress<EnterpriseInventoryProgress>?,CancellationToken,Task<EnterpriseInventoryProgress>>? fixtureRun=null,
+        Func<Guid,CancellationToken,Task<EnterpriseInventoryJob>>? fixtureRetry=null)
     {
         this.roster=roster;this.prefix=prefix;this.targets=targets.ToArray();
         EnterpriseInventoryStore.AuthorizedTargets(roster);
         ownerKey=fixtureOwner??RemoteBiosInventory.EnterpriseOwnerKey();
         store=fixtureStore??RemoteBiosInventory.OpenEnterpriseStore();
         runJob=fixtureRun??((id,parallel,updates,token)=>RemoteBiosInventory.RunEnterpriseAsync(store,id,roster.Controller??"auto",parallel,updates,token));
+        retryJob=fixtureRetry??((id,token)=>RemoteBiosInventory.RetryEnterpriseAsync(store,id,roster.Controller??"auto",token));
         Title="Fleet inventory jobs | "+UiBrand.Version;Icon=UiBrand.Icon;Width=1040;Height=700;MinWidth=600;MinHeight=420;
         WindowStartupLocation=WindowStartupLocation.CenterOwner;UseLayoutRounding=true;FontSize=13;
         var root=new Grid{Margin=new Thickness(14)};
@@ -59,7 +62,7 @@ internal sealed class EnterpriseInventoryWindow:Window
         header.Children.Add(summary);header.Children.Add(progress);
         var filters=new WrapPanel{Margin=new Thickness(0,6,0,4)};
         filters.Children.Add(new TextBlock{Text="Results",VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,6,0)});
-        filters.Children.Add(filter);header.Children.Add(filters);root.Children.Add(header);
+        filters.Children.Add(filter);filters.Children.Add(retry);header.Children.Add(filters);root.Children.Add(header);
         Column("Computer","Target",2);Column("Status","Status",1.3);Column("Manufacturer","Manufacturer",1.2);
         Column("Model","Model",1.4);Column("BIOS","Bios",1.1);Column("Settings","Settings",.7);
         Column("HRESULT","HResult",1);Column("Checked UTC","CheckedUtc",1.7);
@@ -72,12 +75,13 @@ internal sealed class EnterpriseInventoryWindow:Window
         foreach(var (element,id) in new (DependencyObject,string)[]{
             (jobs,"EnterpriseJobs"),(create,"EnterpriseCreate"),(start,"EnterpriseStart"),(pause,"EnterprisePause"),
             (results,"EnterpriseResults"),(progress,"EnterpriseProgress"),(status,"EnterpriseStatus"),
-            (previous,"EnterprisePrevious"),(next,"EnterpriseNext"),(filter,"EnterpriseFilter")})
+            (previous,"EnterprisePrevious"),(next,"EnterpriseNext"),(filter,"EnterpriseFilter"),(retry,"EnterpriseRetry")})
             System.Windows.Automation.AutomationProperties.SetAutomationId(element,id);
         jobs.SelectionChanged+=(_,_)=>{if(loading)return;offset=0;selected=jobs.SelectedItem as EnterpriseInventoryJob;RefreshRows();};
         filter.SelectionChanged+=(_,_)=>{offset=0;RefreshRows();};
         create.Click+=async(_,_)=>await CreateAsync();
         start.Click+=async(_,_)=>await RunAsync();
+        retry.Click+=async(_,_)=>await RetryAsync();
         pause.Click+=(_,_)=>{operation?.Cancel();pause.IsEnabled=false;status.Text="Pausing after active WMI requests return; checkpoints will be saved.";};
         previous.Click+=(_,_)=>{offset=Math.Max(0,offset-PageSize);RefreshRows();};
         next.Click+=(_,_)=>{offset+=PageSize;RefreshRows();};
@@ -123,6 +127,7 @@ internal sealed class EnterpriseInventoryWindow:Window
         jobs.IsEnabled=degree.IsEnabled=filter.IsEnabled=idle;
         create.IsEnabled=idle&&targets.Length>0;
         start.IsEnabled=idle&&selected?.Pending>0;
+        retry.IsEnabled=idle&&selected is {Pending:0,Other:>0};
         pause.IsEnabled=!idle&&operation?.IsCancellationRequested==false;
         previous.IsEnabled=idle&&offset>0;next.IsEnabled=idle&&selected is not null&&offset+PageSize<selected.Count(ActiveFilter);
         close.IsEnabled=idle;
@@ -139,6 +144,23 @@ internal sealed class EnterpriseInventoryWindow:Window
             status.Text="Job saved. Select Start / Resume to revalidate AD and begin read-only inventory.";
         }
         catch(Exception ex){status.Text="Job not created: "+RemoteWmiDiagnostics.SingleLine(ex.Message);}
+        finally{operation=null;Update();}
+    }
+    private async Task RetryAsync()
+    {
+        if(operation is not null||selected is not {Pending:0,Other:>0})return;
+        Guid sourceId=selected.Id;
+        using var token=new CancellationTokenSource();
+        operation=token;Update();pause.IsEnabled=false;
+        status.Text="Revalidating AD before creating retry job...";
+        try
+        {
+            var job=await Task.Run(()=>retryJob(sourceId,token.Token));
+            filter.SelectedItem=EnterpriseInventoryFilter.All;
+            ReloadJobs(job.Id);
+            status.Text=$"Retry job saved: {job.Total:N0} eligible targets. Original results retained. Select Start / Resume.";
+        }
+        catch(Exception ex){status.Text="Retry job not created: "+RemoteWmiDiagnostics.SingleLine(ex.Message);}
         finally{operation=null;Update();}
     }
     private async Task RunAsync()
