@@ -50,13 +50,27 @@ internal static class EnterpriseInventoryCli
                 Guid id=Id(statusId);var store=RemoteBiosInventory.OpenEnterpriseStore();
                 Print(RemoteBiosInventory.RequireEnterpriseJob(store,id));return 0;
             }
-            if(args is ["enterprise-inventory-results",var resultId,var offset,var count,"--silent"])
+            if((args.Length==5||args.Length==7)&&args[0]=="enterprise-inventory-results"&&args[^1]=="--silent"&&
+                (args.Length==5||args[4]=="--filter"))
             {
+                string resultId=args[1],offset=args[2],count=args[3];
+                EnterpriseInventoryFilter filter=args.Length==5?EnterpriseInventoryFilter.All:args[5].ToLowerInvariant() switch
+                {
+                    "all"=>EnterpriseInventoryFilter.All,
+                    "pending"=>EnterpriseInventoryFilter.Pending,
+                    "complete"=>EnterpriseInventoryFilter.Complete,
+                    "notlenovo"=>EnterpriseInventoryFilter.NotLenovo,
+                    "review"=>EnterpriseInventoryFilter.Review,
+                    _=>throw new ArgumentException("Filter must be all, pending, complete, notlenovo or review.")
+                };
                 Guid id=Id(resultId);int first=Number(offset,0,EnterpriseInventoryStore.MaxTargets-1),
                     limit=Number(count,1,EnterpriseInventoryStore.MaxResultPage);
                 var store=RemoteBiosInventory.OpenEnterpriseStore();
                 var job=RemoteBiosInventory.RequireEnterpriseJob(store,id);
-                Print(new{Job=job,Offset=first,Rows=store.Rows(id,first,limit)});return 0;
+                var resultRows=store.Rows(id,first,limit,filter);
+                if(args.Length==5)Print(new{Job=job,Offset=first,Rows=resultRows});
+                else Print(new{Job=job,Offset=first,Filter=filter.ToString(),Matching=job.Count(filter),Rows=resultRows});
+                return 0;
             }
             throw new ArgumentException("Invalid enterprise inventory command. Use --help.");
         }
