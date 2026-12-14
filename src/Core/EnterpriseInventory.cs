@@ -230,6 +230,36 @@ public sealed class EnterpriseInventoryStore
         return Get(db,id);
     }
 
+    // Retry is an explicitly created independent read-only job. The original
+    // observations remain intact and only still-bound AD objects can enter it.
+    public EnterpriseInventoryJob CreateRetry(Guid sourceId,DirectoryInventoryReport current,string ownerKey)
+    {
+        var allowed=AuthorizedIdentities(current);
+        var source=Get(sourceId);
+        if(!source.OwnerKey.Equals(ownerKey,StringComparison.OrdinalIgnoreCase)||
+            !source.Domain.Equals(current.Domain,StringComparison.OrdinalIgnoreCase)||
+            !source.BaseDn.Equals(current.BaseDn,StringComparison.OrdinalIgnoreCase))
+            throw new UnauthorizedAccessException("Original operator and authenticated AD scope required.");
+        if(source.Pending!=0)throw new InvalidOperationException("Finish or resume the original job before retrying results.");
+        var targets=new List<string>();
+        using(var db=Open())
+        using(var cmd=Command(db,"SELECT target,object_guid,hresult FROM targets WHERE job_id=$id AND status IN ('Unavailable','Partial') ORDER BY target"))
+        {
+            cmd.Parameters.AddWithValue("$id",Key(sourceId));
+            using var r=cmd.ExecuteReader();
+            while(r.Read())
+            {
+                if(r.IsDBNull(1)||AuthenticationFailure(r.IsDBNull(2)?null:r.GetInt32(2)))continue;
+                string target=r.GetString(0);
+                if(allowed.TryGetValue(target,out Guid currentId)&&
+                    Guid.TryParseExact(r.GetString(1),"N",out Guid previous)&&previous==currentId)
+                    targets.Add(target);
+            }
+        }
+        if(targets.Count==0)throw new InvalidOperationException("No retryable observations remain in the original AD scope.");
+        return Create(current,source.Prefix,ownerKey,targets);
+    }
+
     private static EnterpriseInventoryJob ReadJob(SqliteDataReader r)=>new(Guid.ParseExact(r.GetString(0),"N"),
         r.GetString(1),r.GetString(2),r.GetString(3),r.GetString(4),
         DateTimeOffset.Parse(r.GetString(5),System.Globalization.CultureInfo.InvariantCulture),
