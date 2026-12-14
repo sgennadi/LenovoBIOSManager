@@ -165,6 +165,22 @@ public static partial class RemoteBiosInventory
         return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
             System.Text.Encoding.UTF8.GetBytes(sid+"|"+account)));
     }
+    public static async Task<EnterpriseInventoryJob> RetryEnterpriseAsync(EnterpriseInventoryStore store,Guid sourceId,
+        string controller,CancellationToken cancellation)
+    {
+        using var credential=RemoteDomainSession.Acquire();
+        string owner=EnterpriseOwnerKey(credential);
+        var job=store.Get(sourceId);
+        if(!job.OwnerKey.Equals(owner,StringComparison.OrdinalIgnoreCase)||
+            credential is not null&&!credential.Account.Domain.Equals(job.Domain,StringComparison.OrdinalIgnoreCase))
+            throw new UnauthorizedAccessException("Reconnect with the original operator and domain session.");
+        if(job.Pending!=0)throw new InvalidOperationException("Finish or resume the original job before retrying.");
+        var roster=await Task.Run(()=>ActiveDirectoryInventory.ListComputersCore(controller,job.Prefix,job.BaseDn,credential,cancellation))
+            .ConfigureAwait(false);
+        cancellation.ThrowIfCancellationRequested();
+        return store.CreateRetry(sourceId,roster,owner);
+    }
+
     public static async Task<EnterpriseInventoryProgress> RunEnterpriseAsync(EnterpriseInventoryStore store,Guid jobId,
         string controller,int parallelism,IProgress<EnterpriseInventoryProgress>? progress,CancellationToken cancellation)
     {
