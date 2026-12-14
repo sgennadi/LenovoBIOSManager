@@ -16,6 +16,8 @@ internal sealed class EnterpriseInventoryWindow:Window
     private readonly Func<Guid,int,IProgress<EnterpriseInventoryProgress>?,CancellationToken,Task<EnterpriseInventoryProgress>> runJob;
     private readonly ComboBox jobs=new(){MinWidth=240,DisplayMemberPath="CreatedUtc"};
     private readonly ComboBox degree=new(){Width=60,ItemsSource=new[]{1,2,4,8},SelectedItem=4};
+    private readonly ComboBox filter=new(){MinWidth=125,ItemsSource=Enum.GetValues<EnterpriseInventoryFilter>(),SelectedItem=EnterpriseInventoryFilter.All};
+    private EnterpriseInventoryFilter ActiveFilter=>filter.SelectedItem is EnterpriseInventoryFilter value?value:EnterpriseInventoryFilter.All;
     private readonly DataGrid results=new(){AutoGenerateColumns=false,IsReadOnly=true,CanUserAddRows=false,
         EnableRowVirtualization=true,EnableColumnVirtualization=true};
     private readonly TextBlock summary=new(){TextWrapping=TextWrapping.Wrap};
@@ -54,7 +56,10 @@ internal sealed class EnterpriseInventoryWindow:Window
         foreach(var item in new Control[]{jobs,create,start,pause})controls.Children.Add(item);
         controls.Children.Add(new TextBlock{Text="Workers",VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(8,0,4,0)});
         controls.Children.Add(degree);header.Children.Add(controls);
-        header.Children.Add(summary);header.Children.Add(progress);root.Children.Add(header);
+        header.Children.Add(summary);header.Children.Add(progress);
+        var filters=new WrapPanel{Margin=new Thickness(0,6,0,4)};
+        filters.Children.Add(new TextBlock{Text="Results",VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,6,0)});
+        filters.Children.Add(filter);header.Children.Add(filters);root.Children.Add(header);
         Column("Computer","Target",2);Column("Status","Status",1.3);Column("Manufacturer","Manufacturer",1.2);
         Column("Model","Model",1.4);Column("BIOS","Bios",1.1);Column("Settings","Settings",.7);
         Column("HRESULT","HResult",1);Column("Checked UTC","CheckedUtc",1.7);
@@ -67,9 +72,10 @@ internal sealed class EnterpriseInventoryWindow:Window
         foreach(var (element,id) in new (DependencyObject,string)[]{
             (jobs,"EnterpriseJobs"),(create,"EnterpriseCreate"),(start,"EnterpriseStart"),(pause,"EnterprisePause"),
             (results,"EnterpriseResults"),(progress,"EnterpriseProgress"),(status,"EnterpriseStatus"),
-            (previous,"EnterprisePrevious"),(next,"EnterpriseNext")})
+            (previous,"EnterprisePrevious"),(next,"EnterpriseNext"),(filter,"EnterpriseFilter")})
             System.Windows.Automation.AutomationProperties.SetAutomationId(element,id);
         jobs.SelectionChanged+=(_,_)=>{if(loading)return;offset=0;selected=jobs.SelectedItem as EnterpriseInventoryJob;RefreshRows();};
+        filter.SelectionChanged+=(_,_)=>{offset=0;RefreshRows();};
         create.Click+=async(_,_)=>await CreateAsync();
         start.Click+=async(_,_)=>await RunAsync();
         pause.Click+=(_,_)=>{operation?.Cancel();pause.IsEnabled=false;status.Text="Pausing after active WMI requests return; checkpoints will be saved.";};
@@ -101,10 +107,12 @@ internal sealed class EnterpriseInventoryWindow:Window
         if(selected is not null)
         {
             selected=store.Get(selected.Id);
-            offset=Math.Clamp(offset,0,Math.Max(0,(selected.Total-1)/PageSize*PageSize));
-            results.ItemsSource=store.Rows(selected.Id,offset,PageSize);
+            int count=selected.Count(ActiveFilter);
+            offset=Math.Clamp(offset,0,Math.Max(0,(count-1)/PageSize*PageSize));
+            results.ItemsSource=count==0?Array.Empty<EnterpriseInventoryRow>():store.Rows(selected.Id,offset,PageSize,ActiveFilter);
+            string page=count==0?"0 matching":$"{offset+1:N0}–{Math.Min(offset+PageSize,count):N0} of {count:N0} matching";
             progress.Maximum=Math.Max(1,selected.Total);progress.Value=selected.Processed;
-            summary.Text=$"{selected.Processed:N0}/{selected.Total:N0} processed | {selected.Complete:N0} complete | {selected.NotLenovo:N0} non-Lenovo | {selected.Other:N0} review/skip | {selected.Pending:N0} pending | {offset+1:N0}–{Math.Min(offset+PageSize,selected.Total):N0} shown";
+            summary.Text=$"{selected.Processed:N0}/{selected.Total:N0} processed | {selected.Complete:N0} complete | {selected.NotLenovo:N0} non-Lenovo | {selected.Other:N0} review/skip | {selected.Pending:N0} pending | {page}";
         }
         else{results.ItemsSource=null;summary.Text="No jobs for this operator and scope.";progress.Maximum=1;progress.Value=0;}
         Update();
@@ -112,11 +120,11 @@ internal sealed class EnterpriseInventoryWindow:Window
     private void Update()
     {
         bool idle=operation is null;
-        jobs.IsEnabled=degree.IsEnabled=idle;
+        jobs.IsEnabled=degree.IsEnabled=filter.IsEnabled=idle;
         create.IsEnabled=idle&&targets.Length>0;
         start.IsEnabled=idle&&selected?.Pending>0;
         pause.IsEnabled=!idle&&operation?.IsCancellationRequested==false;
-        previous.IsEnabled=idle&&offset>0;next.IsEnabled=idle&&selected is not null&&offset+PageSize<selected.Total;
+        previous.IsEnabled=idle&&offset>0;next.IsEnabled=idle&&selected is not null&&offset+PageSize<selected.Count(ActiveFilter);
         close.IsEnabled=idle;
     }
     private async Task CreateAsync()
