@@ -190,9 +190,9 @@ internal static class Program
                 return store.RunAsync(id,roster,"",owner,target=>{
                     Interlocked.Increment(ref calls);
                     if(attempt==1&&!gate.Wait(TimeSpan.FromSeconds(10)))throw new TimeoutException("Fixture gate");
-                    return new("Complete","Fixture",target);
+                    return new(attempt<=2&&target==accounts[^1].DnsHostName?"Unavailable":"Complete","Fixture",target);
                 },parallel,updates,token);
-            }){ShowActivated=false,ShowInTaskbar=false};
+            },(id,token)=>Task.FromResult(store.CreateRetry(id,roster,owner))){ShowActivated=false,ShowInTaskbar=false};
         IEnumerable<T> Descendants<T>(DependencyObject root) where T:DependencyObject
         {
             for(int i=0;i<VisualTreeHelper.GetChildrenCount(root);i++)
@@ -210,7 +210,8 @@ internal static class Program
             var create=Find<Button>("EnterpriseCreate");var start=Find<Button>("EnterpriseStart");
             var pause=Find<Button>("EnterprisePause");var progress=Find<ProgressBar>("EnterpriseProgress");
             var grid=Find<DataGrid>("EnterpriseResults");
-            Assert(create.IsEnabled&&!start.IsEnabled&&calls==0,"enterprise window starts with no LDAP or WMI call");
+            var retry=Find<Button>("EnterpriseRetry");
+            Assert(create.IsEnabled&&!start.IsEnabled&&!retry.IsEnabled&&calls==0,"enterprise window starts with no LDAP or WMI call");
             create.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             WaitFor(()=>start.IsEnabled,"new persistent GUI inventory job");
             Assert(progress.Maximum==301&&grid.Items.Count==100&&calls==0,
@@ -236,9 +237,20 @@ internal static class Program
             Assert(grid.Items.Count==100&&((EnterpriseInventoryRow)grid.Items[0]).Target==accounts[0].DnsHostName&&next.IsEnabled,
                 "result filter resets page and returns only matching persisted rows");
             filter.SelectedItem=EnterpriseInventoryFilter.Review;Pump();
-            Assert(grid.Items.Count==0&&!next.IsEnabled,"review filter excludes successfully completed computers");
+            Assert(grid.Items.Count==1&&!next.IsEnabled&&retry.IsEnabled&&
+                ((EnterpriseInventoryRow)grid.Items[0]).Target==accounts[^1].DnsHostName,
+                "review filter isolates the unavailable target");
             filter.SelectedItem=EnterpriseInventoryFilter.All;Pump();
             Assert(grid.Items.Count==100&&next.IsEnabled,"all filter restores paged inventory");
+            retry.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            WaitFor(()=>start.IsEnabled&&progress.Maximum==1,"retry job created");
+            var retryJob=store.List(owner,domain,scope,"").Single(j=>j.Id!=saved.Id);
+            Assert(calls==301&&retryJob.Total==1&&retryJob.Pending==1&&!retry.IsEnabled&&store.Get(saved.Id).Other==1,
+                "retry creates a fresh job without scanning or changing previous observations");
+            start.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            WaitFor(()=>progress.Value==1&&!pause.IsEnabled,"retry job finished");
+            Assert(calls==302&&store.Get(retryJob.Id).Complete==1&&store.Get(saved.Id).Other==1&&!retry.IsEnabled,
+                "retry reads only the unavailable computer and retains previous results");
         }
         finally
         {
