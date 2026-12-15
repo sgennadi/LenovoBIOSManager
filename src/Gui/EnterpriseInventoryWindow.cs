@@ -127,7 +127,12 @@ internal sealed class EnterpriseInventoryWindow:Window
         jobs.IsEnabled=degree.IsEnabled=filter.IsEnabled=idle;
         create.IsEnabled=idle&&targets.Length>0;
         start.IsEnabled=idle&&selected?.Pending>0;
-        retry.IsEnabled=idle&&selected is {Pending:0,Other:>0};
+        retry.IsEnabled=false;
+        if(idle&&selected is {Pending:0,Other:>0})
+        {
+            try{retry.IsEnabled=store.HasRetryCandidates(selected.Id,ownerKey);}
+            catch(Exception ex){status.Text="Cannot inspect retry eligibility: "+RemoteWmiDiagnostics.SingleLine(ex.Message);}
+        }
         pause.IsEnabled=!idle&&operation?.IsCancellationRequested==false;
         previous.IsEnabled=idle&&offset>0;next.IsEnabled=idle&&selected is not null&&offset+PageSize<selected.Count(ActiveFilter);
         close.IsEnabled=idle;
@@ -148,7 +153,7 @@ internal sealed class EnterpriseInventoryWindow:Window
     }
     private async Task RetryAsync()
     {
-        if(operation is not null||selected is not {Pending:0,Other:>0})return;
+        if(operation is not null||!retry.IsEnabled||selected is not {Pending:0,Other:>0})return;
         Guid sourceId=selected.Id;
         using var token=new CancellationTokenSource();
         operation=token;Update();pause.IsEnabled=false;
