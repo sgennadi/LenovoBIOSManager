@@ -255,8 +255,7 @@ public sealed class EnterpriseInventoryStore
     // Do not retry authorization/account failures or known identity problems.
     // Unknown transport failures are still eligible for an explicit new job.
     private static bool RetryDenied(int? hr)=>AuthenticationFailure(hr)||hr is int value&&unchecked((uint)value) is
-        0x80070005 or 0x80041003 or 0x80041062 or 0x8007052F or 0x80070530 or
-        0x80070531 or 0x80070532 or 0x80070533 or 0x80070701 or 0x80070773 or 0x80070775;
+        0x80070005 or 0x80041003 or 0x80041062;
 
     private static IEnumerable<(string Target,Guid ObjectGuid)> RetryCandidates(SqliteConnection db,Guid id)
     {
@@ -332,7 +331,9 @@ public sealed class EnterpriseInventoryStore
         return result.ToArray();
     }
     private static bool AuthenticationFailure(int? hr)=>hr is int value&&unchecked((uint)value) is
-        0x8007052E or 0x8009030C or 0x8009030E or 0x80090322;
+        0x8007052E or 0x8009030C or 0x8009030E or 0x80090322 or
+        0x8007052F or 0x80070530 or 0x80070531 or 0x80070532 or 0x80070533 or
+        0x80070701 or 0x80070773 or 0x80070775;
 
     public async Task<EnterpriseInventoryProgress> RunAsync(Guid id,DirectoryInventoryReport current,string prefix,string ownerKey,
         Func<string,RemoteInventoryReport> scan,int parallelism=4,IProgress<EnterpriseInventoryProgress>? progress=null,
