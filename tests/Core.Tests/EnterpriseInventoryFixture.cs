@@ -7,6 +7,7 @@ internal static class EnterpriseInventoryFixture
     {
         TestMigration(check,1);
         TestMigration(check,2);
+        await TestHistory(check);
         const string domain="example.invalid",scope="DC=example,DC=invalid";
         string owner=new('A',64),other=new('B',64);
         var rows=Enumerable.Range(0,2401).Select(i=>new DirectoryComputer($"pc{i:D5}",$"pc{i:D5}.{domain}",
@@ -149,6 +150,68 @@ internal static class EnterpriseInventoryFixture
             check(peak<=8&&observed==first.Job.Processed&&first.Job.Pending>99000&&
                 first.Job.Total==first.Job.Pending+first.Job.Complete+first.Job.NotLenovo+first.Job.Other,
                 "100,000-target job starts only bounded workers and persists pause checkpoint");
+        }
+        finally{Directory.Delete(dir,true);}
+    }
+
+    private static async Task TestHistory(Action<bool,string> check)
+    {
+        string dir=Path.Combine(Path.GetTempPath(),"LBM-history-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string path=Path.Combine(dir,"inventory.sqlite"),owner=new('A',64),other=new('B',64);
+            const string domain="example.invalid",scope="DC=example,DC=invalid";
+            Guid identity=Guid.NewGuid();
+            var pc=new DirectoryComputer("pc","pc.example.invalid","CN=pc,"+scope,"Windows 11",true){ObjectGuid=identity};
+            var renamed=pc with{Name="pc-renamed",DnsHostName="pc-renamed.example.invalid",DistinguishedName="CN=pc-renamed,"+scope};
+            var roster=new DirectoryInventoryReport("Complete","Fixture","dc.example.invalid",domain,scope,[pc]);
+            var changed=roster with{Computers=[renamed]};
+            var store=new EnterpriseInventoryStore(path);
+            var time=new DateTimeOffset(2026,1,1,0,0,0,TimeSpan.Zero);
+            async Task<EnterpriseInventoryJob> Observe(DirectoryInventoryReport input,string user,string prefix,string bios,int day)
+            {
+                var target=input.Computers!.Single().DnsHostName;
+                var job=store.Create(input,prefix,user,[target]);
+                await store.RunAsync(job.Id,input,prefix,user,t=>new RemoteInventoryReport("Complete","Fixture",t,
+                    new Inventory("LENOVO","Fixture",bios,0,[],[],[],time.AddDays(day))){
+                    Diagnostic=new RemoteDiagnostic(time.AddDays(day))},1);
+                return job;
+            }
+            var old=await Observe(roster,owner,"","1.0",0);
+            var recent=await Observe(changed,owner,"","2.0",1);
+            await Observe(roster,other,"","OTHER",2);
+            await Observe(roster,owner,"pc","PREFIX",3);
+            var sub=roster with{BaseDn="OU=lab,"+scope,Computers=[pc with{DistinguishedName="CN=pc,OU=lab,"+scope}]};
+            await Observe(sub,owner,"","SCOPE",4);
+            var recreated=roster with{Computers=[pc with{ObjectGuid=Guid.NewGuid()}]};
+            await Observe(recreated,owner,"","RECREATED",5);
+            store.Create(changed,"",owner,[renamed.DnsHostName]);
+            var history=store.History(recent.Id,renamed.DnsHostName,owner);
+            check(history.ObjectGuid==identity&&history.Total==2&&history.Observations.Length==2&&
+                history.Observations[0].Bios=="2.0"&&history.Observations[0].Target==renamed.DnsHostName&&
+                history.Observations[1].Bios=="1.0"&&history.Observations[1].Target==pc.DnsHostName,
+                "BIOS history follows unchanged AD GUID across renames, excludes other operators/scopes/prefixes/recreated objects and pending rows");
+            check(store.History(old.Id,pc.DnsHostName,owner,1,1).Observations.Single().JobId==old.Id,
+                "BIOS history paging uses stable newest-first ordering");
+            bool denied=false;
+            try{store.History(old.Id,pc.DnsHostName,other);}catch(UnauthorizedAccessException){denied=true;}
+            check(denied,"BIOS history rejects another operator's source job");
+            denied=false;
+            try{store.History(old.Id,renamed.DnsHostName,owner);}catch(UnauthorizedAccessException){denied=true;}
+            check(denied,"BIOS history requires a real source row");
+            // Reconstruct the preceding schema by removing only the v4 index.
+            using(var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=path,Pooling=false}.ToString()))
+            {
+                db.Open();using var cmd=db.CreateCommand();
+                cmd.CommandText="DROP INDEX bios_history_guid; PRAGMA user_version=3;";
+                cmd.ExecuteNonQuery();
+            }
+            var migrated=new EnterpriseInventoryStore(path);
+            var migratedHistory=migrated.History(old.Id,pc.DnsHostName,owner);
+            check(migratedHistory.Observations.SequenceEqual(history.Observations)&&
+                migrated.Get(recent.Id).Complete==1&&new EnterpriseInventoryStore(path).History(old.Id,pc.DnsHostName,owner).Total==2,
+                "v3 to v4 index migration preserves observation history and counters");
         }
         finally{Directory.Delete(dir,true);}
     }

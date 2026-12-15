@@ -251,6 +251,21 @@ internal static class Program
             WaitFor(()=>progress.Value==1&&!pause.IsEnabled,"retry job finished");
             Assert(calls==302&&store.Get(retryJob.Id).Complete==1&&store.Get(saved.Id).Other==1&&!retry.IsEnabled,
                 "retry reads only the unavailable computer and retains previous results");
+            var history=Find<Button>("EnterpriseHistory");
+            grid.SelectedItem=null;Pump();
+            Assert(!history.IsEnabled,"history requires a selected stable AD identity");
+            grid.SelectedItem=grid.Items[0];Pump();
+            Assert(history.IsEnabled,"history is available for selected computer");
+            history.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
+            var historyWindow=window.OwnedWindows.OfType<EnterpriseBiosHistoryWindow>().Single();
+            historyWindow.UpdateLayout();
+            var historyRows=Descendants<DataGrid>(historyWindow).Single(e=>
+                System.Windows.Automation.AutomationProperties.GetAutomationId(e)=="BiosHistoryRows");
+            Assert(historyRows.Items.Count==2&&calls==302&&
+                ((EnterpriseBiosObservation)historyRows.Items[0]).Status=="Complete"&&
+                ((EnterpriseBiosObservation)historyRows.Items[1]).Status=="Unavailable",
+                "history window shows previous and retry observations without additional network reads");
+            historyWindow.Close();Pump();
         }
         finally
         {

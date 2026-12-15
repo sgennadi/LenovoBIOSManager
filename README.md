@@ -4,6 +4,8 @@ Independent, unofficial C# implementation for local Lenovo firmware inventory. N
 
 ## Enterprise inventory development
 
+- **BIOS history** shows saved observations for the selected computer across inventory and retry jobs, including firmware version, model, status and timestamp. History is matched by stable AD object GUID, scoped to the same operator, domain, base DN and prefix; a recreated account is not linked to its predecessor. The window and `enterprise-inventory-history <source-job-guid> <computer-FQDN> <offset> <1-500> --silent` read SQLite only. Differences in observed BIOS versions are not proof of a successful firmware update. Schema v4 adds a history index while retaining earlier observations and counters. Older applications cannot open v4; back up the database before upgrading.
+
 - **Retry unavailable** (GUI) and `enterprise-inventory-retry <source-job-guid> <auto|DC-FQDN> --silent` (CLI) create a separate, read-only job after a fresh authenticated AD lookup. Only unavailable/partial observations for the original unchanged AD object GUID can qualify. Access denied, known account/authentication errors, skipped objects, identity mismatches and non-Lenovo devices are excluded. Original results remain intact. Retry is explicitly started; the command does not launch WMI reads, and an unfinished source must be resumed first. Account lockout and related account failures stop the current queue. No additional database migration.
 
 

@@ -56,6 +56,15 @@ internal static class EnterpriseInventoryCli
                 Guid id=Id(statusId);var store=RemoteBiosInventory.OpenEnterpriseStore();
                 Print(RemoteBiosInventory.RequireEnterpriseJob(store,id));return 0;
             }
+            if(args is ["enterprise-inventory-history",var sourceJob,var target,var historyOffset,var historyLimit,"--silent"])
+            {
+                var store=RemoteBiosInventory.OpenEnterpriseStore();
+                var id=Id(sourceJob);
+                int first=Number(historyOffset,0,EnterpriseInventoryStore.MaxJobs-1);
+                int limit=Number(historyLimit,1,EnterpriseInventoryStore.MaxResultPage);
+                var history=store.History(id,target,RemoteBiosInventory.EnterpriseOwnerKey(),first,limit);
+                Print(new{Status="Complete",Offset=first,History=history});return 0;
+            }
             if((args.Length==5||args.Length==7)&&args[0]=="enterprise-inventory-results"&&args[^1]=="--silent"&&
                 (args.Length==5||args[4]=="--filter"))
             {
