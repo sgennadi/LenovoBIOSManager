@@ -5,6 +5,11 @@ namespace LenovoBiosManager.Core;
 [System.Text.Json.Serialization.JsonConverter(typeof(System.Text.Json.Serialization.JsonStringEnumConverter<EnterpriseDashboardGroup>))]
 public enum EnterpriseDashboardGroup { Status, Models, Firmware, Diagnostics, Changes }
 
+public sealed record EnterpriseDashboardScope(string Domain,string BaseDn,string Prefix)
+{
+    public override string ToString()=>Domain+"  |  "+(Prefix.Length==0?"All prefixes":Prefix+"*")+"  |  "+BaseDn;
+}
+
 public sealed record EnterpriseDashboardRow(string Label,string Detail,int Devices);
 
 public sealed record EnterpriseDashboardPage(EnterpriseInventoryJob Job,EnterpriseDashboardGroup Group,
@@ -15,6 +20,21 @@ public sealed record EnterpriseDashboardPage(EnterpriseInventoryJob Job,Enterpri
 // A retry job is a subset, not a replacement for the original fleet.
 public sealed partial class EnterpriseInventoryStore
 {
+    public EnterpriseDashboardScope[] DashboardScopes(string ownerKey)
+    {
+        using var db=Open();
+        using var cmd=Command(db,"""
+            SELECT domain,base_dn,prefix FROM jobs WHERE owner_key=$owner
+            GROUP BY domain COLLATE NOCASE,base_dn COLLATE NOCASE,prefix COLLATE NOCASE
+            ORDER BY max(created_utc) DESC,domain,base_dn,prefix
+            """);
+        cmd.Parameters.AddWithValue("$owner",ownerKey.ToUpperInvariant());
+        using var reader=cmd.ExecuteReader();
+        var scopes=new List<EnterpriseDashboardScope>();
+        while(reader.Read())scopes.Add(new(reader.GetString(0),reader.GetString(1),reader.GetString(2)));
+        return scopes.ToArray();
+    }
+
     public EnterpriseDashboardPage Dashboard(Guid jobId,string ownerKey,EnterpriseDashboardGroup group,
         int offset=0,int limit=100)
     {

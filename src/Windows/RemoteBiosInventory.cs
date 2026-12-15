@@ -128,10 +128,17 @@ public static partial class RemoteBiosInventory
 
     // A persistent fleet run uses one credential snapshot for both LDAP
     // revalidation and every WMI read, never a later session's password.
+    private static string EnterpriseDirectory=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "LenovoBIOSManager","Enterprise");
+    public static EnterpriseInventoryStore OpenSavedInventory()
+    {
+        var file=Path.Combine(EnterpriseDirectory,"Inventory.sqlite");
+        if(!File.Exists(file))throw new FileNotFoundException("No readable local inventory. Create a job in Computers first.");
+        return EnterpriseInventoryStore.OpenReadOnly(file);
+    }
     public static EnterpriseInventoryStore OpenEnterpriseStore()
     {
-        string directory=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "LenovoBIOSManager","Enterprise");
+        string directory=EnterpriseDirectory;
         Directory.CreateDirectory(directory);
         return new EnterpriseInventoryStore(Path.Combine(directory,"Inventory.sqlite"));
     }

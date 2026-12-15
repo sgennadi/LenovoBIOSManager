@@ -4,7 +4,9 @@ Independent, unofficial C# implementation for local Lenovo firmware inventory. N
 
 ## Enterprise inventory development
 
-Open **Computers → Fleet actions → Inventory jobs → Fleet dashboard** to review a saved job. The dashboard reads all pages of that job regardless of the results filter. Select **Refresh** to include new checkpoints. A retry job covers only its own targets. Saved results describe the time of inventory and cannot establish current connectivity.
+Open **Dashboard → Saved inventory** to select a local AD scope and job without connecting to AD. The view lists only the current operator’s scopes and keeps each scope separate. It opens an existing schema v4 database in read-only mode. Back up older databases before upgrading through Inventory jobs. The CLI dashboard uses the same read-only mode.
+
+You can also open **Computers → Fleet actions → Inventory jobs → Fleet dashboard** to review a saved job. The dashboard reads all pages of that job regardless of the results filter. Select **Refresh** to include new checkpoints. A retry job covers only its own targets. Saved results describe the time of inventory and cannot establish current connectivity.
 
 | View | Counted devices |
 | --- | --- |

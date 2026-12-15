@@ -38,6 +38,7 @@ internal sealed class DashboardWorkspace:UserControl
     internal PilotDashboardView Pilot{get;}=new();
     internal DeploymentHealthView Health{get;}=new();
     internal ProfileObservationDashboardView Profiles{get;}=new();
+    internal SavedInventoryView Saved{get;}=new();
     internal TabControl Sections{get;}=new();
     private readonly Button clientSetup=new(){Content="Client setup...",Padding=new Thickness(10,5,10,5),Margin=new Thickness(5)};
     internal bool IsActive=>Firmware.IsActive||Pilot.IsActive||Health.IsActive||Profiles.IsActive;
@@ -52,6 +53,7 @@ internal sealed class DashboardWorkspace:UserControl
         Sections.Items.Add(new TabItem{Header="Pilot / acceptance",Content=Pilot});
         Sections.Items.Add(new TabItem{Header="Infrastructure",Content=infrastructure});
         Sections.Items.Add(new TabItem{Header="BIOS profiles",Content=Profiles});
+        Sections.Items.Add(new TabItem{Header="Saved inventory",Content=Saved});
         Sections.SelectedIndex=0;
         System.Windows.Automation.AutomationProperties.SetAutomationId(Sections,"DashboardSections");
         Content=Sections;
@@ -72,5 +74,5 @@ internal sealed class DashboardWorkspace:UserControl
         ActivityChanged?.Invoke();
     }
     internal void Shutdown()
-    {Firmware.Shutdown();Pilot.Shutdown();Health.Shutdown();Profiles.Shutdown();}
+    {Firmware.Shutdown();Pilot.Shutdown();Health.Shutdown();Profiles.Shutdown();Saved.Shutdown();}
 }

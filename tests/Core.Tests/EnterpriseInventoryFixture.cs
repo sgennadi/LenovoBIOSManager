@@ -30,6 +30,9 @@ internal static class EnterpriseInventoryFixture
         try
         {
             string path=Path.Combine(dir,"inventory.sqlite");
+            bool missing=false;
+            try{EnterpriseInventoryStore.OpenReadOnly(path);}catch(SqliteException){missing=true;}
+            check(missing&&!File.Exists(path),"offline dashboard never creates a missing database");
             var store=new EnterpriseInventoryStore(path);
             var job=store.Create(roster,"",owner,rows.Select(r=>r.DnsHostName));
             check(job.Total==2401&&job.Pending==2401,"durable queue accepts thousands of explicitly authorized targets");
@@ -226,6 +229,14 @@ internal static class EnterpriseInventoryFixture
             var recreated=roster with{Computers=[pc with{ObjectGuid=Guid.NewGuid()}]};
             await Observe(recreated,owner,"","RECREATED",5);
             store.Create(changed,"",owner,[renamed.DnsHostName]);
+            var offline=EnterpriseInventoryStore.OpenReadOnly(path);
+            var scopes=offline.DashboardScopes(owner);
+            check(scopes.Length==3&&offline.DashboardScopes(other).Length==1&&offline.DashboardScopes(new string('C',64)).Length==0&&
+                offline.List(owner,domain,scope,"").Length==4&&offline.Dashboard(recent.Id,owner,EnterpriseDashboardGroup.Changes).Rows.Single().Label=="Changed",
+                "offline dashboard isolates operator, base DN and prefix and reads a current WAL snapshot");
+            bool refused=false;
+            try{offline.Create(roster,"",owner,[pc.DnsHostName]);}catch(InvalidOperationException){refused=true;}
+            check(refused,"read-only dashboard store rejects inventory creation");
             var history=store.History(recent.Id,renamed.DnsHostName,owner);
             check(history.ObjectGuid==identity&&history.Total==2&&history.Observations.Length==2&&
                 history.Observations[0].Bios=="2.0"&&history.Observations[0].Target==renamed.DnsHostName&&
@@ -249,6 +260,9 @@ internal static class EnterpriseInventoryFixture
                 cmd.CommandText="DROP INDEX bios_history_guid; PRAGMA user_version=3;";
                 cmd.ExecuteNonQuery();
             }
+            refused=false;
+            try{EnterpriseInventoryStore.OpenReadOnly(path);}catch(InvalidDataException){refused=true;}
+            check(refused,"opening old inventory for offline reporting never runs a migration");
             var migrated=new EnterpriseInventoryStore(path);
             var migratedHistory=migrated.History(old.Id,pc.DnsHostName,owner);
             check(migratedHistory.Observations.SequenceEqual(history.Observations)&&

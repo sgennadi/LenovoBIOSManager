@@ -70,7 +70,7 @@ internal static class EnterpriseInventoryCli
                 };
                 int first=Number(pageOffset,0,EnterpriseInventoryStore.MaxTargets-1);
                 int limit=Number(pageSize,1,EnterpriseInventoryStore.MaxResultPage);
-                var store=RemoteBiosInventory.OpenEnterpriseStore();
+                var store=RemoteBiosInventory.OpenSavedInventory();
                 var report=store.Dashboard(id,RemoteBiosInventory.EnterpriseOwnerKey(),group,first,limit);
                 Print(new{Status="Complete",Dashboard=report});return 0;
             }

@@ -288,6 +288,23 @@ internal static class Program
                 ((EnterpriseBiosObservation)historyRows.Items[1]).Status=="Unavailable",
                 "history window shows previous and retry observations without additional network reads");
             historyWindow.Close();Pump();
+            string currentOwner=owner;
+            var offline=new SavedInventoryView(()=>EnterpriseInventoryStore.OpenReadOnly(Path.Combine(folder,"Inventory.sqlite")),()=>currentOwner);
+            var viewer=new Window{Content=offline,ShowInTaskbar=false,ShowActivated=false,Width=860,Height=450};
+            try
+            {
+                viewer.Show();Pump();viewer.UpdateLayout();
+                var savedGrid=Descendants<DataGrid>(viewer).Single();
+                var open=Descendants<Button>(viewer).Single(e=>System.Windows.Automation.AutomationProperties.GetAutomationId(e)=="SavedInventoryOpen");
+                var refresh=Descendants<Button>(viewer).Single(e=>System.Windows.Automation.AutomationProperties.GetAutomationId(e)=="SavedInventoryRefresh");
+                WaitFor(()=>savedGrid.Items.Count==2&&open.IsEnabled,"offline original and retry jobs");
+                Assert(calls==302,"saved inventory opens without additional provider reads");
+                currentOwner=new string('B',64);
+                refresh.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                WaitFor(()=>refresh.IsEnabled&&savedGrid.Items.Count==0,"offline inventory clears previous operator");
+                Assert(!open.IsEnabled&&calls==302,"no saved report is accessible under another identity");
+            }
+            finally{viewer.Close();Pump();}
         }
         finally
         {
@@ -465,7 +482,7 @@ internal static class Program
             window.Show();Pump();window.UpdateLayout();
             var tabs=(TabControl)window.FindName("Navigation");
             var workspace=(DashboardWorkspace)((ContentControl)window.FindName("DashboardHost")).Content;
-            Assert(workspace.Sections.Items.Count==4&&!workspace.IsActive&&!workspace.Firmware.AutoRefreshRunning,"unified reports idle before dashboard selection");
+            Assert(workspace.Sections.Items.Count==5&&!workspace.IsActive&&!workspace.Firmware.AutoRefreshRunning,"unified reports idle before dashboard selection");
             tabs.SelectedItem=window.FindName("DashboardTab");Pump();window.UpdateLayout();
             IEnumerable<DependencyObject> Visuals(DependencyObject node)
             {
