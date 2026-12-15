@@ -27,6 +27,8 @@ internal sealed class EnterpriseInventoryWindow:Window
     private readonly Button create=ButtonFor("New job"),start=ButtonFor("Start / Resume"),
         pause=ButtonFor("Pause"),retry=ButtonFor("Retry unavailable"),history=ButtonFor("BIOS history"),previous=ButtonFor("Previous"),next=ButtonFor("Next"),close=ButtonFor("Close");
     private CancellationTokenSource? operation;
+    private readonly Button dashboard=ButtonFor("Fleet dashboard");
+    private EnterpriseFirmwareDashboardWindow? dashboardWindow;
     private EnterpriseBiosHistoryWindow? historyWindow;
     private bool loading;
     private const int PageSize=100;
@@ -63,7 +65,7 @@ internal sealed class EnterpriseInventoryWindow:Window
         header.Children.Add(summary);header.Children.Add(progress);
         var filters=new WrapPanel{Margin=new Thickness(0,6,0,4)};
         filters.Children.Add(new TextBlock{Text="Results",VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,6,0)});
-        filters.Children.Add(filter);filters.Children.Add(retry);filters.Children.Add(history);header.Children.Add(filters);root.Children.Add(header);
+        filters.Children.Add(filter);filters.Children.Add(retry);filters.Children.Add(history);filters.Children.Add(dashboard);header.Children.Add(filters);root.Children.Add(header);
         Column("Computer","Target",2);Column("Status","Status",1.3);Column("Manufacturer","Manufacturer",1.2);
         Column("Model","Model",1.4);Column("BIOS","Bios",1.1);Column("Settings","Settings",.7);
         Column("HRESULT","HResult",1);Column("Checked UTC","CheckedUtc",1.7);
@@ -76,13 +78,15 @@ internal sealed class EnterpriseInventoryWindow:Window
         foreach(var (element,id) in new (DependencyObject,string)[]{
             (jobs,"EnterpriseJobs"),(create,"EnterpriseCreate"),(start,"EnterpriseStart"),(pause,"EnterprisePause"),
             (results,"EnterpriseResults"),(progress,"EnterpriseProgress"),(status,"EnterpriseStatus"),
-            (previous,"EnterprisePrevious"),(next,"EnterpriseNext"),(filter,"EnterpriseFilter"),(retry,"EnterpriseRetry"),(history,"EnterpriseHistory")})
+            (previous,"EnterprisePrevious"),(next,"EnterpriseNext"),(filter,"EnterpriseFilter"),(retry,"EnterpriseRetry"),(history,"EnterpriseHistory"),(dashboard,"EnterpriseDashboard")})
             System.Windows.Automation.AutomationProperties.SetAutomationId(element,id);
         jobs.SelectionChanged+=(_,_)=>{if(loading)return;offset=0;selected=jobs.SelectedItem as EnterpriseInventoryJob;RefreshRows();};
         filter.SelectionChanged+=(_,_)=>{offset=0;RefreshRows();};
         create.Click+=async(_,_)=>await CreateAsync();
         start.Click+=async(_,_)=>await RunAsync();
         retry.Click+=async(_,_)=>await RetryAsync();
+        dashboard.ToolTip="Summarize all saved results for this job, independent of the results filter.";
+        dashboard.Click+=(_,_)=>ShowDashboard();
         history.Click+=(_,_)=>ShowHistory();
         results.SelectionChanged+=(_,_)=>UpdateHistoryButton();
         history.ToolTip="View previous saved observations for the selected AD identity.";
@@ -141,10 +145,24 @@ internal sealed class EnterpriseInventoryWindow:Window
         pause.IsEnabled=!idle&&operation?.IsCancellationRequested==false;
         previous.IsEnabled=idle&&offset>0;next.IsEnabled=idle&&selected is not null&&offset+PageSize<selected.Count(ActiveFilter);
         close.IsEnabled=idle;
+        dashboard.IsEnabled=selected is not null;
         UpdateHistoryButton();
     }
     private void UpdateHistoryButton()=>history.IsEnabled=operation is null&&selected is not null&&
         results.SelectedItem is EnterpriseInventoryRow {ObjectGuid:Guid guid}&&guid!=Guid.Empty;
+    private void ShowDashboard()
+    {
+        if(selected is null)return;
+        try
+        {
+            dashboardWindow?.Close();
+            var window=new EnterpriseFirmwareDashboardWindow(store,selected.Id,ownerKey){Owner=this};
+            dashboardWindow=window;
+            window.Closed+=(_,_)=>{if(ReferenceEquals(dashboardWindow,window))dashboardWindow=null;};
+            window.Show();
+        }
+        catch(Exception ex){status.Text="Cannot open dashboard. "+RemoteWmiDiagnostics.SingleLine(ex.Message);}
+    }
     private void ShowHistory()
     {
         if(!history.IsEnabled||selected is null||results.SelectedItem is not EnterpriseInventoryRow row)return;

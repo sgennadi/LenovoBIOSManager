@@ -4,6 +4,20 @@ Independent, unofficial C# implementation for local Lenovo firmware inventory. N
 
 ## Enterprise inventory development
 
+Open **Computers → Fleet actions → Inventory jobs → Fleet dashboard** to review a saved job. The dashboard reads all pages of that job regardless of the results filter. Select **Refresh** to include new checkpoints. A retry job covers only its own targets. Saved results describe the time of inventory and cannot establish current connectivity.
+
+| View | Counted devices |
+| --- | --- |
+| Status | All targets, including pending and skipped |
+| Models | Complete and partial Lenovo reads by reported model |
+| Firmware | The same reads grouped by model and BIOS version, including missing values |
+| Diagnostics | Review and skipped results by status and hexadecimal HRESULT |
+| Changes | Lenovo reads grouped as Changed, Unchanged, No baseline or Unknown BIOS |
+
+Changes uses the latest strictly earlier known Lenovo BIOS version for the same AD object GUID, operator, domain, base DN and prefix. It compares version strings and cannot establish upgrade direction or installation success. Each percentage uses all included devices in that view as its denominator. Each request reads one consistent SQLite snapshot. Pages may change while a job is running.
+
+For JSON use `enterprise-inventory-dashboard <job-guid> <status|models|firmware|diagnostics|changes> <offset> <1-500> --silent`. Offset counts groups from zero. The report includes job counters, observation times, the total number of groups and devices included. The dashboard keeps schema v4 and uses the same operator check as the inventory history.
+
 - **BIOS history** shows saved observations for the selected computer across inventory and retry jobs, including firmware version, model, status and timestamp. History is matched by stable AD object GUID, scoped to the same operator, domain, base DN and prefix; a recreated account is not linked to its predecessor. The window and `enterprise-inventory-history <source-job-guid> <computer-FQDN> <offset> <1-500> --silent` read SQLite only. Differences in observed BIOS versions are not proof of a successful firmware update. Schema v4 adds a history index while retaining earlier observations and counters. Older applications cannot open v4; back up the database before upgrading.
 
 - **Retry unavailable** (GUI) and `enterprise-inventory-retry <source-job-guid> <auto|DC-FQDN> --silent` (CLI) create a separate, read-only job after a fresh authenticated AD lookup. Only unavailable/partial observations for the original unchanged AD object GUID can qualify. Access denied, known account/authentication errors, skipped objects, identity mismatches and non-Lenovo devices are excluded. Original results remain intact. Retry is explicitly started; the command does not launch WMI reads, and an unfinished source must be resumed first. Account lockout and related account failures stop the current queue. No additional database migration.

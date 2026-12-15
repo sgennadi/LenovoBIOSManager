@@ -32,7 +32,7 @@ public enum EnterpriseInventoryFilter { All, Pending, Complete, NotLenovo, Revie
 
 // Read-only inventory queue. The unit of durable completion is one transaction
 // of at most 200 observations, not a fleet-wide firmware operation.
-public sealed class EnterpriseInventoryStore
+public sealed partial class EnterpriseInventoryStore
 {
     public const int MaxJobs=1000,MaxTargets=100000,MaxResultPage=500;
     private readonly string path;

@@ -190,7 +190,8 @@ internal static class Program
                 return store.RunAsync(id,roster,"",owner,target=>{
                     Interlocked.Increment(ref calls);
                     if(attempt==1&&!gate.Wait(TimeSpan.FromSeconds(10)))throw new TimeoutException("Fixture gate");
-                    return new(attempt<=2&&target==accounts[^1].DnsHostName?"Unavailable":"Complete","Fixture",target);
+                    if(attempt<=2&&target==accounts[^1].DnsHostName)return new("Unavailable","Fixture",target);
+                    return new("Complete","Fixture",target,new Inventory("LENOVO","Fixture",target.Split('.')[0],0,[],[],[],DateTimeOffset.UtcNow));
                 },parallel,updates,token);
             },(id,token)=>Task.FromResult(store.CreateRetry(id,roster,owner))){ShowActivated=false,ShowInTaskbar=false};
         IEnumerable<T> Descendants<T>(DependencyObject root) where T:DependencyObject
@@ -211,7 +212,8 @@ internal static class Program
             var pause=Find<Button>("EnterprisePause");var progress=Find<ProgressBar>("EnterpriseProgress");
             var grid=Find<DataGrid>("EnterpriseResults");
             var retry=Find<Button>("EnterpriseRetry");
-            Assert(create.IsEnabled&&!start.IsEnabled&&!retry.IsEnabled&&calls==0,"enterprise window starts with no LDAP or WMI call");
+            var dashboard=Find<Button>("EnterpriseDashboard");
+            Assert(create.IsEnabled&&!start.IsEnabled&&!retry.IsEnabled&&!dashboard.IsEnabled&&calls==0,"enterprise window starts with no LDAP or WMI call");
             create.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             WaitFor(()=>start.IsEnabled,"new persistent GUI inventory job");
             Assert(progress.Maximum==301&&grid.Items.Count==100&&calls==0,
@@ -240,6 +242,26 @@ internal static class Program
             Assert(grid.Items.Count==1&&!next.IsEnabled&&retry.IsEnabled&&
                 ((EnterpriseInventoryRow)grid.Items[0]).Target==accounts[^1].DnsHostName,
                 "review filter isolates the unavailable target");
+            Assert(dashboard.IsEnabled,"dashboard available without selecting a result row");
+            dashboard.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
+            var report=window.OwnedWindows.OfType<EnterpriseFirmwareDashboardWindow>().Single();
+            report.UpdateLayout();
+            T ReportControl<T>(string name) where T:DependencyObject=>Descendants<T>(report)
+                .Single(e=>System.Windows.Automation.AutomationProperties.GetAutomationId(e)=="FleetDashboard"+name);
+            var groups=ReportControl<ComboBox>("Group");
+            var stats=ReportControl<DataGrid>("Rows");
+            var forward=ReportControl<Button>("Next");
+            var back=ReportControl<Button>("Previous");
+            WaitFor(()=>groups.IsEnabled&&stats.Items.Count==2,"job status groups");
+            Assert(!forward.IsEnabled&&calls==301,"dashboard includes the entire job across result filters without remote reads");
+            groups.SelectedItem=EnterpriseDashboardGroup.Firmware;
+            WaitFor(()=>forward.IsEnabled&&stats.Items.Count==100,"firmware summary page");
+            forward.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            WaitFor(()=>back.IsEnabled&&stats.Items.Count==100,"second firmware page");
+            groups.SelectedItem=EnterpriseDashboardGroup.Changes;
+            WaitFor(()=>groups.IsEnabled&&stats.Items.Count==1,"firmware baseline summary");
+            Assert(!back.IsEnabled&&!forward.IsEnabled&&calls==301,"switching views resets paging and uses saved data");
+            report.Close();Pump();
             filter.SelectedItem=EnterpriseInventoryFilter.All;Pump();
             Assert(grid.Items.Count==100&&next.IsEnabled,"all filter restores paged inventory");
             retry.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
