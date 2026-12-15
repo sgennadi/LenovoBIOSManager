@@ -21,6 +21,11 @@ public sealed record EnterpriseInventoryJob(Guid Id,string Domain,string BaseDn,
 public sealed record EnterpriseInventoryRow(string Target,string Status,string Manufacturer,string Model,string Bios,
     int Settings,int? HResult,string? CheckedUtc,Guid? ObjectGuid);
 
+public sealed record EnterpriseBiosObservation(Guid JobId,string Target,Guid ObjectGuid,string Status,
+    string Manufacturer,string Model,string Bios,int Settings,int? HResult,string CheckedUtc);
+
+public sealed record EnterpriseBiosHistory(Guid ObjectGuid,int Total,EnterpriseBiosObservation[] Observations);
+
 public sealed record EnterpriseInventoryProgress(EnterpriseInventoryJob Job,string Reason);
 
 public enum EnterpriseInventoryFilter { All, Pending, Complete, NotLenovo, Review }
@@ -49,10 +54,10 @@ public sealed class EnterpriseInventoryStore
             using var version=Command(db,"PRAGMA user_version");
             return Convert.ToInt64(version.ExecuteScalar(),System.Globalization.CultureInfo.InvariantCulture);
         }
-        if(Schema()==3)return;
+        if(Schema()==4)return;
         using var gate=Writer();
         long schema=Schema();
-        if(schema==3)return;
+        if(schema==4)return;
         if(schema==1)
         {
             // Preserve old observations. Old pending targets have no stable AD
@@ -80,7 +85,8 @@ public sealed class EnterpriseInventoryStore
             """,tx);
         create.ExecuteNonQuery();tx.Commit();schema=2;
         }
-        if(schema!=2)throw new InvalidDataException("Unknown enterprise queue schema.");
+        if(schema==2)
+        {
         // Backfill once; keep counts in the same transaction as target changes.
         using var counters=db.BeginTransaction();
         using var upgrade=Command(db,"""
@@ -132,7 +138,16 @@ public sealed class EnterpriseInventoryStore
                 WHERE status NOT IN ('Pending','Complete','NotLenovo');
             PRAGMA user_version=3;
             """,counters);
-        upgrade.ExecuteNonQuery();counters.Commit();
+        upgrade.ExecuteNonQuery();counters.Commit();schema=3;
+        }
+        if(schema!=3)throw new InvalidDataException("Unknown enterprise queue schema.");
+        using var history=db.BeginTransaction();
+        using var historyIndex=Command(db,"""
+            CREATE INDEX bios_history_guid ON targets(object_guid,checked_utc DESC,job_id,target)
+                WHERE object_guid IS NOT NULL AND checked_utc IS NOT NULL AND status<>'Pending';
+            PRAGMA user_version=4;
+            """,history);
+        historyIndex.ExecuteNonQuery();history.Commit();
     }
 
     private static void RequirePlain(string directory)
@@ -277,6 +292,61 @@ public sealed class EnterpriseInventoryStore
             r.IsDBNull(8)?null:Guid.ParseExact(r.GetString(8),"N")));
         return rows.ToArray();
     }
+    // Identity is anchored in a row of an authorized job, not a supplied
+    // hostname alone. The exact operator/domain/OU/prefix is retained.
+    // Reports describe observations, never assert a firmware update occurred.
+    public EnterpriseBiosHistory History(Guid sourceId,string sourceTarget,string ownerKey,int offset=0,int limit=100)
+    {
+        if(!DirectoryInventoryPolicy.ValidFqdn(sourceTarget)||offset<0||offset>=MaxJobs||
+            limit is <1 or >MaxResultPage)throw new ArgumentException("Valid source target and history page required.");
+        using var db=Open();
+        // One read snapshot keeps count and page consistent during other jobs.
+        using var tx=db.BeginTransaction(deferred:true);
+        string objectKey,domain,scope,prefix;
+        using(var source=Command(db,"""
+            SELECT t.object_guid,j.domain,j.base_dn,j.prefix
+            FROM jobs j JOIN targets t ON t.job_id=j.id
+            WHERE j.id=$job AND j.owner_key=$owner AND t.target=$target
+            """,tx))
+        {
+            source.Parameters.AddWithValue("$job",Key(sourceId));
+            source.Parameters.AddWithValue("$owner",ownerKey.ToUpperInvariant());
+            source.Parameters.AddWithValue("$target",sourceTarget.ToLowerInvariant());
+            using var r=source.ExecuteReader();
+            if(!r.Read())throw new UnauthorizedAccessException("Source job or target is not accessible.");
+            if(r.IsDBNull(0)||!Guid.TryParseExact(r.GetString(0),"N",out var guid)||guid==Guid.Empty)
+                throw new InvalidOperationException("Source target has no stable AD object GUID.");
+            objectKey=Key(guid);domain=r.GetString(1);scope=r.GetString(2);prefix=r.GetString(3);
+        }
+        const string criteria="""
+            FROM targets t JOIN jobs j ON j.id=t.job_id
+            WHERE t.object_guid=$guid AND t.object_guid IS NOT NULL AND t.checked_utc IS NOT NULL AND t.status<>'Pending'
+              AND j.owner_key=$owner AND j.domain=$domain COLLATE NOCASE
+              AND j.base_dn=$scope COLLATE NOCASE AND j.prefix=$prefix COLLATE NOCASE
+            """;
+        SqliteCommand Query(string sql)
+        {
+            var cmd=Command(db,sql,tx);
+            cmd.Parameters.AddWithValue("$guid",objectKey);cmd.Parameters.AddWithValue("$owner",ownerKey.ToUpperInvariant());
+            cmd.Parameters.AddWithValue("$domain",domain);cmd.Parameters.AddWithValue("$scope",scope);
+            cmd.Parameters.AddWithValue("$prefix",prefix);return cmd;
+        }
+        int total;
+        using(var count=Query("SELECT count(*) "+criteria))
+            total=Convert.ToInt32(count.ExecuteScalar(),System.Globalization.CultureInfo.InvariantCulture);
+        var observations=new List<EnterpriseBiosObservation>();
+        using(var page=Query("SELECT t.job_id,t.target,t.status,t.manufacturer,t.model,t.bios,t.settings,t.hresult,t.checked_utc "+criteria+
+            " ORDER BY t.checked_utc DESC,t.job_id,t.target LIMIT $limit OFFSET $offset"))
+        {
+            page.Parameters.AddWithValue("$limit",limit);page.Parameters.AddWithValue("$offset",offset);
+            using var r=page.ExecuteReader();
+            while(r.Read())observations.Add(new(Guid.ParseExact(r.GetString(0),"N"),r.GetString(1),Guid.ParseExact(objectKey,"N"),
+                r.GetString(2),r.GetString(3),r.GetString(4),r.GetString(5),r.GetInt32(6),r.IsDBNull(7)?null:r.GetInt32(7),r.GetString(8)));
+        }
+        tx.Commit();
+        return new(Guid.ParseExact(objectKey,"N"),total,observations.ToArray());
+    }
+
     private static (string Target,Guid? ObjectGuid)[] Pending(SqliteConnection db,Guid id)
     {
         using var cmd=Command(db,"SELECT target,object_guid FROM targets WHERE job_id=$id AND status='Pending' ORDER BY target LIMIT 200");
