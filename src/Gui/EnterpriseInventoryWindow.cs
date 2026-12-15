@@ -25,8 +25,9 @@ internal sealed class EnterpriseInventoryWindow:Window
     private readonly TextBlock status=new(){TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,6,0,0)};
     private readonly ProgressBar progress=new(){Height=8,Minimum=0,Maximum=1,Margin=new Thickness(0,6,0,0)};
     private readonly Button create=ButtonFor("New job"),start=ButtonFor("Start / Resume"),
-        pause=ButtonFor("Pause"),retry=ButtonFor("Retry unavailable"),previous=ButtonFor("Previous"),next=ButtonFor("Next"),close=ButtonFor("Close");
+        pause=ButtonFor("Pause"),retry=ButtonFor("Retry unavailable"),history=ButtonFor("BIOS history"),previous=ButtonFor("Previous"),next=ButtonFor("Next"),close=ButtonFor("Close");
     private CancellationTokenSource? operation;
+    private EnterpriseBiosHistoryWindow? historyWindow;
     private bool loading;
     private const int PageSize=100;
     private int offset;
@@ -62,7 +63,7 @@ internal sealed class EnterpriseInventoryWindow:Window
         header.Children.Add(summary);header.Children.Add(progress);
         var filters=new WrapPanel{Margin=new Thickness(0,6,0,4)};
         filters.Children.Add(new TextBlock{Text="Results",VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,6,0)});
-        filters.Children.Add(filter);filters.Children.Add(retry);header.Children.Add(filters);root.Children.Add(header);
+        filters.Children.Add(filter);filters.Children.Add(retry);filters.Children.Add(history);header.Children.Add(filters);root.Children.Add(header);
         Column("Computer","Target",2);Column("Status","Status",1.3);Column("Manufacturer","Manufacturer",1.2);
         Column("Model","Model",1.4);Column("BIOS","Bios",1.1);Column("Settings","Settings",.7);
         Column("HRESULT","HResult",1);Column("Checked UTC","CheckedUtc",1.7);
@@ -75,13 +76,17 @@ internal sealed class EnterpriseInventoryWindow:Window
         foreach(var (element,id) in new (DependencyObject,string)[]{
             (jobs,"EnterpriseJobs"),(create,"EnterpriseCreate"),(start,"EnterpriseStart"),(pause,"EnterprisePause"),
             (results,"EnterpriseResults"),(progress,"EnterpriseProgress"),(status,"EnterpriseStatus"),
-            (previous,"EnterprisePrevious"),(next,"EnterpriseNext"),(filter,"EnterpriseFilter"),(retry,"EnterpriseRetry")})
+            (previous,"EnterprisePrevious"),(next,"EnterpriseNext"),(filter,"EnterpriseFilter"),(retry,"EnterpriseRetry"),(history,"EnterpriseHistory")})
             System.Windows.Automation.AutomationProperties.SetAutomationId(element,id);
         jobs.SelectionChanged+=(_,_)=>{if(loading)return;offset=0;selected=jobs.SelectedItem as EnterpriseInventoryJob;RefreshRows();};
         filter.SelectionChanged+=(_,_)=>{offset=0;RefreshRows();};
         create.Click+=async(_,_)=>await CreateAsync();
         start.Click+=async(_,_)=>await RunAsync();
         retry.Click+=async(_,_)=>await RetryAsync();
+        history.Click+=(_,_)=>ShowHistory();
+        results.SelectionChanged+=(_,_)=>UpdateHistoryButton();
+        history.ToolTip="View previous saved observations for the selected AD identity.";
+        results.SelectionMode=DataGridSelectionMode.Single;
         pause.Click+=(_,_)=>{operation?.Cancel();pause.IsEnabled=false;status.Text="Pausing after active WMI requests return; checkpoints will be saved.";};
         previous.Click+=(_,_)=>{offset=Math.Max(0,offset-PageSize);RefreshRows();};
         next.Click+=(_,_)=>{offset+=PageSize;RefreshRows();};
@@ -136,6 +141,22 @@ internal sealed class EnterpriseInventoryWindow:Window
         pause.IsEnabled=!idle&&operation?.IsCancellationRequested==false;
         previous.IsEnabled=idle&&offset>0;next.IsEnabled=idle&&selected is not null&&offset+PageSize<selected.Count(ActiveFilter);
         close.IsEnabled=idle;
+        UpdateHistoryButton();
+    }
+    private void UpdateHistoryButton()=>history.IsEnabled=operation is null&&selected is not null&&
+        results.SelectedItem is EnterpriseInventoryRow {ObjectGuid:Guid guid}&&guid!=Guid.Empty;
+    private void ShowHistory()
+    {
+        if(!history.IsEnabled||selected is null||results.SelectedItem is not EnterpriseInventoryRow row)return;
+        try
+        {
+            historyWindow?.Close();
+            var window=new EnterpriseBiosHistoryWindow(store,selected.Id,row.Target,ownerKey){Owner=this};
+            historyWindow=window;
+            window.Closed+=(_,_)=>{if(ReferenceEquals(historyWindow,window))historyWindow=null;};
+            window.Show();
+        }
+        catch(Exception ex){status.Text="Cannot open history: "+RemoteWmiDiagnostics.SingleLine(ex.Message);}
     }
     private async Task CreateAsync()
     {
