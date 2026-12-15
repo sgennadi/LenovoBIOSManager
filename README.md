@@ -4,6 +4,9 @@ Independent, unofficial C# implementation for local Lenovo firmware inventory. N
 
 ## Enterprise inventory development
 
+- **Retry unavailable** (GUI) and `enterprise-inventory-retry <source-job-guid> <auto|DC-FQDN> --silent` (CLI) create a separate, read-only job after a fresh authenticated AD lookup. Only unavailable/partial observations for the original unchanged AD object GUID can qualify. Access denied, known account/authentication errors, skipped objects, identity mismatches and non-Lenovo devices are excluded. Original results remain intact. Retry is explicitly started; the command does not launch WMI reads, and an unfinished source must be resumed first. Account lockout and related account failures stop the current queue. No additional database migration.
+
+
 - SQLite schema v3 migrates v1/v2 inventories while retaining stored observations and original AD GUIDs. Transactional counters and indexed status pages avoid re-aggregating an entire job at each checkpoint. The fleet results window and CLI support All, Pending, Complete, NotLenovo and Review; CLI accepts `--filter review` before `--silent`, while the old unfiltered invocation retains its output shape. Review groups all other terminal statuses, not just network failures. Existing scan concurrency and authorization limits are unchanged. Back up the inventory database before upgrade; older builds cannot open schema v3.
 
 - Scale fixtures create and page a 100,000-target SQLite job, verify bounded workers and checkpointed cancellation, fully process a 2,401-target simulated job with resume, and exercise the WPF New job / Pause / Resume workflow using inert providers. These are synthetic scale tests, not live AD latency or firmware acceptance.

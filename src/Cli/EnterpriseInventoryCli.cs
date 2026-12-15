@@ -45,6 +45,12 @@ internal static class EnterpriseInventoryCli
                 var result=await RemoteBiosInventory.RunEnterpriseAsync(store,id,controller,parallel,null,cancellation.Token);
                 Print(result);return cancellation.IsCancellationRequested?130:result.Job.Pending>0||result.Job.Other>0?3:0;
             }
+            if(args is ["enterprise-inventory-retry",var sourceId,var retryController,"--silent"]&&Controller(retryController))
+            {
+                Guid id=Id(sourceId);var store=RemoteBiosInventory.OpenEnterpriseStore();
+                var job=await RemoteBiosInventory.RetryEnterpriseAsync(store,id,retryController,cancellation.Token);
+                Print(new{Status="Queued",SourceJobId=id,Job=job});return 0;
+            }
             if(args is ["enterprise-inventory-status",var statusId,"--silent"])
             {
                 Guid id=Id(statusId);var store=RemoteBiosInventory.OpenEnterpriseStore();

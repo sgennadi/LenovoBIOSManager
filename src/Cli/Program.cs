@@ -15,6 +15,7 @@ static int Help()
     enterprise-inventory-plan <auto|DC-FQDN> <base-DN> <prefix|-> --silent
     enterprise-inventory-list <domain> <base-DN> <prefix|-> --silent
     enterprise-inventory-run <job-guid> <auto|DC-FQDN> <1-8> --silent
+    enterprise-inventory-retry <source-job-guid> <auto|DC-FQDN> --silent
     enterprise-inventory-status <job-guid> --silent
     enterprise-inventory-results <job-guid> <offset> <1-500> [--filter all|pending|complete|notlenovo|review] --silent
     fleet-profile-plan <targets.json> <profile.json> <new-manifest.json> [--existing-svp | --auto-auth] --silent

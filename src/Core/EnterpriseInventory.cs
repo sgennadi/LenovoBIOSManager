@@ -230,6 +230,52 @@ public sealed class EnterpriseInventoryStore
         return Get(db,id);
     }
 
+    // Retry is an explicitly created independent read-only job. The original
+    // observations remain intact and only still-bound AD objects can enter it.
+    public EnterpriseInventoryJob CreateRetry(Guid sourceId,DirectoryInventoryReport current,string ownerKey)
+    {
+        var allowed=AuthorizedIdentities(current);
+        var source=Get(sourceId);
+        if(!source.OwnerKey.Equals(ownerKey,StringComparison.OrdinalIgnoreCase)||
+            !source.Domain.Equals(current.Domain,StringComparison.OrdinalIgnoreCase)||
+            !source.BaseDn.Equals(current.BaseDn,StringComparison.OrdinalIgnoreCase))
+            throw new UnauthorizedAccessException("Original operator and authenticated AD scope required.");
+        if(source.Pending!=0)throw new InvalidOperationException("Finish or resume the original job before retrying results.");
+        var targets=new List<string>();
+        using(var db=Open())
+        {
+            foreach(var (target,previous) in RetryCandidates(db,sourceId))
+                if(allowed.TryGetValue(target,out Guid currentId)&&previous==currentId)
+                    targets.Add(target);
+        }
+        if(targets.Count==0)throw new InvalidOperationException("No retryable observations remain in the original AD scope.");
+        return Create(current,source.Prefix,ownerKey,targets);
+    }
+
+    // Do not retry authorization/account failures or known identity problems.
+    // Unknown transport failures are still eligible for an explicit new job.
+    private static bool RetryDenied(int? hr)=>AuthenticationFailure(hr)||hr is int value&&unchecked((uint)value) is
+        0x80070005 or 0x80041003 or 0x80041062;
+
+    private static IEnumerable<(string Target,Guid ObjectGuid)> RetryCandidates(SqliteConnection db,Guid id)
+    {
+        using var cmd=Command(db,"SELECT target,object_guid,hresult FROM targets WHERE job_id=$id AND status IN ('Unavailable','Partial') ORDER BY target");
+        cmd.Parameters.AddWithValue("$id",Key(id));
+        using var r=cmd.ExecuteReader();
+        while(r.Read())
+            if(!r.IsDBNull(1)&&!RetryDenied(r.IsDBNull(2)?null:r.GetInt32(2))&&
+                Guid.TryParseExact(r.GetString(1),"N",out Guid previous)&&previous!=Guid.Empty)
+                yield return (r.GetString(0),previous);
+    }
+
+    public bool HasRetryCandidates(Guid sourceId,string ownerKey)
+    {
+        using var db=Open();var source=Get(db,sourceId);
+        if(!source.OwnerKey.Equals(ownerKey,StringComparison.OrdinalIgnoreCase))
+            throw new UnauthorizedAccessException("Original operator required.");
+        return source.Pending==0&&source.Other>0&&RetryCandidates(db,sourceId).Any();
+    }
+
     private static EnterpriseInventoryJob ReadJob(SqliteDataReader r)=>new(Guid.ParseExact(r.GetString(0),"N"),
         r.GetString(1),r.GetString(2),r.GetString(3),r.GetString(4),
         DateTimeOffset.Parse(r.GetString(5),System.Globalization.CultureInfo.InvariantCulture),
@@ -285,7 +331,9 @@ public sealed class EnterpriseInventoryStore
         return result.ToArray();
     }
     private static bool AuthenticationFailure(int? hr)=>hr is int value&&unchecked((uint)value) is
-        0x8007052E or 0x8009030C or 0x8009030E or 0x80090322;
+        0x8007052E or 0x8009030C or 0x8009030E or 0x80090322 or
+        0x8007052F or 0x80070530 or 0x80070531 or 0x80070532 or 0x80070533 or
+        0x80070701 or 0x80070773 or 0x80070775;
 
     public async Task<EnterpriseInventoryProgress> RunAsync(Guid id,DirectoryInventoryReport current,string prefix,string ownerKey,
         Func<string,RemoteInventoryReport> scan,int parallelism=4,IProgress<EnterpriseInventoryProgress>? progress=null,
