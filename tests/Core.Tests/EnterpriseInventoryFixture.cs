@@ -76,6 +76,37 @@ internal static class EnterpriseInventoryFixture
                 mixedResult.Job.NotLenovo==1&&mixedResult.Job.Other==1&&
                 reopened.Rows(mixed.Id,0,10,EnterpriseInventoryFilter.NotLenovo).Single().Target==rows[0].DnsHostName,
                 "atomic counters distinguish all terminal categories");
+            var retrySource=reopened.Create(roster,"",owner,rows.Take(8).Select(r=>r.DnsHostName));
+            check(!reopened.HasRetryCandidates(retrySource.Id,owner),"unfinished job cannot be retried");
+            blocked=false;
+            try{reopened.CreateRetry(retrySource.Id,roster,owner);}catch(InvalidOperationException){blocked=true;}
+            check(blocked,"unfinished retry request rejected");
+            var retrySourceResult=await reopened.RunAsync(retrySource.Id,roster,"",owner,t=>{
+                int index=Array.FindIndex(rows,r=>r.DnsHostName==t);
+                return new RemoteInventoryReport(index switch
+                {
+                    0=>"Unavailable",1=>"Partial",2=>"Unavailable",3=>"Unavailable",4=>"Unavailable",
+                    5=>"IdentityMismatch",6=>"NotLenovo",_=>"Complete"
+                },"Fixture",t){Diagnostic=new RemoteDiagnostic(DateTimeOffset.UtcNow){
+                    HResult=index==4?unchecked((int)0x80070005):null}};
+            },1);
+            var retryRoster=roster with{Computers=rows.Select((r,i)=>i==2?r with{Enabled=false}:
+                i==3?r with{ObjectGuid=Guid.NewGuid()}:r).ToArray()};
+            check(reopened.HasRetryCandidates(retrySource.Id,owner),"finished job has retryable observations");
+            blocked=false;
+            try{reopened.CreateRetry(retrySource.Id,retryRoster,other);}catch(UnauthorizedAccessException){blocked=true;}
+            check(blocked,"retry requires original operator");
+            blocked=false;
+            try{reopened.CreateRetry(retrySource.Id,retryRoster with{Status="Partial"},owner);}catch(InvalidDataException){blocked=true;}
+            check(blocked,"retry requires a complete AD roster");
+            var retry=reopened.CreateRetry(retrySource.Id,retryRoster,owner);
+            check(retry.Id!=retrySource.Id&&retry.Total==2&&retry.Pending==2&&
+                reopened.Rows(retry.Id,0,10).Select(r=>r.Target).SequenceEqual(rows.Take(2).Select(r=>r.DnsHostName))&&
+                reopened.Get(retrySource.Id)==retrySourceResult.Job,
+                "retry is an independent job preserving source observations and excluding access denied, disabled, recreated and non-Lenovo targets");
+            var retried=await reopened.RunAsync(retry.Id,retryRoster,"",owner,t=>new("Complete","Fixture",t));
+            check(retried.Job.Complete==2&&reopened.Get(retrySource.Id)==retrySourceResult.Job&&
+                !reopened.HasRetryCandidates(retry.Id,owner),"successful retry preserves source history and disables retry");
             var auth=reopened.Create(roster,"",owner,rows.Take(20).Select(r=>r.DnsHostName));
             int authReads=0;
             var stop=await reopened.RunAsync(auth.Id,roster,"",owner,t=>{
@@ -85,6 +116,12 @@ internal static class EnterpriseInventoryFixture
             },1);
             check(authReads==1&&stop.Job.Pending==19&&stop.Reason.StartsWith("Authentication failure"),
                 "authentication rejection pauses queue without retries");
+            var locked=reopened.Create(roster,"",owner,rows.Take(2).Select(r=>r.DnsHostName));
+            var lockStop=await reopened.RunAsync(locked.Id,roster,"",owner,t=>new RemoteInventoryReport("Unavailable","Fixture",t){
+                Diagnostic=new RemoteDiagnostic(DateTimeOffset.UtcNow){HResult=unchecked((int)0x80070775)}},1);
+            check(lockStop.Job.Pending==1&&lockStop.Reason.StartsWith("Authentication failure"),"account lockout stops remaining reads");
+            await reopened.RunAsync(locked.Id,roster,"",owner,t=>new("Complete","Fixture",t),1);
+            check(!reopened.HasRetryCandidates(locked.Id,owner),"account lockout observation is never included in retry");
             check(RemoteBatchInventory.MaxTargets==200&&RemoteBatchInventory.MaxParallelism==8,
                 "enterprise queue does not enlarge existing write or per-batch limits");
             var timer=System.Diagnostics.Stopwatch.StartNew();
