@@ -32,14 +32,18 @@ public enum EnterpriseInventoryFilter { All, Pending, Complete, NotLenovo, Revie
 
 // Read-only inventory queue. The unit of durable completion is one transaction
 // of at most 200 observations, not a fleet-wide firmware operation.
-public sealed class EnterpriseInventoryStore
+public sealed partial class EnterpriseInventoryStore
 {
     public const int MaxJobs=1000,MaxTargets=100000,MaxResultPage=500;
     private readonly string path;
     private readonly string connectionString;
 
-    public EnterpriseInventoryStore(string databasePath)
+    private readonly bool readOnly;
+    public static EnterpriseInventoryStore OpenReadOnly(string databasePath)=>new(databasePath,true);
+    public EnterpriseInventoryStore(string databasePath):this(databasePath,false){}
+    private EnterpriseInventoryStore(string databasePath,bool readOnly)
     {
+        this.readOnly=readOnly;
         path=Path.GetFullPath(databasePath);
         string parent=Path.GetDirectoryName(path)??throw new ArgumentException("Database directory required.");
         if(!Directory.Exists(parent))throw new DirectoryNotFoundException(parent);
@@ -47,7 +51,7 @@ public sealed class EnterpriseInventoryStore
         foreach(string file in new[]{path,path+"-wal",path+"-shm",path+".writer"})
             if(File.Exists(file)&&(File.GetAttributes(file)&FileAttributes.ReparsePoint)!=0)
                 throw new IOException("Redirected queue file.");
-        connectionString=new SqliteConnectionStringBuilder{DataSource=path,Mode=SqliteOpenMode.ReadWriteCreate,Pooling=false,DefaultTimeout=15}.ToString();
+        connectionString=new SqliteConnectionStringBuilder{DataSource=path,Mode=readOnly?SqliteOpenMode.ReadOnly:SqliteOpenMode.ReadWriteCreate,Pooling=false,DefaultTimeout=15}.ToString();
         using var db=Open();
         long Schema()
         {
@@ -55,6 +59,7 @@ public sealed class EnterpriseInventoryStore
             return Convert.ToInt64(version.ExecuteScalar(),System.Globalization.CultureInfo.InvariantCulture);
         }
         if(Schema()==4)return;
+        if(readOnly)throw new InvalidDataException("Saved reports require schema v4. Back up the database before upgrading through Inventory jobs.");
         using var gate=Writer();
         long schema=Schema();
         if(schema==4)return;
@@ -157,7 +162,7 @@ public sealed class EnterpriseInventoryStore
                 throw new IOException("Queue path must be an existing non-redirected directory.");
     }
 
-    private FileStream Writer()=>new(path+".writer",FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);
+    private FileStream Writer()=>readOnly?throw new InvalidOperationException("This inventory is read-only."):new(path+".writer",FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);
 
     private SqliteConnection Open()
     {

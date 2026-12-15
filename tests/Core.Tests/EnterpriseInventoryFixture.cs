@@ -30,6 +30,9 @@ internal static class EnterpriseInventoryFixture
         try
         {
             string path=Path.Combine(dir,"inventory.sqlite");
+            bool missing=false;
+            try{EnterpriseInventoryStore.OpenReadOnly(path);}catch(SqliteException){missing=true;}
+            check(missing&&!File.Exists(path),"offline dashboard never creates a missing database");
             var store=new EnterpriseInventoryStore(path);
             var job=store.Create(roster,"",owner,rows.Select(r=>r.DnsHostName));
             check(job.Total==2401&&job.Pending==2401,"durable queue accepts thousands of explicitly authorized targets");
@@ -70,6 +73,42 @@ internal static class EnterpriseInventoryFixture
                 reopened.Rows(job.Id,0,100,EnterpriseInventoryFilter.Pending).Length==0&&
                 reopened.Rows(job.Id,2398,100,EnterpriseInventoryFilter.Complete).Single().Target==rows[2398].DnsHostName,
                 "status filters return all matching rows across pages and respect empty results");
+            var sample=reopened.Create(roster,"",owner,rows.Take(7).Select(r=>r.DnsHostName));
+            var empty=reopened.Dashboard(sample.Id,owner,EnterpriseDashboardGroup.Firmware);
+            check(empty.TotalGroups==0&&empty.IncludedDevices==0&&empty.Rows.Length==0&&empty.FirstCheckedUtc==null&&
+                empty.LastCheckedUtc==null,"dashboard omits pending inventory from firmware statistics");
+            var clockStart=new DateTimeOffset(2026,2,1,0,0,0,TimeSpan.Zero);
+            await reopened.RunAsync(sample.Id,roster,"",owner,t=>{
+                int i=Array.FindIndex(rows,r=>r.DnsHostName==t);
+                var stamp=clockStart.AddMinutes(i);
+                return new RemoteInventoryReport(i switch{2=>"Partial",4=>"Unavailable",5=>"NotLenovo",_=>"Complete"},"Fixture",t,
+                    new Inventory(i switch{5=>"OTHER",6=>"",_=>" Lenovo "},i==3?" Unknown ":" M70 ",i switch{
+                        2=>"v2",3=>"",_=>"v1"},0,[],[],[],stamp)){Diagnostic=new RemoteDiagnostic(stamp){
+                        HResult=i==4?unchecked((int)0x800706BA):null}};
+            });
+            var models=reopened.Dashboard(sample.Id,owner,EnterpriseDashboardGroup.Models);
+            check(models.IncludedDevices==4&&models.TotalGroups==2&&models.Rows[0]==new EnterpriseDashboardRow("M70","",3)&&
+                models.Rows[1].Label=="(Unknown model)"&&models.FirstCheckedUtc==clockStart.ToString("O")&&
+                models.LastCheckedUtc==clockStart.AddMinutes(6).ToString("O"),"dashboard uses only Lenovo reads, preserving unknown models and job times");
+            var firmware=reopened.Dashboard(sample.Id,owner,EnterpriseDashboardGroup.Firmware,0,1);
+            var rest=reopened.Dashboard(sample.Id,owner,EnterpriseDashboardGroup.Firmware,1,2);
+            var pastEnd=reopened.Dashboard(sample.Id,owner,EnterpriseDashboardGroup.Firmware,3,1);
+            check(firmware.TotalGroups==3&&firmware.IncludedDevices==4&&firmware.Rows.Single()==new EnterpriseDashboardRow("M70","v1",2)&&
+                rest.Rows.Select(r=>r.Detail).SequenceEqual(new[]{"(Unknown BIOS)","v2"})&&pastEnd.TotalGroups==3&&
+                pastEnd.IncludedDevices==4&&pastEnd.Rows.Length==0,"firmware paging preserves full totals and stable ordering");
+            var review=reopened.Dashboard(sample.Id,owner,EnterpriseDashboardGroup.Diagnostics);
+            check(review.IncludedDevices==review.Job.Other&&review.Rows.Select(r=>r.Detail).SequenceEqual(new[]{"(No HRESULT)","0x800706BA"}),
+                "diagnostics isolate review rows and render signed HRESULTs");
+            var comparison=reopened.Dashboard(sample.Id,owner,EnterpriseDashboardGroup.Changes);
+            check(comparison.Rows.SequenceEqual(new[]{new EnterpriseDashboardRow("No baseline","",3),new EnterpriseDashboardRow("Unknown BIOS","",1)}),
+                "dashboard distinguishes absent history and unknown current firmware");
+            blocked=false;
+            try{reopened.Dashboard(sample.Id,other,EnterpriseDashboardGroup.Status);}catch(UnauthorizedAccessException){blocked=true;}
+            check(blocked,"dashboard rejects other operators before aggregating data");
+            int invalid=0;
+            foreach(var (offset,limit) in new[]{(-1,1),(100000,1),(0,0),(0,501)})
+                try{reopened.Dashboard(sample.Id,owner,EnterpriseDashboardGroup.Models,offset,limit);}catch(ArgumentOutOfRangeException){invalid++;}
+            check(invalid==4,"dashboard enforces offset and page size limits");
             var mixed=reopened.Create(roster,"",owner,rows.Take(4).Select(r=>r.DnsHostName));
             var mixedResult=await reopened.RunAsync(mixed.Id,roster,"",owner,t=>new(
                 t==rows[0].DnsHostName?"NotLenovo":t==rows[1].DnsHostName?"Unavailable":"Complete","Fixture",t));
@@ -132,6 +171,9 @@ internal static class EnterpriseInventoryFixture
             var large=reopened.Create(largeRoster,"large",owner,largeRows.Select(r=>r.DnsHostName));
             check(large.Total==100000&&large.Pending==100000&&reopened.Rows(large.Id,99999,1).Single().Target==largeRows[^1].DnsHostName,
                 "SQLite stores and pages 100,000 distinct authorized AD objects");
+            var summary=reopened.Dashboard(large.Id,owner,EnterpriseDashboardGroup.Status);
+            check(summary.IncludedDevices==100000&&summary.Rows.Single()==new EnterpriseDashboardRow("Pending","",100000),
+                "dashboard counts all 100,000 targets before inventory without loading them into the GUI");
             Console.WriteLine("Enterprise 100,000-target persistence and page fixture: "+timer.Elapsed);
             using var largePause=new CancellationTokenSource();
             int active=0,peak=0,observed=0;
@@ -187,6 +229,14 @@ internal static class EnterpriseInventoryFixture
             var recreated=roster with{Computers=[pc with{ObjectGuid=Guid.NewGuid()}]};
             await Observe(recreated,owner,"","RECREATED",5);
             store.Create(changed,"",owner,[renamed.DnsHostName]);
+            var offline=EnterpriseInventoryStore.OpenReadOnly(path);
+            var scopes=offline.DashboardScopes(owner);
+            check(scopes.Length==3&&offline.DashboardScopes(other).Length==1&&offline.DashboardScopes(new string('C',64)).Length==0&&
+                offline.List(owner,domain,scope,"").Length==4&&offline.Dashboard(recent.Id,owner,EnterpriseDashboardGroup.Changes).Rows.Single().Label=="Changed",
+                "offline dashboard isolates operator, base DN and prefix and reads a current WAL snapshot");
+            bool refused=false;
+            try{offline.Create(roster,"",owner,[pc.DnsHostName]);}catch(InvalidOperationException){refused=true;}
+            check(refused,"read-only dashboard store rejects inventory creation");
             var history=store.History(recent.Id,renamed.DnsHostName,owner);
             check(history.ObjectGuid==identity&&history.Total==2&&history.Observations.Length==2&&
                 history.Observations[0].Bios=="2.0"&&history.Observations[0].Target==renamed.DnsHostName&&
@@ -200,6 +250,9 @@ internal static class EnterpriseInventoryFixture
             denied=false;
             try{store.History(old.Id,renamed.DnsHostName,owner);}catch(UnauthorizedAccessException){denied=true;}
             check(denied,"BIOS history requires a real source row");
+            check(store.Dashboard(old.Id,owner,EnterpriseDashboardGroup.Changes).Rows.Single().Label=="No baseline"&&
+                store.Dashboard(recent.Id,owner,EnterpriseDashboardGroup.Changes).Rows.Single().Label=="Changed",
+                "dashboard compares only strictly earlier observations across AD renames");
             // Reconstruct the preceding schema by removing only the v4 index.
             using(var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=path,Pooling=false}.ToString()))
             {
@@ -207,11 +260,17 @@ internal static class EnterpriseInventoryFixture
                 cmd.CommandText="DROP INDEX bios_history_guid; PRAGMA user_version=3;";
                 cmd.ExecuteNonQuery();
             }
+            refused=false;
+            try{EnterpriseInventoryStore.OpenReadOnly(path);}catch(InvalidDataException){refused=true;}
+            check(refused,"opening old inventory for offline reporting never runs a migration");
             var migrated=new EnterpriseInventoryStore(path);
             var migratedHistory=migrated.History(old.Id,pc.DnsHostName,owner);
             check(migratedHistory.Observations.SequenceEqual(history.Observations)&&
                 migrated.Get(recent.Id).Complete==1&&new EnterpriseInventoryStore(path).History(old.Id,pc.DnsHostName,owner).Total==2,
                 "v3 to v4 index migration preserves observation history and counters");
+            var same=await Observe(roster,owner,"","2.0",6);
+            check(migrated.Dashboard(same.Id,owner,EnterpriseDashboardGroup.Changes).Rows.Single().Label=="Unchanged",
+                "firmware comparisons isolate owner, scope, prefix and recreated AD accounts");
         }
         finally{Directory.Delete(dir,true);}
     }

@@ -56,6 +56,24 @@ internal static class EnterpriseInventoryCli
                 Guid id=Id(statusId);var store=RemoteBiosInventory.OpenEnterpriseStore();
                 Print(RemoteBiosInventory.RequireEnterpriseJob(store,id));return 0;
             }
+            if(args is ["enterprise-inventory-dashboard",var dashboardId,var view,var pageOffset,var pageSize,"--silent"])
+            {
+                Guid id=Id(dashboardId);
+                var group=view.ToLowerInvariant() switch
+                {
+                    "status"=>EnterpriseDashboardGroup.Status,
+                    "models"=>EnterpriseDashboardGroup.Models,
+                    "firmware"=>EnterpriseDashboardGroup.Firmware,
+                    "diagnostics"=>EnterpriseDashboardGroup.Diagnostics,
+                    "changes"=>EnterpriseDashboardGroup.Changes,
+                    _=>throw new ArgumentException("Use status, models, firmware, diagnostics or changes.")
+                };
+                int first=Number(pageOffset,0,EnterpriseInventoryStore.MaxTargets-1);
+                int limit=Number(pageSize,1,EnterpriseInventoryStore.MaxResultPage);
+                var store=RemoteBiosInventory.OpenSavedInventory();
+                var report=store.Dashboard(id,RemoteBiosInventory.EnterpriseOwnerKey(),group,first,limit);
+                Print(new{Status="Complete",Dashboard=report});return 0;
+            }
             if(args is ["enterprise-inventory-history",var sourceJob,var target,var historyOffset,var historyLimit,"--silent"])
             {
                 var store=RemoteBiosInventory.OpenEnterpriseStore();
