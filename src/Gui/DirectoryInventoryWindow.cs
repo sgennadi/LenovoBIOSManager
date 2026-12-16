@@ -72,7 +72,8 @@ internal sealed class DirectoryInventoryView:UserControl
     private readonly System.Windows.Threading.DispatcherTimer selectionReadTimer=new(){Interval=TimeSpan.FromMilliseconds(350)};
     private string? queuedReadTarget;
     private readonly Func<string,string?,RemoteInventoryReport> scanManual;
-    private readonly Func<string,string,string?,DirectoryInventoryReport> listComputers;
+    private readonly bool sessionReader;
+    private Func<string,string,string?,DirectoryInventoryReport> listComputers;
     private readonly Func<IEnumerable<string>,Action<DirectoryAccessObservation>,CancellationToken,Task> checkPage;
     private readonly bool autoProbe;
     private bool lastActive;
@@ -129,8 +130,8 @@ internal sealed class DirectoryInventoryView:UserControl
     private bool Checking=>checkCancellation is not null;
 
     internal DirectoryInventoryView(bool autoLoad,bool embedded,string initialController="auto"):
-        this(RemoteBiosInventory.ScanManual,ActiveDirectoryInventory.ListComputers,
-            RemoteBiosInventory.CheckAccessPageAsync,autoLoad,initialController,embedded,true){}
+        this(RemoteBiosInventory.ScanManual,ActiveDirectoryInventory.CreateRosterReader(),
+            RemoteBiosInventory.CheckAccessPageAsync,autoLoad,initialController,embedded,true){sessionReader=true;}
     internal DirectoryInventoryView(Func<string,string?,RemoteInventoryReport> scanManual,
         Func<string,string,string?,DirectoryInventoryReport> listComputers,
         Func<IEnumerable<string>,Action<DirectoryAccessObservation>,CancellationToken,Task> checkPage,
@@ -367,7 +368,12 @@ internal sealed class DirectoryInventoryView:UserControl
         };
         discover.Click+=async(_,_)=>await DiscoverAsync();
         browse.Click+=async(_,_)=>await BrowseAsync();
-        search.Click+=async(_,_)=>await SearchAsync();
+        search.ToolTip="Refresh changed AD records. Hold Shift to reload all records.";
+        search.Click+=async(_,_)=>{
+            if(sessionReader&&System.Windows.Input.Keyboard.Modifiers.HasFlag(System.Windows.Input.ModifierKeys.Shift))
+                listComputers=ActiveDirectoryInventory.CreateRosterReader();
+            await SearchAsync();
+        };
         scan.Click+=async(_,_)=>await ScanAsync();
         enterprise.Click+=(_,_)=>{
             if(busy||Checking||directory is not {Status:"Complete"} current)return;
@@ -407,6 +413,7 @@ internal sealed class DirectoryInventoryView:UserControl
     internal async Task ReloadSessionAsync(string? dc)
     {
         if(IsActive||closed)return;
+        if(sessionReader)listComputers=ActiveDirectoryInventory.CreateRosterReader();
         authenticatedContext=null;
         updatingScope=true;
         try{controller.Text=dc??"auto";baseDn.Clear();prefix.Clear();}

@@ -2134,6 +2134,7 @@ Check(!System.Text.Json.JsonSerializer.Serialize(diagReport,Codec.Json).Contains
     !System.Text.Json.JsonSerializer.Serialize(diagObservation,Codec.Json).Contains("Diagnostic"),"live diagnostic evidence does not change serialized legacy report schemas");
 
 if(OperatingSystem.IsWindows())BiosSimulatorTests.Run(Check);
+DirectoryRefreshFixture.Test(Check);
 EnterpriseInventoryFixture.Test(Check).GetAwaiter().GetResult();
 Console.WriteLine($"{tests} tests passed (simulated provider; no actual BIOS access).");
 sealed class Fake(Inventory inventory,string[] choices):IBiosProvider

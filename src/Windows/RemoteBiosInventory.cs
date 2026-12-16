@@ -164,7 +164,7 @@ public static partial class RemoteBiosInventory
         using var credential=RemoteDomainSession.Acquire();
         return EnterpriseOwnerKey(credential);
     }
-    private static string EnterpriseOwnerKey(RemoteDomainCredential? credential)
+    internal static string EnterpriseOwnerKey(RemoteDomainCredential? credential)
     {
         using var identity=System.Security.Principal.WindowsIdentity.GetCurrent();
         string sid=identity.User?.Value??throw new UnauthorizedAccessException("Windows identity unavailable.");
