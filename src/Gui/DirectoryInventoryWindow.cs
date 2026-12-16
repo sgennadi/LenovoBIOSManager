@@ -126,6 +126,7 @@ internal sealed class DirectoryInventoryView:UserControl
     private DirectoryInventoryReport? directory;
     private DirectoryComputerView[] roster=[],pageRows=[];
     private RosterAccessCounts accessCounts;
+    private readonly DirectoryStaticFilterCache<DirectoryComputerView> staticFilter=new(row=>row.Computer);
     private int page,filteredCount;
     private object? reportValue;
     private bool Checking=>checkCancellation is not null;
@@ -512,8 +513,12 @@ internal sealed class DirectoryInventoryView:UserControl
             account=accountFilter.SelectedItem as string??"All accounts",access=accessFilter.SelectedItem as string??"All statuses";
         string manufacturer=manufacturerFilter.SelectedItem as string??"All manufacturers",
             activity=activityFilter.SelectedItem as string??"All activity";
+        // Reuse only static AD matches; live status, manufacturer and last-logon age
+        // are evaluated again whenever a dynamic filter is active.
+        var candidates=staticFilter.Get(roster,query,os,account);
+        if(access=="All statuses"&&manufacturer=="All manufacturers"&&activity=="All activity")return candidates;
         var now=DateTimeOffset.UtcNow;
-        return roster.Where(row=>DirectoryAccess.Matches(row.Computer,row.Access,query,os,account,access)&&
+        return candidates.Where(row=>(access=="All statuses"||access==row.Access)&&
             DirectoryInventoryPolicy.MatchesActivity(row.Computer,activity,now)&&
             (manufacturer=="All manufacturers"||manufacturer==row.Manufacturer)).ToArray();
     }
@@ -554,7 +559,7 @@ internal sealed class DirectoryInventoryView:UserControl
     }
     private void ClearDirectory()
     {
-        directory=null;roster=[];accessCounts=default;page=0;ClearReport();
+        directory=null;roster=[];staticFilter.Clear();accessCounts=default;page=0;ClearReport();
         synchronizingSelection=true;
         try{computers.ItemsSource=null;host.Clear();}
         finally{synchronizingSelection=false;}
@@ -686,6 +691,7 @@ internal sealed class DirectoryInventoryView:UserControl
     internal void PresentDirectory(DirectoryInventoryReport result)
     {
         directory=result;roster=(result.Computers??[]).Select(item=>new DirectoryComputerView(item,result.Domain)).ToArray();
+        staticFilter.Clear();
         accessCounts=RosterAccessCounts.From(roster.Select(row=>row.Access));
         page=0;ShowReport(result);status.Text=result.Status+": "+result.Message;
         checkInfo.Text="Status checks do not read BIOS settings; No response is not proof a computer is offline.";
