@@ -4,6 +4,21 @@ internal static class DirectoryRefreshFixture
 {
     internal static void Test(Action<bool,string> check)
     {
+        // Compare every transition against a complete recount, including repeated
+        // observations and uncounted states (disabled, WMI failure, etc.).
+        var states=Enumerable.Repeat("Not checked",100000).ToArray();
+        var counts=RosterAccessCounts.From(states);
+        check(counts==new RosterAccessCounts(0,0,0,100000),"100k initial roster access summary");
+        string[] transitions=["Online","No access","No response","WMI unavailable","Online","Online","Not checked"];
+        for(int i=0;i<transitions.Length;i++)
+        {
+            int row=i%3;
+            counts=counts.Change(states[row],transitions[i]);
+            states[row]=transitions[i];
+            check(counts==RosterAccessCounts.From(states),"incremental access count matches full recount");
+        }
+        check(RosterAccessCounts.From(new[]{"Disabled","Unknown","Not eligible"})==default&&
+            RosterAccessCounts.From(Array.Empty<string>())==default,"non-summary states and empty roster do not inflate access totals");
         var scope=new RosterScope("operator","dc.example.invalid",Guid.NewGuid(),"example.invalid","DC=example,DC=invalid","");
         DirectoryComputer Pc(int i)=>new($"pc{i:D6}",$"pc{i:D6}.example.invalid",$"CN=pc{i:D6},"+scope.BaseDn,"Windows",true)
             {ObjectGuid=Guid.NewGuid(),UsnChanged=i+1};

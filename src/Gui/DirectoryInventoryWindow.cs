@@ -125,6 +125,7 @@ internal sealed class DirectoryInventoryView:UserControl
     private CancellationTokenSource? checkCancellation;
     private DirectoryInventoryReport? directory;
     private DirectoryComputerView[] roster=[],pageRows=[];
+    private RosterAccessCounts accessCounts;
     private int page,filteredCount;
     private object? reportValue;
     private bool Checking=>checkCancellation is not null;
@@ -548,14 +549,12 @@ internal sealed class DirectoryInventoryView:UserControl
     {
         int count=roster.Length,first=filteredCount==0?0:page*DirectoryInventoryPolicy.RosterViewPageSize+1;
         int last=first==0?0:first+pageRows.Length-1;
-        int online=0,denied=0,noResponse=0,notChecked=0;
-        foreach(var row in roster)switch(row.Access)
-        {case "Online":online++;break;case "No access":denied++;break;case "No response":noResponse++;break;case "Not checked":notChecked++;break;}
-        rosterInfo.Text=$"{count:N0} AD accounts{(directory?.Status=="Partial"?" (partial list)":"")} | {filteredCount:N0} matched | {first:N0}–{last:N0} shown | Online {online:N0} | No access {denied:N0} | No response {noResponse:N0} | Not checked {notChecked:N0}";
+        // Status callbacks and selection changes must not enumerate the complete AD roster.
+        rosterInfo.Text=$"{count:N0} AD accounts{(directory?.Status=="Partial"?" (partial list)":"")} | {filteredCount:N0} matched | {first:N0}–{last:N0} shown | Online {accessCounts.Online:N0} | No access {accessCounts.NoAccess:N0} | No response {accessCounts.NoResponse:N0} | Not checked {accessCounts.NotChecked:N0}";
     }
     private void ClearDirectory()
     {
-        directory=null;roster=[];page=0;ClearReport();
+        directory=null;roster=[];accessCounts=default;page=0;ClearReport();
         synchronizingSelection=true;
         try{computers.ItemsSource=null;host.Clear();}
         finally{synchronizingSelection=false;}
@@ -687,6 +686,7 @@ internal sealed class DirectoryInventoryView:UserControl
     internal void PresentDirectory(DirectoryInventoryReport result)
     {
         directory=result;roster=(result.Computers??[]).Select(item=>new DirectoryComputerView(item,result.Domain)).ToArray();
+        accessCounts=RosterAccessCounts.From(roster.Select(row=>row.Access));
         page=0;ShowReport(result);status.Text=result.Status+": "+result.Message;
         checkInfo.Text="Status checks do not read BIOS settings; No response is not proof a computer is offline.";
         RenderPage();
@@ -709,7 +709,10 @@ internal sealed class DirectoryInventoryView:UserControl
                 if(Dispatcher.HasShutdownStarted||Dispatcher.HasShutdownFinished)return;
                 Dispatcher.Invoke(()=>{
                     if(closed||checkCancellation!=cancellation||!byTarget.TryGetValue(observation.Target,out var row))return;
-                    row.Observe(observation);done++;
+                    string previous=row.Access;
+                    row.Observe(observation);
+                    accessCounts=accessCounts.Change(previous,row.Access);
+                    done++;
                     checkInfo.Text=$"Status checks {done}/{rows.Length}. No response may mean firewall, DNS, RPC or an offline computer.";
                     UpdateCounts();UpdateSelectedDiagnostic();
                 });
