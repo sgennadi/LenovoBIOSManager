@@ -405,8 +405,8 @@ internal sealed class DirectoryInventoryView:UserControl
             var targets=SelectedTargets();
             if(targets.Length>0)new FleetDeploymentWindow(targets){Owner=DialogOwner}.ShowDialog();
         };
-        copy.Click+=(_,_)=>{try{if(reportValue is not null)Clipboard.SetText(JsonSerializer.Serialize(reportValue,Codec.Json));}catch(Exception ex){status.Text=ex.Message;}};
-        export.Click+=(_,_)=>Export();
+        copy.Click+=async(_,_)=>await CopyReportAsync();
+        export.Click+=async(_,_)=>await ExportAsync();
         compliance.Click+=(_,_)=>{if(!busy&&!Checking)new FleetComplianceWindow(){Owner=DialogOwner}.ShowDialog();};
         close.Visibility=embedded?Visibility.Collapsed:Visibility.Visible;
         close.Click+=(_,_)=>DialogOwner.Close();
@@ -879,20 +879,56 @@ internal sealed class DirectoryInventoryView:UserControl
         }
         catch(Exception ex){status.Text="Profile not saved: "+ex.Message;}
     }
-    private void Export()
+    private void StartReportOperation(string message)
     {
-        if(busy||reportValue is null)return;
-        var picker=new SaveFileDialog{Filter="JSON report (*.json)|*.json",AddExtension=true,
+        // Keep the report and session fixed while the background worker runs.
+        // Do not call Begin: it clears the report being exported.
+        CancelSelectionRead();busy=true;status.Text=message;Update();
+    }
+    private void FinishReportOperation()
+    {
+        busy=false;
+        if(closed)return;
+        // An existing access check may have finished during serialization.
+        if(!Checking&&((accessFilter.SelectedItem as string)!="All statuses"||(manufacturerFilter.SelectedItem as string)!="All manufacturers"))RenderPage();
+        else Update();
+    }
+    private async Task CopyReportAsync()
+    {
+        var snapshot=reportValue;
+        if(busy||closed||snapshot is null)return;
+        StartReportOperation("Preparing JSON for clipboard...");
+        try
+        {
+            string json=await Task.Run(()=>JsonSerializer.Serialize(snapshot,Codec.Json));
+            if(!closed)
+            {
+                // WPF clipboard access stays on its STA dispatcher.
+                Clipboard.SetText(json);
+                status.Text="Report copied. Treat directory and BIOS inventory as internal data.";
+            }
+        }
+        catch(Exception ex){if(!closed)status.Text="Copy not completed: "+RemoteWmiDiagnostics.SingleLine(ex.Message);}
+        finally{FinishReportOperation();}
+    }
+    private async Task ExportAsync()
+    {
+        var snapshot=reportValue;
+        if(busy||closed||snapshot is null)return;
+        var picker=new SaveFileDialog{Title="Save JSON report (new file)",Filter="JSON report (*.json)|*.json",AddExtension=true,
             FileName="Lenovo-Inventory-"+DateTime.UtcNow.ToString("yyyyMMdd-HHmmss")+".json",
             OverwritePrompt=true};
         if(picker.ShowDialog(DialogOwner)!=true)return;
+        if(busy||closed||!ReferenceEquals(snapshot,reportValue))return;
+        string path=picker.FileName;
+        StartReportOperation("Saving JSON report...");
         try
         {
-            using var output=new FileStream(picker.FileName,FileMode.CreateNew,FileAccess.Write,FileShare.None);
-            JsonSerializer.Serialize(output,reportValue,Codec.Json);output.Flush(true);
-            status.Text="Report saved. Treat directory and BIOS inventory as internal data.";
+            await Task.Run(()=>JsonReportExport.WriteNew(path,snapshot));
+            if(!closed)status.Text="Report saved. Treat directory and BIOS inventory as internal data.";
         }
-        catch(Exception ex){status.Text="Export not completed: "+ex.Message;}
+        catch(Exception ex){if(!closed)status.Text="Export not completed: "+RemoteWmiDiagnostics.SingleLine(ex.Message);}
+        finally{FinishReportOperation();}
     }
 }
 
