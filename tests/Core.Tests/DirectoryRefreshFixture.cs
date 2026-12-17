@@ -25,6 +25,24 @@ internal static class DirectoryRefreshFixture
         DirectoryInventoryReport Report(params DirectoryComputer[] rows)=>new("Complete","fixture",scope.Controller,scope.Domain,scope.BaseDn,rows);
         DirectoryComputer Key(DirectoryComputer row)=>row with{Name="",DnsHostName="",OperatingSystem="",Enabled=null};
         var all=Enumerable.Range(0,100000).Select(Pc).ToArray();
+        int filterVisits=0;
+        var filter=new DirectoryStaticFilterCache<DirectoryComputer>(row=>{filterVisits++;return row;});
+        check(ReferenceEquals(filter.Get(all,"  ","All OS","All accounts"),all)&&filterVisits==0,
+            "unfiltered AD paging uses the existing roster without a traversal");
+        var firstMatches=filter.Get(all,"pc000","Windows","Enabled");
+        check(firstMatches.Length==1000&&filterVisits==100000,"static filter runs exactly once for the initial 100k roster");
+        check(ReferenceEquals(firstMatches,filter.Get(all," pc000 ","Windows","Enabled"))&&filterVisits==100000,
+            "paging reuses identical normalized static filters without scanning the roster");
+        check(filter.Get(all,"pc000","Linux","Enabled").Length==0&&filterVisits==200000,
+            "changing OS invalidates static matches");
+        var replacement=all.Take(3).Select(row=>row with{Enabled=false}).ToArray();
+        check(filter.Get(replacement,"pc000","Windows","Enabled").Length==0&&filterVisits==200003,
+            "new AD roster cannot reuse previous eligible matches");
+        var disabled=filter.Get(replacement,"pc000","Windows","Disabled");
+        check(disabled.Length==3&&filterVisits==200006,"account filter uses the new AD data");
+        filter.Clear();
+        check(!ReferenceEquals(disabled,filter.Get(replacement,"pc000","Windows","Disabled"))&&filterVisits==200009,
+            "clearing a directory session discards the static filter cache");
         var cache=DirectoryRosterRefresh.Capture(scope,Report(all))!;
         var same=cache.Reconcile(scope,Report(all.Select(Key).ToArray()),_=>throw new Exception("unexpected detail read"));
         check(same?.Computers?.Length==100000&&same.Computers[0]==all[0],"unchanged 100k AD roster needs no detail queries");
