@@ -43,6 +43,41 @@ internal static class DirectoryRefreshFixture
         filter.Clear();
         check(!ReferenceEquals(disabled,filter.Get(replacement,"pc000","Windows","Disabled"))&&filterVisits==200009,
             "clearing a directory session discards the static filter cache");
+        // Scope checks must retain the existing 50-target batching and stop
+        // immediately before subsequent batches on cancellation or auth failure.
+        var sweepTargets=all.Take(107).Select(row=>row.DnsHostName).ToArray();
+        var batches=new List<int>();
+        int observations=0;
+        Task ProbeBatch(IEnumerable<string> targets,Action<DirectoryAccessObservation> report,CancellationToken token)
+        {
+            var batch=targets.ToArray();batches.Add(batch.Length);
+            foreach(string target in batch)
+            {
+                if(token.IsCancellationRequested)break;
+                report(new(target,"No access","Synthetic ordinary access denial",DateTimeOffset.UtcNow));
+            }
+            return Task.CompletedTask;
+        }
+        bool authenticationStopped=DirectoryAccess.CheckScopeAsync(sweepTargets,ProbeBatch,_=>observations++).GetAwaiter().GetResult();
+        check(!authenticationStopped&&batches.SequenceEqual(new[]{50,50,7})&&observations==107,
+            "filtered status scope uses bounded pages and ordinary access denial does not stop the sweep");
+        using(var cancel=new CancellationTokenSource())
+        {
+            batches.Clear();observations=0;
+            DirectoryAccess.CheckScopeAsync(sweepTargets,ProbeBatch,_=>{observations++;cancel.Cancel();},cancel.Token).GetAwaiter().GetResult();
+            check(batches.SequenceEqual(new[]{50})&&observations==1,"scope cancellation stops queued batches");
+        }
+        batches.Clear();observations=0;
+        Task AuthBatch(IEnumerable<string> targets,Action<DirectoryAccessObservation> report,CancellationToken token)
+        {
+            batches.Add(targets.Count());
+            report(new(targets.First(),"No access","Synthetic logon refusal",DateTimeOffset.UtcNow)
+                {Diagnostic=new RemoteDiagnostic(DateTimeOffset.UtcNow){HResult=unchecked((int)0x8007052E)}});
+            check(token.IsCancellationRequested,"authentication refusal immediately cancels queued page work");
+            return Task.CompletedTask;
+        }
+        authenticationStopped=DirectoryAccess.CheckScopeAsync(sweepTargets,AuthBatch,_=>observations++).GetAwaiter().GetResult();
+        check(authenticationStopped&&batches.SequenceEqual(new[]{50})&&observations==1,"credential failure stops later scope batches");
         var cache=DirectoryRosterRefresh.Capture(scope,Report(all))!;
         var same=cache.Reconcile(scope,Report(all.Select(Key).ToArray()),_=>throw new Exception("unexpected detail read"));
         check(same?.Computers?.Length==100000&&same.Computers[0]==all[0],"unchanged 100k AD roster needs no detail queries");
