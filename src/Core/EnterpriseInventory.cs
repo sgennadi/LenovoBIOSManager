@@ -28,6 +28,10 @@ public sealed record EnterpriseBiosHistory(Guid ObjectGuid,int Total,EnterpriseB
 
 public sealed record EnterpriseInventoryProgress(EnterpriseInventoryJob Job,string Reason);
 
+// Counts, rows and retry eligibility from the same authorized read snapshot.
+public sealed record EnterpriseInventoryPage(EnterpriseInventoryJob Job,int Offset,
+    EnterpriseInventoryRow[] Rows,bool CanRetry);
+
 public enum EnterpriseInventoryFilter { All, Pending, Complete, NotLenovo, Review }
 
 // Read-only inventory queue. The unit of durable completion is one transaction
@@ -277,9 +281,9 @@ public sealed partial class EnterpriseInventoryStore
     private static bool RetryDenied(int? hr)=>AuthenticationFailure(hr)||hr is int value&&unchecked((uint)value) is
         0x80070005 or 0x80041003 or 0x80041062;
 
-    private static IEnumerable<(string Target,Guid ObjectGuid)> RetryCandidates(SqliteConnection db,Guid id)
+    private static IEnumerable<(string Target,Guid ObjectGuid)> RetryCandidates(SqliteConnection db,Guid id,SqliteTransaction? tx=null)
     {
-        using var cmd=Command(db,"SELECT target,object_guid,hresult FROM targets WHERE job_id=$id AND status IN ('Unavailable','Partial') ORDER BY target");
+        using var cmd=Command(db,"SELECT target,object_guid,hresult FROM targets WHERE job_id=$id AND status IN ('Unavailable','Partial') ORDER BY target",tx);
         cmd.Parameters.AddWithValue("$id",Key(id));
         using var r=cmd.ExecuteReader();
         while(r.Read())
@@ -305,9 +309,9 @@ public sealed partial class EnterpriseInventoryStore
             c.pending,c.complete,c.not_lenovo,c.other
         FROM jobs j JOIN job_counts c ON j.id=c.job_id
         """;
-    private static EnterpriseInventoryJob Get(SqliteConnection db,Guid id)
+    private static EnterpriseInventoryJob Get(SqliteConnection db,Guid id,SqliteTransaction? tx=null)
     {
-        using var cmd=Command(db,JobQuery+" WHERE j.id=$id");
+        using var cmd=Command(db,JobQuery+" WHERE j.id=$id",tx);
         cmd.Parameters.AddWithValue("$id",Key(id));using var r=cmd.ExecuteReader();
         if(!r.Read())throw new InvalidDataException("Inventory job missing.");
         return ReadJob(r);
@@ -326,6 +330,33 @@ public sealed partial class EnterpriseInventoryStore
     {
         if(offset<0||offset>=MaxTargets||limit is <1 or >MaxResultPage)throw new ArgumentOutOfRangeException(nameof(offset));
         using var db=Open();
+        return ReadRows(db,id,offset,limit,filter);
+    }
+
+    public EnterpriseInventoryPage ReadPage(Guid id,string ownerKey,string domain,string baseDn,string prefix,
+        int requestedOffset=0,int limit=100,EnterpriseInventoryFilter filter=EnterpriseInventoryFilter.All)
+    {
+        if(requestedOffset<0||requestedOffset>=MaxTargets||limit is <1 or >MaxResultPage)
+            throw new ArgumentOutOfRangeException(nameof(requestedOffset));
+        using var db=Open();
+        using var tx=db.BeginTransaction(deferred:true);
+        var job=Get(db,id,tx);
+        if(!job.OwnerKey.Equals(ownerKey,StringComparison.OrdinalIgnoreCase)||
+            !job.Domain.Equals(domain,StringComparison.OrdinalIgnoreCase)||
+            !job.BaseDn.Equals(baseDn,StringComparison.OrdinalIgnoreCase)||
+            !job.Prefix.Equals(prefix,StringComparison.OrdinalIgnoreCase))
+            throw new UnauthorizedAccessException("Original operator and AD scope required.");
+        int count=job.Count(filter);
+        int offset=requestedOffset>=count?Math.Max(0,(count-1)/limit*limit):requestedOffset;
+        var rows=count==0?Array.Empty<EnterpriseInventoryRow>():ReadRows(db,id,offset,limit,filter,tx);
+        bool canRetry=job.Pending==0&&job.Other>0&&RetryCandidates(db,id,tx).Any();
+        tx.Commit();
+        return new(job,offset,rows,canRetry);
+    }
+
+    private static EnterpriseInventoryRow[] ReadRows(SqliteConnection db,Guid id,int offset,int limit,
+        EnterpriseInventoryFilter filter,SqliteTransaction? tx=null)
+    {
         string predicate=filter switch
         {
             EnterpriseInventoryFilter.All=>"",
@@ -335,7 +366,7 @@ public sealed partial class EnterpriseInventoryStore
             EnterpriseInventoryFilter.Review=>" AND status NOT IN ('Pending','Complete','NotLenovo')",
             _=>throw new ArgumentOutOfRangeException(nameof(filter))
         };
-        using var cmd=Command(db,"SELECT target,status,manufacturer,model,bios,settings,hresult,checked_utc,object_guid FROM targets WHERE job_id=$id"+predicate+" ORDER BY target LIMIT $limit OFFSET $offset");
+        using var cmd=Command(db,"SELECT target,status,manufacturer,model,bios,settings,hresult,checked_utc,object_guid FROM targets WHERE job_id=$id"+predicate+" ORDER BY target LIMIT $limit OFFSET $offset",tx);
         cmd.Parameters.AddWithValue("$id",Key(id));cmd.Parameters.AddWithValue("$limit",limit);cmd.Parameters.AddWithValue("$offset",offset);
         using var r=cmd.ExecuteReader();var rows=new List<EnterpriseInventoryRow>();
         while(r.Read())rows.Add(new(r.GetString(0),r.GetString(1),r.GetString(2),r.GetString(3),r.GetString(4),r.GetInt32(5),
@@ -488,3 +519,4 @@ public sealed partial class EnterpriseInventoryStore
             job.Pending==0?"Finished. Review unavailable, skipped and partial devices.":"Stopped; pending targets retained.");
     }
 }
+
