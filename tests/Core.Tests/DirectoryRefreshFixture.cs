@@ -78,6 +78,29 @@ internal static class DirectoryRefreshFixture
         }
         authenticationStopped=DirectoryAccess.CheckScopeAsync(sweepTargets,AuthBatch,_=>observations++).GetAwaiter().GetResult();
         check(authenticationStopped&&batches.SequenceEqual(new[]{50})&&observations==1,"credential failure stops later scope batches");
+        var exportFolder=Path.Combine(Path.GetTempPath(),"lenovo-roster-export-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(exportFolder);
+        try
+        {
+            string output=Path.Combine(exportFolder,"roster.json");
+            JsonReportExport.WriteNew(output,Report(all));
+            using(var input=File.OpenRead(output))
+            {
+                var decoded=System.Text.Json.JsonSerializer.Deserialize<DirectoryInventoryReport>(input,Codec.Json);
+                check(decoded?.Computers?.Length==100000&&decoded.Computers[0]==all[0]&&decoded.Computers[^1]==all[^1],
+                    "100k JSON report round trips the complete AD roster");
+            }
+            long length=new FileInfo(output).Length;
+            bool refused=false;
+            try{JsonReportExport.WriteNew(output,Report());}catch(IOException){refused=true;}
+            check(refused&&new FileInfo(output).Length==length,"JSON export refuses to replace an existing report");
+            string failed=Path.Combine(exportFolder,"failed.json");
+            bool failure=false;
+            try{JsonReportExport.WriteNew(failed,new{Unsupported=(Action)(()=>{})});}catch(NotSupportedException){failure=true;}
+            check(failure&&!File.Exists(failed)&&Directory.GetFiles(exportFolder).SequenceEqual(new[]{output}),
+                "failed JSON serialization leaves neither a partial report nor staging file");
+        }
+        finally{Directory.Delete(exportFolder,true);}
         var cache=DirectoryRosterRefresh.Capture(scope,Report(all))!;
         var same=cache.Reconcile(scope,Report(all.Select(Key).ToArray()),_=>throw new Exception("unexpected detail read"));
         check(same?.Computers?.Length==100000&&same.Computers[0]==all[0],"unchanged 100k AD roster needs no detail queries");
