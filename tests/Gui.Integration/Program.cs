@@ -1002,6 +1002,16 @@ internal static class Program
             check.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             WaitFor(()=>probes.Count==101&&refresh.IsEnabled,"explicit status check");
             Assert(reads==0&&loads==2,"explicit status check still never reads BIOS settings");
+            var matching=Find<Button>("CheckMatchingRosterStatus");
+            access.SelectedItem="Not checked";Pump();
+            Assert(grid.Items.Count==3&&matching.IsEnabled,"unobserved accounts beyond first page are selectable");
+            matching.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            WaitFor(()=>probes.Count==104&&refresh.IsEnabled,"explicit filtered check covers former hidden page");
+            Assert(grid.Items.Count==0&&reads==0,"matching check updates observations and refreshes filter");
+            access.SelectedItem="All statuses";Pump();
+            matching.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            WaitFor(()=>probes.Count==156&&refresh.IsEnabled,"explicit scope check crosses two pages");
+            Assert(reads==0&&loads==2&&!probes.Contains("pc04.example.invalid"),"scope check skips disabled accounts without BIOS reads or LDAP refresh");
             Console.WriteLine("PASS: automatic AD roster, local filters, bounded page checks and explicit BIOS read separation.");
         }
         finally{WaitFor(()=>FindIdle(window),"directory fixture cleanup");window.Close();}
