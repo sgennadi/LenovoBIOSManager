@@ -62,6 +62,9 @@ internal sealed class DirectoryInventoryView:UserControl
 {
     private readonly TextBox controller=new(){Text="auto"},prefix=new(),baseDn=new(),host=new(){MaxLength=253},
         filter=new(){MinWidth=150,MaxLength=256};
+    private readonly TextBox pageInput=new(){Width=48,MaxLength=6,VerticalContentAlignment=VerticalAlignment.Center,HorizontalContentAlignment=HorizontalAlignment.Center};
+    private readonly TextBlock pageTotal=new(){VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(4,0,0,0)};
+    private readonly Button pageGo=MakeButton("Go");
     private readonly ComboBox osFilter=new(){MinWidth=110,ItemsSource=new[]{"All OS","Windows 11","Windows 10","Windows Server","Windows","Linux"},SelectedIndex=0},
         accountFilter=new(){MinWidth=100,ItemsSource=new[]{"All accounts","Enabled","Disabled","Unknown"},SelectedIndex=0},
         activityFilter=new(){MinWidth=120,ItemsSource=DirectoryInventoryPolicy.ActivityFilters(),SelectedIndex=0},
@@ -215,7 +218,15 @@ internal sealed class DirectoryInventoryView:UserControl
         checkMatching.ToolTip="Read-only WMI access check for all eligible matches at start, not just this page. Stop check cancels queued targets. No BIOS settings are read.";
         SetId(rosterInfo,"RosterInfo","Directory list summary");
         SetId(checkInfo,"CheckInfo","Access check summary");
-        foreach(var b in new[]{previous,next,check,checkMatching})paging.Children.Add(b);
+        paging.Children.Add(previous);paging.Children.Add(next);
+        SetId(pageInput,"RosterPageNumber","Page number");
+        SetId(pageGo,"GoToRosterPage","Go to page");
+        pageGo.ToolTip="Jump to a page in the current filtered AD list.";
+        var directPage=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(4,0,4,4)};
+        directPage.Children.Add(new TextBlock{Text="Page",VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,4,0)});
+        directPage.Children.Add(pageInput);directPage.Children.Add(pageTotal);directPage.Children.Add(pageGo);
+        paging.Children.Add(directPage);
+        paging.Children.Add(check);paging.Children.Add(checkMatching);
         paging.Children.Add(autoCheck);
         SetId(autoRead,"AutoReadBios","Read BIOS automatically when selecting one computer");
         paging.Children.Add(autoRead);filters.Children.Add(paging);
@@ -364,6 +375,12 @@ internal sealed class DirectoryInventoryView:UserControl
         foreach(var picker in new[]{osFilter,accountFilter,accessFilter,manufacturerFilter,activityFilter})picker.SelectionChanged+=(_,_)=>FilterChanged();
         previous.Click+=async(_,_)=>{if(previous.IsEnabled){page--;RenderPage();await AutoCheckAsync();}};
         next.Click+=async(_,_)=>{if(next.IsEnabled){page++;RenderPage();await AutoCheckAsync();}};
+        pageInput.TextChanged+=(_,_)=>UpdatePageJump();
+        pageGo.Click+=async(_,_)=>await GoToPageAsync();
+        pageInput.KeyDown+=async(_,e)=>{
+            if(e.Key!=System.Windows.Input.Key.Enter)return;
+            e.Handled=true;await GoToPageAsync();
+        };
         check.Click+=async(_,_)=>{
             if(Checking){checkCancellation?.Cancel();checkInfo.Text="Stopping queued checks; active WMI calls must return.";Update();return;}
             await CheckCurrentPageAsync(false);
@@ -471,7 +488,8 @@ internal sealed class DirectoryInventoryView:UserControl
         discover.IsEnabled=browse.IsEnabled=idle&&validController;
         search.IsEnabled=idle&&validController&&(prefix.Text.Trim().Length==0||DirectoryInventoryPolicy.ValidPrefix(prefix.Text.Trim()));
         previous.IsEnabled=idle&&page>0;
-        next.IsEnabled=idle&&(page+1)*DirectoryInventoryPolicy.RosterViewPageSize<filteredCount;
+        next.IsEnabled=idle&&page+1<PageCount;
+        UpdatePageJump();
         check.IsEnabled=!busy&&(Checking?checkCancellation?.IsCancellationRequested==false:EligiblePage().Length>0);
         checkMatching.IsEnabled=idle&&directory is {Status:"Complete",Domain:not null}&&filteredCount>0;
         string checkLabel=Checking?"Stop check":"Check status";
@@ -514,6 +532,25 @@ internal sealed class DirectoryInventoryView:UserControl
     }
     private DirectoryComputerView[] EligiblePage()=>directory?.Domain is string domain?
         pageRows.Where(row=>DirectoryAccess.Eligible(row.Computer,domain)).ToArray():[];
+    private int PageCount=>filteredCount==0?0:(filteredCount-1)/DirectoryInventoryPolicy.RosterViewPageSize+1;
+    private bool TryPage(out int index)
+    {
+        index=-1;
+        if(!int.TryParse(pageInput.Text.Trim(),System.Globalization.NumberStyles.None,
+            System.Globalization.CultureInfo.InvariantCulture,out int requested)||requested<1||requested>PageCount)return false;
+        index=requested-1;
+        return true;
+    }
+    private void UpdatePageJump()
+    {
+        pageInput.IsEnabled=!busy&&!Checking&&!closed&&PageCount>1;
+        pageGo.IsEnabled=pageInput.IsEnabled&&TryPage(out int index)&&index!=page;
+    }
+    private async Task GoToPageAsync()
+    {
+        if(!pageGo.IsEnabled||busy||Checking||closed||!TryPage(out int destination)||destination==page)return;
+        page=destination;RenderPage();await AutoCheckAsync();
+    }
     private void FilterChanged(){page=0;RenderPage();}
     private DirectoryComputerView[] FilteredRoster()
     {
@@ -535,7 +572,9 @@ internal sealed class DirectoryInventoryView:UserControl
         CancelSelectionRead();
         var filtered=FilteredRoster();
         filteredCount=filtered.Length;
-        page=Math.Clamp(page,0,Math.Max(0,(filteredCount-1)/DirectoryInventoryPolicy.RosterViewPageSize));
+        page=Math.Clamp(page,0,Math.Max(0,PageCount-1));
+        pageTotal.Text="of "+PageCount.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        pageInput.Text=PageCount==0?"":(page+1).ToString(System.Globalization.CultureInfo.InvariantCulture);
         pageRows=filtered.Skip(page*DirectoryInventoryPolicy.RosterViewPageSize).Take(DirectoryInventoryPolicy.RosterViewPageSize).ToArray();
         synchronizingSelection=true;
         try
@@ -683,24 +722,35 @@ internal sealed class DirectoryInventoryView:UserControl
         ClearDirectory();
         try
         {
-            var result=await Task.Run(()=>listComputers(dc,p,dn));
+            // Construct plain view models and derive initial counters off the WPF
+            // dispatcher. Publish only the completed snapshot on the UI thread.
+            var (result,prepared)=await Task.Run(()=>{
+                var report=listComputers(dc,p,dn);
+                return (report,PrepareDirectory(report));
+            });
             if(result.Status is "Complete" or "Partial"&&result.Controller is string selected&&DirectoryInventoryPolicy.ValidFqdn(selected))
             {
                 updatingScope=true;
                 try{controller.Text=selected;}
                 finally{updatingScope=false;}
             }
-            PresentDirectory(result);
+            PresentDirectory(result,prepared);
         }
         catch(Exception ex){status.Text=ex.GetType().Name+": "+RemoteWmiDiagnostics.SingleLine(ex.Message);}
         finally{busy=false;Update();}
         await AutoCheckAsync();
     }
-    internal void PresentDirectory(DirectoryInventoryReport result)
+    private static (DirectoryComputerView[] Rows,RosterAccessCounts Counts) PrepareDirectory(DirectoryInventoryReport result)
     {
-        directory=result;roster=(result.Computers??[]).Select(item=>new DirectoryComputerView(item,result.Domain)).ToArray();
+        var rows=(result.Computers??[]).Select(item=>new DirectoryComputerView(item,result.Domain)).ToArray();
+        return (rows,RosterAccessCounts.From(rows.Select(row=>row.Access)));
+    }
+    internal void PresentDirectory(DirectoryInventoryReport result)=>PresentDirectory(result,PrepareDirectory(result));
+    private void PresentDirectory(DirectoryInventoryReport result,(DirectoryComputerView[] Rows,RosterAccessCounts Counts) prepared)
+    {
+        directory=result;roster=prepared.Rows;
         staticFilter.Clear();
-        accessCounts=RosterAccessCounts.From(roster.Select(row=>row.Access));
+        accessCounts=prepared.Counts;
         page=0;ShowReport(result);status.Text=result.Status+": "+result.Message;
         checkInfo.Text="Status checks do not read BIOS settings; No response is not proof a computer is offline.";
         RenderPage();
