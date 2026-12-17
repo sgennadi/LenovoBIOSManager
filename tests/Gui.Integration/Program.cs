@@ -994,6 +994,20 @@ internal static class Program
             Assert(grid.Items.Count==3&&previous.IsEnabled&&reads==0,"next page uses remaining directory records");
             previous.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
             Assert(probes.Count==52&&refresh.IsEnabled,"returning to checked page does not repeat access check");
+            var pageNumber=Find<TextBox>("RosterPageNumber");var go=Find<Button>("GoToRosterPage");
+            Assert(pageNumber.Text=="1"&&pageNumber.IsEnabled&&!go.IsEnabled,"current page is synchronized");
+            pageNumber.Text="0";Pump();Assert(!go.IsEnabled,"zero page rejected");
+            pageNumber.Text="3";Pump();Assert(!go.IsEnabled,"page outside filtered results rejected");
+            pageNumber.Text="2";Pump();Assert(go.IsEnabled,"valid page jump enabled");
+            go.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
+            WaitFor(()=>grid.Items.Count==3&&refresh.IsEnabled,"jump to second page");
+            Assert(pageNumber.Text=="2"&&probes.Count==52&&reads==0,"jump uses cached observations without BIOS read");
+            pageNumber.Text="1";Pump();go.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
+            Assert(grid.Items.Count==50&&pageNumber.Text=="1"&&probes.Count==52,"jump returns directly to first page");
+            search.Text="missing-computer";Pump();
+            Assert(grid.Items.Count==0&&pageNumber.Text==""&&!pageNumber.IsEnabled&&!go.IsEnabled,"empty filter disables page navigation");
+            search.Clear();Pump();
+            Assert(pageNumber.Text=="1"&&pageNumber.IsEnabled,"filter reset restores page navigation");
             auto.IsChecked=false;Pump();
             refresh.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             WaitFor(()=>loads==2&&refresh.IsEnabled,"manual refresh with auto-check disabled");
@@ -1012,6 +1026,17 @@ internal static class Program
             matching.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             WaitFor(()=>probes.Count==156&&refresh.IsEnabled,"explicit scope check crosses two pages");
             Assert(reads==0&&loads==2&&!probes.Contains("pc04.example.invalid"),"scope check skips disabled accounts without BIOS reads or LDAP refresh");
+            var large=Enumerable.Range(1,100000).Select(i=>new DirectoryComputer($"PC{i:D6}",$"pc{i:D6}.example.invalid",
+                $"CN=PC{i:D6},DC=example,DC=invalid","Windows 11",true)).ToArray();
+            window.PresentDirectory(new("Complete","Synthetic large roster","dc.example.invalid","example.invalid","DC=example,DC=invalid",large));
+            Pump();
+            pageNumber.Text="2001";Pump();Assert(!go.IsEnabled,"large roster rejects an out-of-range page");
+            pageNumber.Text="2000";Pump();Assert(go.IsEnabled,"large roster supports direct final page");
+            go.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
+            Assert(grid.Items.Count==50&&pageNumber.Text=="2000"&&
+                ((DirectoryComputerView)grid.Items[0]).Name=="PC099951"&&
+                ((DirectoryComputerView)grid.Items[49]).Name=="PC100000"&&probes.Count==156&&reads==0,
+                "100k directory roster jumps directly to the final page without network calls");
             Console.WriteLine("PASS: automatic AD roster, local filters, bounded page checks and explicit BIOS read separation.");
         }
         finally{WaitFor(()=>FindIdle(window),"directory fixture cleanup");window.Close();}
