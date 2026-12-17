@@ -183,7 +183,9 @@ internal static class Program
             $"CN=pc{i:D4},{scope}","Windows 11",true){ObjectGuid=Guid.NewGuid()}).ToArray();
         var roster=new DirectoryInventoryReport("Complete","Fixture","dc.example.invalid",domain,scope,accounts);
         using var gate=new ManualResetEventSlim(false);
-        int calls=0,round=0;
+        using var pageEntered=new ManualResetEventSlim(false);
+        using var pageRelease=new ManualResetEventSlim(false);
+        int calls=0,round=0,blockPage=0;
         var window=new EnterpriseInventoryWindow(roster,"",accounts.Select(c=>c.DnsHostName).ToArray(),store,owner,
             (id,parallel,updates,token)=>{
                 int attempt=Interlocked.Increment(ref round);
@@ -193,7 +195,15 @@ internal static class Program
                     if(attempt<=2&&target==accounts[^1].DnsHostName)return new("Unavailable","Fixture",target);
                     return new("Complete","Fixture",target,new Inventory("LENOVO","Fixture",target.Split('.')[0],0,[],[],[],DateTimeOffset.UtcNow));
                 },parallel,updates,token);
-            },(id,token)=>Task.FromResult(store.CreateRetry(id,roster,owner))){ShowActivated=false,ShowInTaskbar=false};
+            },(id,token)=>Task.FromResult(store.CreateRetry(id,roster,owner)),
+            (id,offset,filter)=>{
+                if(Interlocked.Exchange(ref blockPage,0)==1)
+                {
+                    pageEntered.Set();
+                    if(!pageRelease.Wait(TimeSpan.FromSeconds(10)))throw new TimeoutException("Page fixture gate");
+                }
+                return store.ReadPage(id,owner,domain,scope,"",offset,100,filter);
+            }){ShowActivated=false,ShowInTaskbar=false};
         IEnumerable<T> Descendants<T>(DependencyObject root) where T:DependencyObject
         {
             for(int i=0;i<VisualTreeHelper.GetChildrenCount(root);i++)
@@ -213,6 +223,8 @@ internal static class Program
             var grid=Find<DataGrid>("EnterpriseResults");
             var retry=Find<Button>("EnterpriseRetry");
             var dashboard=Find<Button>("EnterpriseDashboard");
+            var filter=Find<ComboBox>("EnterpriseFilter");
+            WaitFor(()=>create.IsEnabled,"initial saved inventory list");
             Assert(create.IsEnabled&&!start.IsEnabled&&!retry.IsEnabled&&!dashboard.IsEnabled&&calls==0,"enterprise window starts with no LDAP or WMI call");
             create.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             WaitFor(()=>start.IsEnabled,"new persistent GUI inventory job");
@@ -226,19 +238,31 @@ internal static class Program
             Assert(saved.Processed>=1&&saved.Processed<=8&&saved.Pending>0&&progress.Value==saved.Processed,
                 "enterprise GUI pauses active batch and displays committed checkpoint");
             start.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            WaitFor(()=>progress.Value==301&&!pause.IsEnabled,"enterprise GUI resumes remaining targets");
+            WaitFor(()=>progress.Value==301&&filter.IsEnabled,"enterprise GUI resumes remaining targets");
             Assert(store.Get(saved.Id).Pending==0&&calls==301&&round==2,
                 "enterprise GUI resume reads each committed target exactly once");
-            var next=Find<Button>("EnterpriseNext");next.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
+            var next=Find<Button>("EnterpriseNext");
+            Interlocked.Exchange(ref blockPage,1);
+            next.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            WaitFor(()=>pageEntered.IsSet,"background result page entered");
+            Assert(!filter.IsEnabled&&!next.IsEnabled&&grid.Items.Count==0&&calls==301,
+                "dispatcher remains responsive during blocked SQLite page; old results and navigation are unavailable");
+            pageRelease.Set();
+            WaitFor(()=>filter.IsEnabled&&grid.Items.Count==100,"second result page");
             Assert(grid.Items.Count==100&&((EnterpriseInventoryRow)grid.Items[0]).Target==accounts[100].DnsHostName,
                 "enterprise result paging queries SQLite rather than binding entire fleet");
-            var filter=Find<ComboBox>("EnterpriseFilter");
-            filter.SelectedItem=EnterpriseInventoryFilter.Pending;Pump();
+            pageRelease.Reset();pageEntered.Reset();Interlocked.Exchange(ref blockPage,1);
+            filter.SelectedItem=EnterpriseInventoryFilter.Complete;
+            WaitFor(()=>pageEntered.IsSet,"background filtered page entered");
+            // Synthetic selection supersedes the blocked query before its result returns.
+            filter.SelectedItem=EnterpriseInventoryFilter.Pending;
+            pageRelease.Set();
+            WaitFor(()=>filter.IsEnabled&&grid.Items.Count==0,"latest filter wins over stale result");
             Assert(grid.Items.Count==0&&!next.IsEnabled,"finished job pending filter has no rows or next page");
-            filter.SelectedItem=EnterpriseInventoryFilter.Complete;Pump();
+            filter.SelectedItem=EnterpriseInventoryFilter.Complete;WaitFor(()=>filter.IsEnabled&&grid.Items.Count==100,"complete results");
             Assert(grid.Items.Count==100&&((EnterpriseInventoryRow)grid.Items[0]).Target==accounts[0].DnsHostName&&next.IsEnabled,
                 "result filter resets page and returns only matching persisted rows");
-            filter.SelectedItem=EnterpriseInventoryFilter.Review;Pump();
+            filter.SelectedItem=EnterpriseInventoryFilter.Review;WaitFor(()=>filter.IsEnabled&&grid.Items.Count==1,"review results");
             Assert(grid.Items.Count==1&&!next.IsEnabled&&retry.IsEnabled&&
                 ((EnterpriseInventoryRow)grid.Items[0]).Target==accounts[^1].DnsHostName,
                 "review filter isolates the unavailable target");
@@ -262,7 +286,7 @@ internal static class Program
             WaitFor(()=>groups.IsEnabled&&stats.Items.Count==1,"firmware baseline summary");
             Assert(!back.IsEnabled&&!forward.IsEnabled&&calls==301,"switching views resets paging and uses saved data");
             report.Close();Pump();
-            filter.SelectedItem=EnterpriseInventoryFilter.All;Pump();
+            filter.SelectedItem=EnterpriseInventoryFilter.All;WaitFor(()=>filter.IsEnabled&&grid.Items.Count==100,"all results");
             Assert(grid.Items.Count==100&&next.IsEnabled,"all filter restores paged inventory");
             retry.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             WaitFor(()=>start.IsEnabled&&progress.Maximum==1,"retry job created");
@@ -270,7 +294,7 @@ internal static class Program
             Assert(calls==301&&retryJob.Total==1&&retryJob.Pending==1&&!retry.IsEnabled&&store.Get(saved.Id).Other==1,
                 "retry creates a fresh job without scanning or changing previous observations");
             start.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            WaitFor(()=>progress.Value==1&&!pause.IsEnabled,"retry job finished");
+            WaitFor(()=>progress.Value==1&&filter.IsEnabled,"retry job finished");
             Assert(calls==302&&store.Get(retryJob.Id).Complete==1&&store.Get(saved.Id).Other==1&&!retry.IsEnabled,
                 "retry reads only the unavailable computer and retains previous results");
             var history=Find<Button>("EnterpriseHistory");
@@ -308,7 +332,7 @@ internal static class Program
         }
         finally
         {
-            gate.Set();Pump();window.Close();
+            gate.Set();pageRelease.Set();Pump();window.Close();
             Directory.Delete(folder,true);
         }
     }
@@ -1255,3 +1279,4 @@ internal static class Program
         Console.WriteLine("PASS: "+label);
     }
 }
+

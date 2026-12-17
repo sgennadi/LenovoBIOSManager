@@ -73,6 +73,18 @@ internal static class EnterpriseInventoryFixture
                 reopened.Rows(job.Id,0,100,EnterpriseInventoryFilter.Pending).Length==0&&
                 reopened.Rows(job.Id,2398,100,EnterpriseInventoryFilter.Complete).Single().Target==rows[2398].DnsHostName,
                 "status filters return all matching rows across pages and respect empty results");
+            var reviewPage=reopened.ReadPage(job.Id,owner,domain,scope,"",100,100,EnterpriseInventoryFilter.Review);
+            var emptyPage=reopened.ReadPage(job.Id,owner,domain,scope,"",100,100,EnterpriseInventoryFilter.Pending);
+            check(reviewPage.Job==final.Job&&reviewPage.Offset==0&&reviewPage.Rows.SequenceEqual(tail)&&!reviewPage.CanRetry&&
+                emptyPage.Offset==0&&emptyPage.Job.Pending==0&&emptyPage.Rows.Length==0,
+                "authorized page reads consistent counters, filtered rows and eligibility, clamping a vanished page");
+            int deniedPages=0;
+            foreach(var (who,where,baseDn,prefixValue) in new[]{
+                (other,domain,scope,""),(owner,"other.invalid",scope,""),
+                (owner,domain,"OU=Other,"+scope,""),(owner,domain,scope,"other")})
+                try{reopened.ReadPage(job.Id,who,where,baseDn,prefixValue);}
+                catch(UnauthorizedAccessException){deniedPages++;}
+            check(deniedPages==4,"page snapshot denies a different operator, domain, OU or prefix");
             var sample=reopened.Create(roster,"",owner,rows.Take(7).Select(r=>r.DnsHostName));
             var empty=reopened.Dashboard(sample.Id,owner,EnterpriseDashboardGroup.Firmware);
             check(empty.TotalGroups==0&&empty.IncludedDevices==0&&empty.Rows.Length==0&&empty.FirstCheckedUtc==null&&
@@ -133,6 +145,8 @@ internal static class EnterpriseInventoryFixture
             var retryRoster=roster with{Computers=rows.Select((r,i)=>i==2?r with{Enabled=false}:
                 i==3?r with{ObjectGuid=Guid.NewGuid()}:r).ToArray()};
             check(reopened.HasRetryCandidates(retrySource.Id,owner),"finished job has retryable observations");
+            check(reopened.ReadPage(retrySource.Id,owner,domain,scope,"").CanRetry,
+                "page snapshot retains existing retry eligibility for an authorized finished job");
             blocked=false;
             try{reopened.CreateRetry(retrySource.Id,retryRoster,other);}catch(UnauthorizedAccessException){blocked=true;}
             check(blocked,"retry requires original operator");
@@ -171,6 +185,10 @@ internal static class EnterpriseInventoryFixture
             var large=reopened.Create(largeRoster,"large",owner,largeRows.Select(r=>r.DnsHostName));
             check(large.Total==100000&&large.Pending==100000&&reopened.Rows(large.Id,99999,1).Single().Target==largeRows[^1].DnsHostName,
                 "SQLite stores and pages 100,000 distinct authorized AD objects");
+            var lastPage=reopened.ReadPage(large.Id,owner,domain,scope,"large",99900,100,EnterpriseInventoryFilter.Pending);
+            check(lastPage.Job.Pending==100000&&lastPage.Offset==99900&&lastPage.Rows.Length==100&&
+                lastPage.Rows[0].Target==largeRows[99900].DnsHostName&&lastPage.Rows[^1].Target==largeRows[^1].DnsHostName&&!lastPage.CanRetry,
+                "authorized snapshot reads the 1000th page of 100,000 pending targets without binding the fleet");
             var summary=reopened.Dashboard(large.Id,owner,EnterpriseDashboardGroup.Status);
             check(summary.IncludedDevices==100000&&summary.Rows.Single()==new EnterpriseDashboardRow("Pending","",100000),
                 "dashboard counts all 100,000 targets before inventory without loading them into the GUI");
@@ -334,3 +352,4 @@ internal static class EnterpriseInventoryFixture
         finally{Directory.Delete(folder,true);}
     }
 }
+

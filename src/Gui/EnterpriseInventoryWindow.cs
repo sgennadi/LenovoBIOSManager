@@ -15,6 +15,7 @@ internal sealed class EnterpriseInventoryWindow:Window
     private readonly EnterpriseInventoryStore store;
     private readonly Func<Guid,int,IProgress<EnterpriseInventoryProgress>?,CancellationToken,Task<EnterpriseInventoryProgress>> runJob;
     private readonly Func<Guid,CancellationToken,Task<EnterpriseInventoryJob>> retryJob;
+    private readonly Func<Guid,int,EnterpriseInventoryFilter,EnterpriseInventoryPage> readPage;
     private readonly ComboBox jobs=new(){MinWidth=240,DisplayMemberPath="CreatedUtc"};
     private readonly ComboBox degree=new(){Width=60,ItemsSource=new[]{1,2,4,8},SelectedItem=4};
     private readonly ComboBox filter=new(){MinWidth=125,ItemsSource=Enum.GetValues<EnterpriseInventoryFilter>(),SelectedItem=EnterpriseInventoryFilter.All};
@@ -30,7 +31,8 @@ internal sealed class EnterpriseInventoryWindow:Window
     private readonly Button dashboard=ButtonFor("Fleet dashboard");
     private EnterpriseFirmwareDashboardWindow? dashboardWindow;
     private EnterpriseBiosHistoryWindow? historyWindow;
-    private bool loading;
+    private bool loading=true,reading,refreshAgain,closed,initialized,canPause,pageValid,retryEligible;
+    private Task? pageLoad;
     private const int PageSize=100;
     private int offset;
     private EnterpriseInventoryJob? selected;
@@ -38,7 +40,8 @@ internal sealed class EnterpriseInventoryWindow:Window
     internal EnterpriseInventoryWindow(DirectoryInventoryReport roster,string prefix,string[] targets,
         EnterpriseInventoryStore? fixtureStore=null,string? fixtureOwner=null,
         Func<Guid,int,IProgress<EnterpriseInventoryProgress>?,CancellationToken,Task<EnterpriseInventoryProgress>>? fixtureRun=null,
-        Func<Guid,CancellationToken,Task<EnterpriseInventoryJob>>? fixtureRetry=null)
+        Func<Guid,CancellationToken,Task<EnterpriseInventoryJob>>? fixtureRetry=null,
+        Func<Guid,int,EnterpriseInventoryFilter,EnterpriseInventoryPage>? fixturePage=null)
     {
         this.roster=roster;this.prefix=prefix;this.targets=targets.ToArray();
         EnterpriseInventoryStore.AuthorizedTargets(roster);
@@ -46,6 +49,7 @@ internal sealed class EnterpriseInventoryWindow:Window
         store=fixtureStore??RemoteBiosInventory.OpenEnterpriseStore();
         runJob=fixtureRun??((id,parallel,updates,token)=>RemoteBiosInventory.RunEnterpriseAsync(store,id,roster.Controller??"auto",parallel,updates,token));
         retryJob=fixtureRetry??((id,token)=>RemoteBiosInventory.RetryEnterpriseAsync(store,id,roster.Controller??"auto",token));
+        readPage=fixturePage??((id,offset,active)=>store.ReadPage(id,ownerKey,roster.Domain!,roster.BaseDn!,prefix,offset,PageSize,active));
         Title="Fleet inventory jobs | "+UiBrand.Version;Icon=UiBrand.Icon;Width=1040;Height=700;MinWidth=600;MinHeight=420;
         WindowStartupLocation=WindowStartupLocation.CenterOwner;UseLayoutRounding=true;FontSize=13;
         var root=new Grid{Margin=new Thickness(14)};
@@ -80,8 +84,8 @@ internal sealed class EnterpriseInventoryWindow:Window
             (results,"EnterpriseResults"),(progress,"EnterpriseProgress"),(status,"EnterpriseStatus"),
             (previous,"EnterprisePrevious"),(next,"EnterpriseNext"),(filter,"EnterpriseFilter"),(retry,"EnterpriseRetry"),(history,"EnterpriseHistory"),(dashboard,"EnterpriseDashboard")})
             System.Windows.Automation.AutomationProperties.SetAutomationId(element,id);
-        jobs.SelectionChanged+=(_,_)=>{if(loading)return;offset=0;selected=jobs.SelectedItem as EnterpriseInventoryJob;RefreshRows();};
-        filter.SelectionChanged+=(_,_)=>{offset=0;RefreshRows();};
+        jobs.SelectionChanged+=async(_,_)=>{if(loading)return;offset=0;selected=jobs.SelectedItem as EnterpriseInventoryJob;pageValid=false;await RequestRows();};
+        filter.SelectionChanged+=async(_,_)=>{if(loading)return;offset=0;pageValid=false;await RequestRows();};
         create.Click+=async(_,_)=>await CreateAsync();
         start.Click+=async(_,_)=>await RunAsync();
         retry.Click+=async(_,_)=>await RetryAsync();
@@ -91,68 +95,120 @@ internal sealed class EnterpriseInventoryWindow:Window
         results.SelectionChanged+=(_,_)=>UpdateHistoryButton();
         history.ToolTip="View previous saved observations for the selected AD identity.";
         results.SelectionMode=DataGridSelectionMode.Single;
-        pause.Click+=(_,_)=>{operation?.Cancel();pause.IsEnabled=false;status.Text="Pausing after active WMI requests return; checkpoints will be saved.";};
-        previous.Click+=(_,_)=>{offset=Math.Max(0,offset-PageSize);RefreshRows();};
-        next.Click+=(_,_)=>{offset+=PageSize;RefreshRows();};
+        pause.Click+=(_,_)=>{if(!pause.IsEnabled)return;operation?.Cancel();pause.IsEnabled=false;status.Text="Pausing after active WMI requests return; checkpoints will be saved.";};
+        previous.Click+=async(_,_)=>{if(!previous.IsEnabled)return;offset=Math.Max(0,offset-PageSize);pageValid=false;await RequestRows();};
+        next.Click+=async(_,_)=>{if(!next.IsEnabled)return;offset+=PageSize;pageValid=false;await RequestRows();};
         close.Click+=(_,_)=>Close();
         Closing+=(_,e)=>{if(operation is not null){e.Cancel=true;status.Text="Pause and allow active requests to finish before closing."; }};
-        ReloadJobs(null);
-        status.Text="Create a job from all eligible filtered computers, or select a saved job for this AD scope.";
+        Closed+=(_,_)=>closed=true;
+        status.Text="Reading saved jobs…";
+        Update();
+        Loaded+=async(_,_)=>{
+            if(initialized)return;
+            initialized=true;
+            try
+            {
+                await ReloadJobsAsync(null);
+                if(!closed&&pageValid)status.Text="Create a job from all eligible filtered computers, or select a saved job for this AD scope.";
+            }
+            catch(Exception ex){if(!closed)status.Text="Cannot load saved jobs: "+RemoteWmiDiagnostics.SingleLine(ex.Message);}
+        };
     }
     private static Button ButtonFor(string label)=>new(){Content=label,MinHeight=28,Padding=new Thickness(10,4,10,4),Margin=new Thickness(5,0,0,4)};
     private void Column(string title,string property,double weight)=>results.Columns.Add(new DataGridTextColumn{
         Header=title,Binding=new Binding(property),Width=new DataGridLength(weight,DataGridLengthUnitType.Star)});
-    private void ReloadJobs(Guid? id)
+    private async Task ReloadJobsAsync(Guid? id)
     {
-        loading=true;
+        loading=true;pageValid=false;Update();
+        results.ItemsSource=null;summary.Text="Reading saved jobs…";
         try
         {
-            var list=store.List(ownerKey,roster.Domain!,roster.BaseDn!,prefix);
+            var list=await Task.Run(()=>store.List(ownerKey,roster.Domain!,roster.BaseDn!,prefix));
+            if(closed)return;
             jobs.ItemsSource=list;
             selected=id is Guid key?list.FirstOrDefault(j=>j.Id==key):list.FirstOrDefault();
             jobs.SelectedItem=selected;
+            offset=0;
+            await RequestRows();
         }
-        finally{loading=false;}
-        offset=0;RefreshRows();
-    }
-    private void RefreshRows()
-    {
-        if(selected is not null)
+        catch
         {
-            selected=store.Get(selected.Id);
-            int count=selected.Count(ActiveFilter);
-            offset=Math.Clamp(offset,0,Math.Max(0,(count-1)/PageSize*PageSize));
-            results.ItemsSource=count==0?Array.Empty<EnterpriseInventoryRow>():store.Rows(selected.Id,offset,PageSize,ActiveFilter);
-            string page=count==0?"0 matching":$"{offset+1:N0}–{Math.Min(offset+PageSize,count):N0} of {count:N0} matching";
-            progress.Maximum=Math.Max(1,selected.Total);progress.Value=selected.Processed;
-            summary.Text=$"{selected.Processed:N0}/{selected.Total:N0} processed | {selected.Complete:N0} complete | {selected.NotLenovo:N0} non-Lenovo | {selected.Other:N0} review/skip | {selected.Pending:N0} pending | {page}";
+            if(!closed){jobs.ItemsSource=null;selected=null;pageValid=false;retryEligible=false;
+                results.ItemsSource=null;summary.Text="Saved jobs unavailable.";progress.Maximum=1;progress.Value=0;}
+            throw;
         }
-        else{results.ItemsSource=null;summary.Text="No jobs for this operator and scope.";progress.Maximum=1;progress.Value=0;}
-        Update();
+        finally{loading=false;if(!closed)Update();}
+    }
+
+    // At most one SQLite page read at a time. Checkpoints can arrive faster than
+    // queries complete; coalesce them and always follow with a fresh final page.
+    private Task RequestRows()
+    {
+        if(closed)return Task.CompletedTask;
+        refreshAgain=true;
+        if(pageLoad is {IsCompleted:false})return pageLoad;
+        return pageLoad=RefreshRowsAsync();
+    }
+
+    private async Task RefreshRowsAsync()
+    {
+        reading=true;Update();
+        if(!pageValid){results.ItemsSource=null;summary.Text="Reading saved results…";}
+        try
+        {
+            do
+            {
+                refreshAgain=false;
+                var id=selected?.Id;int requested=offset;var active=ActiveFilter;
+                if(id is null)
+                {
+                    results.ItemsSource=null;summary.Text="No jobs for this operator and scope.";
+                    progress.Maximum=1;progress.Value=0;pageValid=true;retryEligible=false;
+                    continue;
+                }
+                try
+                {
+                    var snapshot=await Task.Run(()=>readPage(id.Value,requested,active));
+                    if(closed)return;
+                    if(selected?.Id!=id||ActiveFilter!=active||offset!=requested)continue;
+                    selected=snapshot.Job;offset=snapshot.Offset;retryEligible=snapshot.CanRetry;pageValid=true;
+                    results.ItemsSource=snapshot.Rows;
+                    int count=selected.Count(active);
+                    string page=count==0?"0 matching":$"{offset+1:N0}–{Math.Min(offset+PageSize,count):N0} of {count:N0} matching";
+                    progress.Maximum=Math.Max(1,selected.Total);progress.Value=selected.Processed;
+                    summary.Text=$"{selected.Processed:N0}/{selected.Total:N0} processed | {selected.Complete:N0} complete | {selected.NotLenovo:N0} non-Lenovo | {selected.Other:N0} review/skip | {selected.Pending:N0} pending | {page}";
+                }
+                catch(Exception ex)
+                {
+                    if(closed)return;
+                    if(selected?.Id!=id||ActiveFilter!=active||offset!=requested)continue;
+                    pageValid=false;retryEligible=false;results.ItemsSource=null;
+                    summary.Text="Saved results unavailable: "+RemoteWmiDiagnostics.SingleLine(ex.Message);
+                    progress.Maximum=1;progress.Value=0;
+                }
+            }while(refreshAgain&&!closed);
+        }
+        finally{reading=false;if(!closed)Update();}
     }
     private void Update()
     {
-        bool idle=operation is null;
+        bool idle=operation is null&&!reading&&!loading;
         jobs.IsEnabled=degree.IsEnabled=filter.IsEnabled=idle;
         create.IsEnabled=idle&&targets.Length>0;
-        start.IsEnabled=idle&&selected?.Pending>0;
-        retry.IsEnabled=false;
-        if(idle&&selected is {Pending:0,Other:>0})
-        {
-            try{retry.IsEnabled=store.HasRetryCandidates(selected.Id,ownerKey);}
-            catch(Exception ex){status.Text="Cannot inspect retry eligibility: "+RemoteWmiDiagnostics.SingleLine(ex.Message);}
-        }
-        pause.IsEnabled=!idle&&operation?.IsCancellationRequested==false;
-        previous.IsEnabled=idle&&offset>0;next.IsEnabled=idle&&selected is not null&&offset+PageSize<selected.Count(ActiveFilter);
-        close.IsEnabled=idle;
-        dashboard.IsEnabled=selected is not null;
+        start.IsEnabled=idle&&pageValid&&selected?.Pending>0;
+        retry.IsEnabled=idle&&pageValid&&retryEligible;
+        pause.IsEnabled=canPause&&operation?.IsCancellationRequested==false;
+        previous.IsEnabled=idle&&pageValid&&offset>0;
+        next.IsEnabled=idle&&pageValid&&selected is not null&&offset+PageSize<selected.Count(ActiveFilter);
+        close.IsEnabled=operation is null;
+        dashboard.IsEnabled=pageValid&&selected is not null;
         UpdateHistoryButton();
     }
-    private void UpdateHistoryButton()=>history.IsEnabled=operation is null&&selected is not null&&
+    private void UpdateHistoryButton()=>history.IsEnabled=operation is null&&!reading&&!loading&&pageValid&&selected is not null&&
         results.SelectedItem is EnterpriseInventoryRow {ObjectGuid:Guid guid}&&guid!=Guid.Empty;
     private void ShowDashboard()
     {
-        if(selected is null)return;
+        if(!dashboard.IsEnabled||selected is null)return;
         try
         {
             dashboardWindow?.Close();
@@ -178,13 +234,14 @@ internal sealed class EnterpriseInventoryWindow:Window
     }
     private async Task CreateAsync()
     {
-        if(operation is not null||targets.Length==0)return;
+        if(!create.IsEnabled||operation is not null||targets.Length==0)return;
         using var token=new CancellationTokenSource();
         operation=token;Update();pause.IsEnabled=false;
         try
         {
             var job=await Task.Run(()=>store.Create(roster,prefix,ownerKey,targets));
-            ReloadJobs(job.Id);
+            try{await ReloadJobsAsync(job.Id);}
+            catch(Exception ex){status.Text="Job saved, but the list could not be reloaded: "+RemoteWmiDiagnostics.SingleLine(ex.Message);return;}
             status.Text="Job saved. Select Start / Resume to revalidate AD and begin read-only inventory.";
         }
         catch(Exception ex){status.Text="Job not created: "+RemoteWmiDiagnostics.SingleLine(ex.Message);}
@@ -200,8 +257,10 @@ internal sealed class EnterpriseInventoryWindow:Window
         try
         {
             var job=await Task.Run(()=>retryJob(sourceId,token.Token));
+            loading=true;
             filter.SelectedItem=EnterpriseInventoryFilter.All;
-            ReloadJobs(job.Id);
+            try{await ReloadJobsAsync(job.Id);}
+            catch(Exception ex){status.Text="Retry job saved, but the list could not be reloaded: "+RemoteWmiDiagnostics.SingleLine(ex.Message);return;}
             status.Text=$"Retry job saved: {job.Total:N0} eligible targets. Original results retained. Select Start / Resume.";
         }
         catch(Exception ex){status.Text="Retry job not created: "+RemoteWmiDiagnostics.SingleLine(ex.Message);}
@@ -209,23 +268,29 @@ internal sealed class EnterpriseInventoryWindow:Window
     }
     private async Task RunAsync()
     {
-        if(operation is not null||selected is null||selected.Pending==0||degree.SelectedItem is not int parallel)return;
+        if(!start.IsEnabled||operation is not null||selected is null||selected.Pending==0||degree.SelectedItem is not int parallel)return;
         Guid id=selected.Id;
         using var token=new CancellationTokenSource();
-        operation=token;Update();
+        operation=token;canPause=true;Update();
         status.Text="Revalidating the authenticated AD scope before starting pending reads...";
         var updates=new Progress<EnterpriseInventoryProgress>(value=>{
-            if(!ReferenceEquals(operation,token)||value.Job.Id!=id)return;
-            selected=value.Job;
-            RefreshRows();status.Text=token.IsCancellationRequested?"Pausing; checkpoint saved.":value.Reason;
+            if(!canPause||!ReferenceEquals(operation,token)||value.Job.Id!=id)return;
+            status.Text=token.IsCancellationRequested?"Pausing; checkpoint saved.":value.Reason;
+            _=RequestRows();
         });
         try
         {
             var outcome=await Task.Run(()=>runJob(id,parallel,updates,token.Token));
-            selected=outcome.Job;RefreshRows();status.Text=outcome.Reason;
+            canPause=false;Update();status.Text=outcome.Reason;
         }
         catch(OperationCanceledException){status.Text="Paused before new reads; saved results retained.";}
         catch(Exception ex){status.Text="Job stopped: "+RemoteWmiDiagnostics.SingleLine(ex.Message);}
-        finally{operation=null;Update();}
+        finally
+        {
+            canPause=false;Update();
+            await RequestRows();
+            operation=null;Update();
+        }
     }
 }
+
