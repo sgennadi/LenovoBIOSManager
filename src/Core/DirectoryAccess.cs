@@ -33,6 +33,41 @@ public static class DirectoryAccess
             item.OperatingSystem.Contains(term,StringComparison.OrdinalIgnoreCase)||item.DistinguishedName.Contains(term,StringComparison.OrdinalIgnoreCase);
     }
 
+    // Explicit filtered-roster check: each page uses the existing bounded
+    // workers. Return true when an authentication issue stops the sweep.
+    // The caller owns the credential snapshot for the entire operation.
+    public static async Task<bool> CheckScopeAsync(IEnumerable<string> values,
+        Func<IEnumerable<string>,Action<DirectoryAccessObservation>,CancellationToken,Task> checkPage,
+        Action<DirectoryAccessObservation> report,CancellationToken cancellationToken=default)
+    {
+        if(cancellationToken.IsCancellationRequested)return false;
+        var targets=values.Take(DirectoryInventoryPolicy.MaxRosterComputers+1).ToArray();
+        if(targets.Length>DirectoryInventoryPolicy.MaxRosterComputers||
+            targets.Any(t=>!DirectoryInventoryPolicy.ValidFqdn(t))||
+            targets.Distinct(StringComparer.OrdinalIgnoreCase).Count()!=targets.Length)
+            throw new ArgumentException("Scope checks require a bounded roster of unique computer FQDNs.");
+        using var stop=CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        int authenticationStopped=0;
+        try
+        {
+            foreach(var batch in targets.Chunk(DirectoryInventoryPolicy.RosterViewPageSize))
+            {
+                if(stop.IsCancellationRequested)break;
+                await checkPage(batch,observation=>{
+                    if(observation.State=="Authentication issue"||
+                        observation.Diagnostic?.HResult is int code&&unchecked((uint)code) is (0x8007052E or 0x8009030C))
+                    {
+                        Interlocked.Exchange(ref authenticationStopped,1);
+                        stop.Cancel();
+                    }
+                    report(observation);
+                },stop.Token).ConfigureAwait(false);
+            }
+        }
+        catch(OperationCanceledException) when(stop.IsCancellationRequested){}
+        return Volatile.Read(ref authenticationStopped)!=0;
+    }
+
     // At most one visible page, and seven workers. A cancellation stops
     // queued targets; synchronous WMI calls must finish. Results are advisory.
     public static async Task CheckPageAsync(IEnumerable<string> values,Func<string,DirectoryAccessObservation> probe,
