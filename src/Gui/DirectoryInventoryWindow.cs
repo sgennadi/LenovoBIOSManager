@@ -75,6 +75,7 @@ internal sealed class DirectoryInventoryView:UserControl
     private readonly bool sessionReader;
     private Func<string,string,string?,DirectoryInventoryReport> listComputers;
     private readonly Func<IEnumerable<string>,Action<DirectoryAccessObservation>,CancellationToken,Task> checkPage;
+    private readonly Func<IEnumerable<string>,Action<DirectoryAccessObservation>,CancellationToken,Task<bool>> checkScope;
     private readonly bool autoProbe;
     private bool lastActive;
     internal event Action? ActivityChanged;
@@ -110,7 +111,8 @@ internal sealed class DirectoryInventoryView:UserControl
     private readonly Button search=MakeButton("Refresh AD"),scan=MakeButton("Read BIOS"),
         copy=MakeButton("Copy JSON"),export=MakeButton("Export JSON..."),close=MakeButton("Close"),
         discover=MakeButton("Select DC..."),browse=MakeButton("Select OU..."),compliance=MakeButton("Compliance..."),deployment=MakeButton("Plan deployment..."),firmware=MakeButton("Smart BIOS Update..."),
-        previous=MakeButton("Previous"),next=MakeButton("Next"),check=MakeButton("Check status");
+        previous=MakeButton("Previous"),next=MakeButton("Next"),check=MakeButton("Check status"),
+        checkMatching=MakeButton("Check matching");
     private readonly Button session=MakeButton("Domain Session"),enterprise=MakeButton("Inventory jobs...");
     private readonly MenuItem captureProfileItem=new(){Header="Save Smart Profile..."};
      private string? lastRemoteRequested;
@@ -133,13 +135,15 @@ internal sealed class DirectoryInventoryView:UserControl
 
     internal DirectoryInventoryView(bool autoLoad,bool embedded,string initialController="auto"):
         this(RemoteBiosInventory.ScanManual,ActiveDirectoryInventory.CreateRosterReader(),
-            RemoteBiosInventory.CheckAccessPageAsync,autoLoad,initialController,embedded,true){sessionReader=true;}
+            RemoteBiosInventory.CheckAccessPageAsync,autoLoad,initialController,embedded,true,RemoteBiosInventory.CheckAccessScopeAsync){sessionReader=true;}
     internal DirectoryInventoryView(Func<string,string?,RemoteInventoryReport> scanManual,
         Func<string,string,string?,DirectoryInventoryReport> listComputers,
         Func<IEnumerable<string>,Action<DirectoryAccessObservation>,CancellationToken,Task> checkPage,
-        bool autoLoad,string initialController="auto",bool embedded=false,bool? autoProbe=null)
+        bool autoLoad,string initialController="auto",bool embedded=false,bool? autoProbe=null,
+        Func<IEnumerable<string>,Action<DirectoryAccessObservation>,CancellationToken,Task<bool>>? checkScope=null)
     {
         this.scanManual=scanManual;this.listComputers=listComputers;this.checkPage=checkPage;
+        this.checkScope=checkScope??((targets,report,token)=>DirectoryAccess.CheckScopeAsync(targets,checkPage,report,token));
         this.autoProbe=autoProbe??autoLoad;
         controller.Text=initialController;
         UseLayoutRounding=true;FontSize=13;
@@ -207,9 +211,11 @@ internal sealed class DirectoryInventoryView:UserControl
         SetId(previous,"PreviousRosterPage","Previous page");
         SetId(next,"NextRosterPage","Next page");
         SetId(check,"CheckRosterStatus","Check or stop current page");
+        SetId(checkMatching,"CheckMatchingRosterStatus","Check every eligible computer matching the current filters");
+        checkMatching.ToolTip="Read-only WMI access check for all eligible matches at start, not just this page. Stop check cancels queued targets. No BIOS settings are read.";
         SetId(rosterInfo,"RosterInfo","Directory list summary");
         SetId(checkInfo,"CheckInfo","Access check summary");
-        foreach(var b in new[]{previous,next,check})paging.Children.Add(b);
+        foreach(var b in new[]{previous,next,check,checkMatching})paging.Children.Add(b);
         paging.Children.Add(autoCheck);
         SetId(autoRead,"AutoReadBios","Read BIOS automatically when selecting one computer");
         paging.Children.Add(autoRead);filters.Children.Add(paging);
@@ -362,6 +368,7 @@ internal sealed class DirectoryInventoryView:UserControl
             if(Checking){checkCancellation?.Cancel();checkInfo.Text="Stopping queued checks; active WMI calls must return.";Update();return;}
             await CheckCurrentPageAsync(false);
         };
+        checkMatching.Click+=async(_,_)=>await CheckMatchingAsync();
         session.Click+=async(_,_)=>{
             if(IsActive)return;
             var dialog=new RemoteDomainSessionWindow(){Owner=DialogOwner};
@@ -466,6 +473,7 @@ internal sealed class DirectoryInventoryView:UserControl
         previous.IsEnabled=idle&&page>0;
         next.IsEnabled=idle&&(page+1)*DirectoryInventoryPolicy.RosterViewPageSize<filteredCount;
         check.IsEnabled=!busy&&(Checking?checkCancellation?.IsCancellationRequested==false:EligiblePage().Length>0);
+        checkMatching.IsEnabled=idle&&directory is {Status:"Complete",Domain:not null}&&filteredCount>0;
         string checkLabel=Checking?"Stop check":"Check status";
         if(!Equals(System.Windows.Automation.AutomationProperties.GetName(check),checkLabel))
             UiBrand.IconButton(check,Checking?"\uE71A":"\uE9F9",checkLabel);
@@ -698,20 +706,31 @@ internal sealed class DirectoryInventoryView:UserControl
         RenderPage();
     }
     private Task AutoCheckAsync()=>autoProbe&&autoCheck.IsChecked==true?CheckCurrentPageAsync(true):Task.CompletedTask;
-    private async Task CheckCurrentPageAsync(bool onlyUnchecked)
+    private Task CheckCurrentPageAsync(bool onlyUnchecked)
     {
-        if(closed||busy||Checking)return;
-        var rows=EligiblePage().Where(row=>!onlyUnchecked||row.Observation is null).ToArray();
+        if(closed||busy||Checking)return Task.CompletedTask;
+        return CheckRowsAsync(EligiblePage().Where(row=>!onlyUnchecked||row.Observation is null).ToArray(),false);
+    }
+    private Task CheckMatchingAsync()
+    {
+        if(closed||busy||Checking||directory is not {Status:"Complete",Domain:string domain})return Task.CompletedTask;
+        var rows=FilteredRoster().Where(row=>DirectoryAccess.Eligible(row.Computer,domain)).ToArray();
+        if(rows.Length==0){checkInfo.Text="No eligible AD accounts match the current filters.";return Task.CompletedTask;}
+        return CheckRowsAsync(rows,true);
+    }
+    private async Task CheckRowsAsync(DirectoryComputerView[] rows,bool matching)
+    {
         if(rows.Length==0)return;
         var byTarget=rows.ToDictionary(row=>row.DnsHostName,StringComparer.OrdinalIgnoreCase);
         using var cancellation=new CancellationTokenSource();
         checkCancellation=cancellation;
         int done=0;
-        checkInfo.Text=$"Checking WMI access for {rows.Length} computers on this page (no BIOS settings)...";
+        checkInfo.Text=$"Checking WMI access for {rows.Length:N0} computers {(matching?"matching at start":"on this page")} (no BIOS settings)...";
         Update();
         try
         {
-            await checkPage(rows.Select(r=>r.DnsHostName),observation=>{
+            void Report(DirectoryAccessObservation observation)
+            {
                 if(Dispatcher.HasShutdownStarted||Dispatcher.HasShutdownFinished)return;
                 Dispatcher.Invoke(()=>{
                     if(closed||checkCancellation!=cancellation||!byTarget.TryGetValue(observation.Target,out var row))return;
@@ -722,8 +741,12 @@ internal sealed class DirectoryInventoryView:UserControl
                     checkInfo.Text=$"Status checks {done}/{rows.Length}. No response may mean firewall, DNS, RPC or an offline computer.";
                     UpdateCounts();UpdateSelectedDiagnostic();
                 });
-            },cancellation.Token);
-            if(!closed)checkInfo.Text=$"{(cancellation.IsCancellationRequested?"Stopped":"Finished")}: {done}/{rows.Length} checked. Online means identity and namespace opened, not verified BIOS read permission.";
+            }
+            var targets=rows.Select(r=>r.DnsHostName);
+            bool authenticationStopped=false;
+            if(matching)authenticationStopped=await checkScope(targets,Report,cancellation.Token);
+            else await checkPage(targets,Report,cancellation.Token);
+            if(!closed)checkInfo.Text=$"{(authenticationStopped?"Stopped: authentication issue":cancellation.IsCancellationRequested?"Stopped":"Finished")}: {done:N0}/{rows.Length:N0} checked. Online means identity and namespace opened, not verified BIOS read permission.";
         }
         catch(Exception){if(!closed)checkInfo.Text="Status check incomplete. Previously observed results retained.";}
         finally

@@ -71,6 +71,18 @@ public static partial class RemoteBiosInventory
             return ProbeAccessCore(target,copy);
         },report,cancellationToken).ConfigureAwait(false);
     }
+    public static async Task<bool> CheckAccessScopeAsync(IEnumerable<string> targets,
+        Action<DirectoryAccessObservation> report,CancellationToken cancellationToken)
+    {
+        // One credential snapshot for every batch. No mid-sweep acquisition
+        // of a newer domain session, even across a window close or cancellation.
+        using var credential=RemoteDomainSession.Acquire();
+        return await DirectoryAccess.CheckScopeAsync(targets,(batch,callback,token)=>
+            DirectoryAccess.CheckPageAsync(batch,target=>{
+                using var copy=credential?.Copy();
+                return ProbeAccessCore(target,copy);
+            },callback,token),report,cancellationToken).ConfigureAwait(false);
+    }
     private static DirectoryAccessObservation ProbeAccessCore(string target,RemoteDomainCredential? credential)
     {
         var evidence=new RemoteDiagnostic(DateTimeOffset.UtcNow);
