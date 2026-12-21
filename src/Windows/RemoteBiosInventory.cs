@@ -154,6 +154,24 @@ public static partial class RemoteBiosInventory
         Directory.CreateDirectory(directory);
         return new EnterpriseInventoryStore(Path.Combine(directory,"Inventory.sqlite"));
     }
+    // Service use does not create a database or migrate a previous schema.
+    // Missing service profiles fail closed instead of using the working directory.
+    public static EnterpriseInventoryStore OpenExistingServiceInventory(bool readOnly)
+    {
+        using var identity=System.Security.Principal.WindowsIdentity.GetCurrent();
+        var sid=identity.User??throw new UnauthorizedAccessException("Service account identity unavailable.");
+        if(identity.IsAnonymous||identity.IsGuest||RemoteDomainSession.Account is not null||
+            sid.IsWellKnown(System.Security.Principal.WellKnownSidType.LocalSystemSid)||
+            sid.IsWellKnown(System.Security.Principal.WellKnownSidType.LocalServiceSid)||
+            sid.IsWellKnown(System.Security.Principal.WellKnownSidType.NetworkServiceSid))
+            throw new UnauthorizedAccessException("An explicitly configured operator account with its own profile is required; built-in service identities and alternate sessions are not supported.");
+        string profile=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        string? root=Path.GetPathRoot(profile);
+        if(!Path.IsPathFullyQualified(profile)||root is not {Length:3}||root[1]!=':'||new DriveInfo(root).DriveType!=DriveType.Fixed)
+            throw new InvalidOperationException("The service account requires an initialized profile on a local fixed drive.");
+        string file=Path.Combine(profile,"LenovoBIOSManager","Enterprise","Inventory.sqlite");
+        return readOnly?EnterpriseInventoryStore.OpenReadOnly(file):EnterpriseInventoryStore.OpenExistingWritable(file);
+    }
     public static EnterpriseInventoryJob RequireEnterpriseJob(EnterpriseInventoryStore store,Guid id)
     {
         var job=store.Get(id);

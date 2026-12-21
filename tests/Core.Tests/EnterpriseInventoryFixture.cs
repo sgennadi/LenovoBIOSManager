@@ -33,10 +33,47 @@ internal static class EnterpriseInventoryFixture
             bool missing=false;
             try{EnterpriseInventoryStore.OpenReadOnly(path);}catch(SqliteException){missing=true;}
             check(missing&&!File.Exists(path),"offline dashboard never creates a missing database");
+            missing=false;
+            try{EnterpriseInventoryStore.OpenExistingWritable(path);}catch(SqliteException){missing=true;}
+            check(missing&&!File.Exists(path),"unattended worker never creates a missing inventory database");
             var store=new EnterpriseInventoryStore(path);
             var job=store.Create(roster,"",owner,rows.Select(r=>r.DnsHostName));
             check(job.Total==2401&&job.Pending==2401,"durable queue accepts thousands of explicitly authorized targets");
             check(store.List(owner,domain,scope,"").Length==1&&store.List(other,domain,scope,"").Length==0,"job list scoped to operator and AD selection");
+            var serviceStore=EnterpriseInventoryStore.OpenExistingWritable(path);
+            var request=new EnterpriseInventoryWorkerRequest(job.Id,"dc.example.invalid",4);
+            check(EnterpriseInventoryWorker.Check(serviceStore,request,owner)==job,"service check selects only the saved exact owner and job");
+            int workerCalls=0;
+            Task<EnterpriseInventoryProgress> SimulatedWorker(Guid id,string dc,int degree,CancellationToken token)
+            {
+                workerCalls++;
+                check(id==job.Id&&dc==request.Controller&&degree==4,"single approved job delegates its exact validated parameters");
+                return Task.FromResult(new EnterpriseInventoryProgress(job,"Simulated partial stop"));
+            }
+            bool deniedWorker=false;
+            try{await EnterpriseInventoryWorker.RunOnceAsync(serviceStore,request,other,SimulatedWorker,CancellationToken.None);}
+            catch(UnauthorizedAccessException){deniedWorker=true;}
+            check(deniedWorker&&workerCalls==0,"worker denies a different owner before any adapter call");
+            deniedWorker=false;
+            try{await EnterpriseInventoryWorker.RunOnceAsync(serviceStore,request with{Controller="dc.other.invalid"},owner,SimulatedWorker,CancellationToken.None);}
+            catch(InvalidOperationException){deniedWorker=true;}
+            check(deniedWorker&&workerCalls==0,"worker refuses an explicit controller outside the saved job domain");
+            int invalidRequests=0;
+            foreach(var bad in new[]{request with{JobId=Guid.Empty},request with{Parallelism=9},request with{Controller="192.0.2.1"}})
+                try{await EnterpriseInventoryWorker.RunOnceAsync(serviceStore,bad,owner,SimulatedWorker,CancellationToken.None);}
+                catch(ArgumentException){invalidRequests++;}
+            check(invalidRequests==3&&workerCalls==0,"worker rejects invalid explicit GUID, concurrency and controller");
+            using(var stopBeforeStart=new CancellationTokenSource())
+            {
+                stopBeforeStart.Cancel();
+                bool cancelled=false;
+                try{await EnterpriseInventoryWorker.RunOnceAsync(serviceStore,request,owner,SimulatedWorker,stopBeforeStart.Token);}
+                catch(OperationCanceledException){cancelled=true;}
+                check(cancelled&&workerCalls==0,"worker honours a stop before processing the job");
+            }
+            var workerResult=await EnterpriseInventoryWorker.RunOnceAsync(serviceStore,request,owner,SimulatedWorker,CancellationToken.None);
+            check(workerCalls==1&&workerResult.Job.Pending==job.Pending&&serviceStore.Get(job.Id)==job,
+                "a partial worker result stops once without retry or creating an inventory job");
             bool blocked=false;
             try{await store.RunAsync(job.Id,roster with{Status="Partial"},"",owner,_=>throw new Exception());}catch(InvalidDataException){blocked=true;}
             check(blocked&&store.Get(job.Id).Pending==2401,"partial AD snapshot cannot resume queue");
@@ -65,6 +102,9 @@ internal static class EnterpriseInventoryFixture
             });
             check(final.Job.Pending==0&&final.Job.Other==2&&final.Job.Complete==2399&&
                 resumedReads==before.Pending-2,"resume never rereads committed targets; disabled and recreated accounts skipped");
+            var finishedWorker=await EnterpriseInventoryWorker.RunOnceAsync(serviceStore,request,owner,SimulatedWorker,CancellationToken.None);
+            check(workerCalls==1&&finishedWorker.Job==final.Job&&finishedWorker.Reason.StartsWith("Already finished"),
+                "already finished service job never revalidates AD or invokes the scan adapter");
             var tail=reopened.Rows(job.Id,2399,2);
             check(tail[0].Status=="IdentityChanged"&&tail[0].ObjectGuid==recreated.ObjectGuid&&tail[1].Status=="Skipped",
                 "paged durable result readback preserves original AD object GUID");
@@ -332,6 +372,13 @@ internal static class EnterpriseInventoryFixture
                     "PRAGMA user_version=1;";
                 cmd.Parameters.AddWithValue("$guid",objectId.ToString("N"));
                 cmd.ExecuteNonQuery();
+            }
+            bool workerRefused=false;
+            try{EnterpriseInventoryStore.OpenExistingWritable(file);}catch(InvalidDataException){workerRefused=true;}
+            using(var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=file,Pooling=false}.ToString()))
+            {
+                db.Open();using var cmd=db.CreateCommand();cmd.CommandText="PRAGMA user_version";
+                check(workerRefused&&Convert.ToInt32(cmd.ExecuteScalar())==version,"service open rejects older schema without changing it");
             }
             var store=new EnterpriseInventoryStore(file);
             var job=store.Get(Guid.ParseExact(id,"N"));
