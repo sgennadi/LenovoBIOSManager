@@ -17,11 +17,34 @@ internal static class EnterpriseInventoryCli
 
     internal static async Task<int> RunAsync(string[] args)
     {
+        // SCM processes need not have a console. Let the Windows host own
+        // cancellation; do not hook Console.CancelKeyPress in this mode.
+        if(args is ["enterprise-inventory-service",var serviceId,var serviceDc,var serviceWorkers,"--silent"])
+        {
+            try
+            {
+                var request=new EnterpriseInventoryWorkerRequest(Id(serviceId),serviceDc,Number(serviceWorkers,1,RemoteBatchInventory.MaxParallelism));
+                return await EnterpriseInventoryService.HostAsync(request);
+            }
+            catch(Exception ex)
+            {
+                Print(new{Status="Blocked",Message=ex.GetType().Name+": "+RemoteWmiDiagnostics.SingleLine(ex.Message)});
+                return 2;
+            }
+        }
         using var cancellation=new CancellationTokenSource();
         ConsoleCancelEventHandler handler=(_,e)=>{e.Cancel=true;cancellation.Cancel();};
         Console.CancelKeyPress+=handler;
         try
         {
+            if(args is ["enterprise-inventory-service-check",var checkId,var checkDc,var checkWorkers,"--silent"])
+            {
+                var request=new EnterpriseInventoryWorkerRequest(Id(checkId),checkDc,Number(checkWorkers,1,RemoteBatchInventory.MaxParallelism));
+                var job=EnterpriseInventoryService.Check(request);
+                Print(new{Status=job.Pending==0?"AlreadyFinished":"ReadyForService",Job=job,request.Controller,request.Parallelism,
+                    Message="Local validation only; AD and WMI were not contacted."});
+                return 0;
+            }
             if(args is ["enterprise-inventory-list",var domain,var baseDn,var prefix,"--silent"]&&
                 DirectoryInventoryPolicy.ValidFqdn(domain)&&Dn(baseDn)&&
                 DirectoryInventoryPolicy.ValidSearchBase(baseDn,string.Join(",",domain.Split('.').Select(x=>"DC="+x))))

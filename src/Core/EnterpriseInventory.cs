@@ -44,8 +44,9 @@ public sealed partial class EnterpriseInventoryStore
 
     private readonly bool readOnly;
     public static EnterpriseInventoryStore OpenReadOnly(string databasePath)=>new(databasePath,true);
+    public static EnterpriseInventoryStore OpenExistingWritable(string databasePath)=>new(databasePath,false,true);
     public EnterpriseInventoryStore(string databasePath):this(databasePath,false){}
-    private EnterpriseInventoryStore(string databasePath,bool readOnly)
+    private EnterpriseInventoryStore(string databasePath,bool readOnly,bool existingOnly=false)
     {
         this.readOnly=readOnly;
         path=Path.GetFullPath(databasePath);
@@ -55,7 +56,7 @@ public sealed partial class EnterpriseInventoryStore
         foreach(string file in new[]{path,path+"-wal",path+"-shm",path+".writer"})
             if(File.Exists(file)&&(File.GetAttributes(file)&FileAttributes.ReparsePoint)!=0)
                 throw new IOException("Redirected queue file.");
-        connectionString=new SqliteConnectionStringBuilder{DataSource=path,Mode=readOnly?SqliteOpenMode.ReadOnly:SqliteOpenMode.ReadWriteCreate,Pooling=false,DefaultTimeout=15}.ToString();
+        connectionString=new SqliteConnectionStringBuilder{DataSource=path,Mode=readOnly?SqliteOpenMode.ReadOnly:existingOnly?SqliteOpenMode.ReadWrite:SqliteOpenMode.ReadWriteCreate,Pooling=false,DefaultTimeout=15}.ToString();
         using var db=Open();
         long Schema()
         {
@@ -64,6 +65,7 @@ public sealed partial class EnterpriseInventoryStore
         }
         if(Schema()==4)return;
         if(readOnly)throw new InvalidDataException("Saved reports require schema v4. Back up the database before upgrading through Inventory jobs.");
+        if(existingOnly)throw new InvalidDataException("Existing schema v4 inventory required; the worker cannot migrate a database.");
         using var gate=Writer();
         long schema=Schema();
         if(schema==4)return;

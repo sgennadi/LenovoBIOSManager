@@ -15,6 +15,8 @@ static int Help()
     enterprise-inventory-plan <auto|DC-FQDN> <base-DN> <prefix|-> --silent
     enterprise-inventory-list <domain> <base-DN> <prefix|-> --silent
     enterprise-inventory-run <job-guid> <auto|DC-FQDN> <1-8> --silent
+    enterprise-inventory-service-check <job-guid> <auto|DC-FQDN> <1-8> --silent
+    enterprise-inventory-service <job-guid> <auto|DC-FQDN> <1-8> --silent (SCM only)
     enterprise-inventory-retry <source-job-guid> <auto|DC-FQDN> --silent
     enterprise-inventory-status <job-guid> --silent
     enterprise-inventory-dashboard <job-guid> <status|models|firmware|diagnostics|changes> <offset> <1-500> --silent
